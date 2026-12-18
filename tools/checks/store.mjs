@@ -83,6 +83,14 @@ assert.deepEqual(skipped, [], 'tests were skipped: the database was not used')
 const declared = readdirSync('internal/store').filter(f => f.endsWith('_test.go'))
   .flatMap(f => [...readFileSync(`internal/store/${f}`, 'utf8').matchAll(/^func (Test\w+)\(/gm)].map(m => m[1]))
 assert.ok(declared.length >= 10, `only ${declared.length} tests declared in internal/store`)
+// Tests that must exist by name: removing one must not go unnoticed.
+for (const name of ['TestLibraryMatchesModel', 'TestTextPostgreSQLRejectsIsInvalid', 'TestOnlyOneConcurrentWriterWins', 'TestCandidatesNeverMissAMatch']) {
+  assert.ok(declared.includes(name), `${name} is no longer declared`)
+}
+// The model must really have enumerated histories, not returned early.
+const model = events.find(e => e.Test === 'TestLibraryMatchesModel' && /verified \d+ nonempty histories/.test(e.Output ?? ''))
+assert.ok(model, 'TestLibraryMatchesModel did not enumerate histories')
+console.log('store:', model.Output.trim())
 const missing = declared.filter(t => !passed.includes(t))
 assert.deepEqual(missing, [], 'tests that did not report a pass')
 console.log(`store: ${passed.length} PostgreSQL tests passed, 0 skipped, in ${seconds()}`)

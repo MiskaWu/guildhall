@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
 	"guildhall/internal/knowledge"
 )
 
@@ -26,23 +24,8 @@ import (
 //     containing the letter they fold to (i, s, k), so a Library that folds
 //     them cannot be contradicted.
 func (r *Repository) Candidates(ctx context.Context, v knowledge.Viewer, q knowledge.Query) ([]knowledge.Document, error) {
-	return r.read(ctx, func(ctx context.Context, tx pgx.Tx) ([]string, error) {
-		sql, args := candidateSQL(v, q)
-		rows, err := tx.Query(ctx, sql, args...)
-		if err != nil {
-			return nil, fmt.Errorf("store: candidates: %w", err)
-		}
-		defer rows.Close()
-		var ids []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return nil, fmt.Errorf("store: candidates: %w", err)
-			}
-			ids = append(ids, id)
-		}
-		return ids, rows.Err()
-	})
+	sql, args := candidateSQL(v, q)
+	return r.query(ctx, "doc.id IN ("+sql+")", args...)
 }
 
 // foldEscape is the SQL " OR <expr> ~ '[...]'" tail that lets the non-ASCII
@@ -132,6 +115,6 @@ func candidateSQL(v knowledge.Viewer, q knowledge.Query) (string, []any) {
 	}
 	sql := `SELECT d.id FROM documents d WHERE d.allowed AND EXISTS (
 		SELECT 1 FROM sharings s JOIN versions v ON v.doc = s.doc AND v.n = s.version` + join + `
-		WHERE s.doc = d.id` + cond + `) ORDER BY d.id COLLATE "C"`
+		WHERE s.doc = d.id` + cond + `)`
 	return sql, args
 }

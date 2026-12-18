@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"guildhall/internal/knowledge"
@@ -53,9 +54,20 @@ func (r *Repository) Close() {
 
 func int64Of(name string, v uint64) (int64, error) {
 	if v > math.MaxInt64-1 {
-		return 0, fmt.Errorf("store: %s %d out of range", name, v)
+		return 0, fmt.Errorf("store: %w: %s %d out of range", knowledge.ErrInvalid, name, v)
 	}
 	return int64(v), nil
+}
+
+// fail wraps a database error. Text PostgreSQL cannot hold (a NUL character,
+// bytes that are not UTF-8) is the caller's bad input, so it wraps
+// knowledge.ErrInvalid and the API can answer 422 instead of 500.
+func fail(op string, err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && (pg.Code == "22021" /* character_not_in_repertoire */ || pg.Code == "22P05" /* untranslatable_character */) {
+		return fmt.Errorf("store: %s: %w: %w", op, knowledge.ErrInvalid, err)
+	}
+	return fmt.Errorf("store: %s: %w", op, err)
 }
 
 func utc(t *time.Time) time.Time {
@@ -67,9 +79,7 @@ func utc(t *time.Time) time.Time {
 
 // Load implements knowledge.Repository.
 func (r *Repository) Load(ctx context.Context, id string) (knowledge.Document, error) {
-	docs, err := r.read(ctx, func(ctx context.Context, tx pgx.Tx) ([]string, error) {
-		return []string{id}, nil
-	})
+	docs, err := r.query(ctx, `doc.id = $1`, id)
 	if err != nil {
 		return knowledge.Document{}, err
 	}
@@ -79,82 +89,70 @@ func (r *Repository) Load(ctx context.Context, id string) (knowledge.Document, e
 	return docs[0], nil
 }
 
-// read runs pick and loads the documents it names in one consistent snapshot,
-// ordered by ID. Raw bytes are never selected.
-func (r *Repository) read(ctx context.Context, pick func(context.Context, pgx.Tx) ([]string, error)) ([]knowledge.Document, error) {
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, fmt.Errorf("store: begin: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	ids, err := pick(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
+// selectDocs reads whole documents, minus the original bytes, in one
+// statement: versions and sharings come back as JSON arrays, so a document is
+// one consistent snapshot and one round trip however many children it has.
+const selectDocs = `SELECT doc.id, doc.rev, doc.epoch, doc.allowed, doc.missing, doc.restored, doc.checked,
+	coalesce((SELECT json_agg(json_build_object('n', v.n, 'digest', v.digest, 'title', v.title,
+		'author', v.author, 'name', v.name, 'text', v.body, 'captured', v.captured) ORDER BY v.n)
+		FROM versions v WHERE v.doc = doc.id), '[]'::json),
+	coalesce((SELECT json_agg(json_build_object('group', s.grp, 'source', s.source, 'channel', s.channel,
+		'sharedBy', s.shared_by, 'sharedOn', s.shared_on, 'url', s.url, 'version', s.version,
+		'recorded', s.recorded) ORDER BY s.pos)
+		FROM sharings s WHERE s.doc = doc.id), '[]'::json)
+	FROM documents doc WHERE `
 
-	rows, err := tx.Query(ctx, `SELECT id, rev, epoch, allowed, missing, restored, checked
-		FROM documents WHERE id = ANY($1) ORDER BY id COLLATE "C"`, ids)
+type jsonVersion struct {
+	N        int       `json:"n"`
+	Digest   string    `json:"digest"`
+	Title    string    `json:"title"`
+	Author   string    `json:"author"`
+	Name     string    `json:"name"`
+	Text     string    `json:"text"`
+	Captured time.Time `json:"captured"`
+}
+
+type jsonSharing struct {
+	Group    string    `json:"group"`
+	Source   string    `json:"source"`
+	Channel  string    `json:"channel"`
+	SharedBy string    `json:"sharedBy"`
+	SharedOn string    `json:"sharedOn"`
+	URL      string    `json:"url"`
+	Version  int       `json:"version"`
+	Recorded time.Time `json:"recorded"`
+}
+
+// query returns the documents matching the SQL condition, ordered by ID.
+func (r *Repository) query(ctx context.Context, condition string, args ...any) ([]knowledge.Document, error) {
+	rows, err := r.pool.Query(ctx, selectDocs+condition+` ORDER BY doc.id COLLATE "C"`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("store: read documents: %w", err)
+		return nil, fail("read", err)
 	}
+	defer rows.Close()
 	var docs []knowledge.Document
-	index := map[string]int{}
 	for rows.Next() {
 		var d knowledge.Document
 		var rev, epoch int64
 		var checked *time.Time
-		if err := rows.Scan(&d.ID, &rev, &epoch, &d.Allowed, &d.Missing, &d.Restored, &checked); err != nil {
-			return nil, fmt.Errorf("store: read documents: %w", err)
+		var versions []jsonVersion
+		var sharings []jsonSharing
+		if err := rows.Scan(&d.ID, &rev, &epoch, &d.Allowed, &d.Missing, &d.Restored, &checked, &versions, &sharings); err != nil {
+			return nil, fail("read", err)
 		}
 		d.Rev, d.Epoch, d.Checked = uint64(rev), uint64(epoch), utc(checked)
-		index[d.ID] = len(docs)
+		for _, v := range versions {
+			d.Versions = append(d.Versions, knowledge.Version{N: v.N, Digest: v.Digest, Title: v.Title,
+				Author: v.Author, Name: v.Name, Text: v.Text, Captured: v.Captured.UTC()})
+		}
+		for _, s := range sharings {
+			d.Sharings = append(d.Sharings, knowledge.Sharing{Group: s.Group, Source: s.Source, Channel: s.Channel,
+				SharedBy: s.SharedBy, SharedOn: s.SharedOn, URL: s.URL, Version: s.Version, Recorded: s.Recorded.UTC()})
+		}
 		docs = append(docs, d)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: read documents: %w", err)
-	}
-
-	rows, err = tx.Query(ctx, `SELECT doc, n, digest, title, author, name, body, captured
-		FROM versions WHERE doc = ANY($1) ORDER BY doc COLLATE "C", n`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("store: read versions: %w", err)
-	}
-	for rows.Next() {
-		var doc string
-		var v knowledge.Version
-		var captured time.Time
-		if err := rows.Scan(&doc, &v.N, &v.Digest, &v.Title, &v.Author, &v.Name, &v.Text, &captured); err != nil {
-			return nil, fmt.Errorf("store: read versions: %w", err)
-		}
-		v.Captured = captured.UTC()
-		d := &docs[index[doc]]
-		d.Versions = append(d.Versions, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: read versions: %w", err)
-	}
-
-	rows, err = tx.Query(ctx, `SELECT doc, grp, source, channel, shared_by, shared_on, url, version, recorded
-		FROM sharings WHERE doc = ANY($1) ORDER BY doc COLLATE "C", pos`, ids)
-	if err != nil {
-		return nil, fmt.Errorf("store: read sharings: %w", err)
-	}
-	for rows.Next() {
-		var doc string
-		var s knowledge.Sharing
-		var recorded time.Time
-		if err := rows.Scan(&doc, &s.Group, &s.Source, &s.Channel, &s.SharedBy, &s.SharedOn, &s.URL, &s.Version, &recorded); err != nil {
-			return nil, fmt.Errorf("store: read sharings: %w", err)
-		}
-		s.Recorded = recorded.UTC()
-		d := &docs[index[doc]]
-		d.Sharings = append(d.Sharings, s)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: read sharings: %w", err)
+		return nil, fail("read", err)
 	}
 	return docs, nil
 }
@@ -199,7 +197,7 @@ func (r *Repository) Save(ctx context.Context, d knowledge.Document) error {
 			d.ID, rev, epoch, d.Allowed, d.Missing, d.Restored, checked)
 	}
 	if err != nil {
-		return fmt.Errorf("store: save document: %w", err)
+		return fail("save document", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return knowledge.ErrConflict
@@ -224,24 +222,24 @@ func (r *Repository) Save(ctx context.Context, d knowledge.Document) error {
 	for i := 0; i < batch.Len(); i++ {
 		if _, err := results.Exec(); err != nil {
 			results.Close()
-			return fmt.Errorf("store: save children: %w", err)
+			return fail("save children", err)
 		}
 	}
 	if err := results.Close(); err != nil {
-		return fmt.Errorf("store: save children: %w", err)
+		return fail("save children", err)
 	}
 
 	// Every version of d must now exist: one without Raw that was never stored
 	// would otherwise vanish silently.
 	var stored int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM versions WHERE doc = $1`, d.ID).Scan(&stored); err != nil {
-		return fmt.Errorf("store: save check: %w", err)
+		return fail("save check", err)
 	}
 	if stored != len(d.Versions) {
 		return fmt.Errorf("store: document %q has %d versions but %d are stored", d.ID, len(d.Versions), stored)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("store: save commit: %w", err)
+		return fail("save commit", err)
 	}
 	return nil
 }
@@ -254,7 +252,7 @@ func (r *Repository) Raw(ctx context.Context, id string, n int) ([]byte, error) 
 		return nil, knowledge.ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("store: raw: %w", err)
+		return nil, fail("raw", err)
 	}
 	return raw, nil
 }
