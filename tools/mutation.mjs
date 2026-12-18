@@ -26,10 +26,13 @@ const mutations=[
   ['skip the group check',/v\.Admin \|\| slices\.Contains\(v\.Groups, s\.Group\)/,'true'],
   ['match the latest version instead of the pinned one',/pinned\(d, s\.Version\)/,'pinned(d, len(d.Versions))'],
   ['mark a re-grant as missing instead of restored',/d\.Restored = true/,'d.Missing = true'],
-  ['start every snippet at the beginning',/start = max\(0, utf8\.RuneCountInString\(lower\[:i\]\)-24\)/,'start = 0'],
+  ['start every snippet at the beginning',/skip = max\(0, utf8\.RuneCountInString\(lower\[:i\]\)-24\)/,'skip = 0'],
   ['call content the same when only the bytes match',/\s*\|\|\s*d\.Versions\[n-1\]\.Title != c\.Title\s*\|\|\s*d\.Versions\[n-1\]\.Author != c\.Author/,''],
   ['accept a missing report under a stale epoch',/d\.Epoch != c\.Epoch/,'d.Epoch != c.Epoch && c.Action != Missing'],
   ['skip the visibility check on upload',/if !sees\(\*d, v\) \{\s*return false, ErrNotFound\s*\}/,''],
+  ['compare an upload with the latest of all versions',/base := latestFor\(\*d, v\)/,'base := len(d.Versions)'],
+  ['keep the recorder the caller wrote',/s\.RecordedBy = c\.Recorder/,'if s.RecordedBy == (Recorder{}) {\n\t\ts.RecordedBy = c.Recorder\n\t}'],
+  ['do not check the source of a source capture',/case Capture:\s*return cp\.validate\(\)/,'case Capture:\n\t\tcp.Sharing.Source = "other"\n\t\treturn cp.validate()'],
 ]
 try {
   writeFileSync(overlay,JSON.stringify({Replace:{[source]:repl}}))
@@ -38,7 +41,7 @@ try {
     assert.ok(mutant!==original,'update mutation site for '+name)
     writeFileSync(repl,mutant)
     const bad=run('',true)
-    const match=bad.output.match(/GUILDHALL_TRACE=([GRABCMLTSU]+) at [^\n]+/)
+    const match=bad.output.match(/GUILDHALL_TRACE=([GRABCMLTSU]+)(?: at |: )[^\n]+/)
     assert.ok(bad.code===1&&match,bad.output)
     const replay=run(match[1],true)
     assert.ok(replay.code===1&&replay.output.includes(match[0]),replay.output)

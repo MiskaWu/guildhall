@@ -112,3 +112,12 @@ test('「← 回搜尋」回到原本的搜尋條件；直接貼網址進來則�
   await page.getByRole('link', {name: '← 回搜尋'}).click()
   await expect(page.getByRole('searchbox', {name: /關鍵字/})).toHaveValue(seed.v1.query)
 })
+
+test('被分享過的地方每一筆都寫由誰收錄；收錄者和分享者不同時，搜尋結果也多一句', async ({page}) => {
+  await page.goto(`/docs/${seed.doc.id}?v=1`)
+  const aside = page.getByRole('complementary')
+  await expect(aside.getByText(/^由 .+ 收錄$/)).toHaveCount(2)
+  await expect(aside.locator('li').filter({hasText: '小芳'})).toContainText('由 上傳者乙 收錄')
+  await page.goto(`/search?q=${encodeURIComponent('12 枚')}`)
+  await expect(page.getByText('（上傳者乙 收錄）')).toBeVisible()
+})

@@ -1,5 +1,5 @@
 import type {Result, Sharing} from '../../api/index.ts'
-import {initialOf} from '../../core/people.ts'
+import {initialOf, otherRecorder} from '../../core/people.ts'
 import {splitHighlight} from '../../core/search.ts'
 import {placeLabel} from '../../core/sources.ts'
 import {formatCapturedAt} from '../../core/time.ts'
@@ -14,6 +14,7 @@ type Match = Result['matches'][number]
 /** 一次分享一列：誰、在哪、什麼時候分享的，下面是那一版的文件。標題連到那次分享釘住的版本。 */
 export function ShareRow({result, match, q}: {result: Result; match: Match; q: string}) {
   const s: Sharing = match.sharing
+  const recorder = otherRecorder(s)
   return (
     <li className={styles.share}>
       <Avatar initial={initialOf(s.sharedBy)} size={40} />
@@ -22,6 +23,7 @@ export function ShareRow({result, match, q}: {result: Result; match: Match; q: s
           <strong>{s.sharedBy}</strong>{' '}
           <span className={styles.muted}>
             分享到 {placeLabel(s.source, s.channel)} · <span className={styles.mono}>{s.sharedOn}</span>
+            {recorder ? `（${recorder} 收錄）` : ''}
           </span>
         </p>
         <div className={`${styles.card} ${styles.shareCard}`}>

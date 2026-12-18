@@ -35,6 +35,12 @@ var schemaSeq struct {
 // tools/checks/store.mjs makes sure the skip never goes unnoticed.
 func newPool(t *testing.T, opts ...store.Option) *pgxpool.Pool {
 	t.Helper()
+	return newPoolWith(t, nil, opts...)
+}
+
+// newPoolWith is newPool with a last change to the pool's configuration.
+func newPoolWith(t *testing.T, tweak func(*pgxpool.Config), opts ...store.Option) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
 		t.Skipf("%s is not set: no PostgreSQL to test against", dsnEnv)
@@ -56,8 +62,12 @@ func newPool(t *testing.T, opts ...store.Option) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	// public: where pg_trgm lives, which the migrations expect on the search path.
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema + ", public"
 	cfg.MaxConns = 16
+	if tweak != nil {
+		tweak(cfg)
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -74,7 +84,12 @@ func newPool(t *testing.T, opts ...store.Option) *pgxpool.Pool {
 
 func newRepo(t *testing.T, opts ...store.Option) (*store.Repository, *pgxpool.Pool) {
 	t.Helper()
-	pool := newPool(t, opts...)
+	return newRepoWith(t, nil, opts...)
+}
+
+func newRepoWith(t *testing.T, tweak func(*pgxpool.Config), opts ...store.Option) (*store.Repository, *pgxpool.Pool) {
+	t.Helper()
+	pool := newPoolWith(t, tweak, opts...)
 	if err := store.Migrate(context.Background(), pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -91,7 +106,8 @@ func version(n int, title, text string, raw []byte) knowledge.Version {
 
 func sharing(group, source, by, on string, v int) knowledge.Sharing {
 	return knowledge.Sharing{Group: group, Source: source, Channel: "玩法設計", SharedBy: by,
-		SharedOn: on, URL: "https://chat.example/m/" + by, Version: v, Recorded: t0}
+		SharedOn: on, URL: "https://chat.example/m/" + by, Version: v, Recorded: t0,
+		RecordedBy: knowledge.Recorder{Subject: "rec:" + by, Name: "收錄者 " + by}}
 }
 
 // stripped is what Load must return for a document saved as d: no version
@@ -126,37 +142,6 @@ func sample() knowledge.Document {
 			sharing("y", "nas", "小芳", "2026-12-02", 2),
 			sharing("x", "discord", "小明", "2026-11-18", 1), // same fields: order and duplicates are kept as given
 		},
-	}
-}
-
-func TestMigrate(t *testing.T) {
-	ctx := context.Background()
-	pool := newPool(t)
-	for i := 0; i < 2; i++ { // the second run must change nothing
-		if err := store.Migrate(ctx, pool); err != nil {
-			t.Fatalf("migrate run %d: %v", i+1, err)
-		}
-	}
-	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("schema_migrations rows = %d, %v; want 1", n, err)
-	}
-
-	if _, err := pool.Exec(ctx, `UPDATE schema_migrations SET checksum = 'edited'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx, pool); err == nil || !strings.Contains(err.Error(), "edited") {
-		t.Fatalf("migrate with a changed checksum: %v; want an edited-file error", err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE schema_migrations SET checksum = (SELECT checksum FROM schema_migrations)`); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version, name, checksum) VALUES (9999, 'future', 'x')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(ctx, pool); err == nil || !strings.Contains(err.Error(), "9999") {
-		t.Fatalf("migrate on a newer database: %v; want an unknown-version error", err)
 	}
 }
 
@@ -437,7 +422,8 @@ func corpus() []knowledge.Document {
 		return x
 	}
 	sh := func(group, source, channel, by, on string, ver int) knowledge.Sharing {
-		return knowledge.Sharing{Group: group, Source: source, Channel: channel, SharedBy: by, SharedOn: on, Version: ver, Recorded: t0}
+		return knowledge.Sharing{Group: group, Source: source, Channel: channel, SharedBy: by, SharedOn: on, Version: ver, Recorded: t0,
+			RecordedBy: knowledge.Recorder{Subject: "rec:" + by, Name: "收錄者"}}
 	}
 	return []knowledge.Document{
 		doc("hero", true, []knowledge.Version{v(1, "角色升星設計", "企劃甲", "HERO_07 需要 8 枚碎片")},
@@ -677,16 +663,17 @@ func TestCandidatesPagingSurvivesFalsePositives(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// "xi" holds an i, so a dotless ı passes the SQL test; it is no real match.
+	// The second term has a non-ASCII letter, which SQL does not test: a
+	// document with "xi" alone passes SQL and is no real match.
 	for i := 0; i < 40; i++ {
-		save(fmt.Sprintf("fp%02d", i), "ıı")
+		save(fmt.Sprintf("fp%02d", i), "an xi alone")
 	}
 	real := []string{"zz1", "zz2", "zz3"}
 	for _, id := range real {
-		save(id, "an XI inside")
+		save(id, "an XI inside ÜNÏ")
 	}
 	save("zz4", "unrelated") // after the real ones, filtered out by SQL
-	viewer, query := knowledge.Viewer{Subject: "x", Groups: []string{"x"}}, knowledge.Query{Terms: "xi"}
+	viewer, query := knowledge.Viewer{Subject: "x", Groups: []string{"x"}}, knowledge.Query{Terms: "xi ünï"}
 
 	for _, limit := range []int{1, 2, 7, 10, 43, 44, 1000} {
 		batches := readBatches(t, repo, viewer, query, limit)
@@ -719,5 +706,133 @@ func TestCandidatesPagingSurvivesFalsePositives(t *testing.T) {
 	}
 	if next, _ := repo.Candidates(ctx, viewer, query, "fp39", 10); len(next) != 3 || next[0].ID != "zz1" {
 		t.Fatalf("batch after fp39 = %v; want zz1..zz3", next)
+	}
+}
+
+// What Candidates reads follows what the viewer may read: the text of every
+// version a visible sharing pins, nothing of the others.
+func TestCandidatesLoadOnlyTheVersionsTheViewerSees(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := newRepo(t)
+	d := knowledge.Document{ID: "multi", Allowed: true, Checked: t0,
+		Versions: []knowledge.Version{
+			version(1, "One", "text of one", []byte("1")),
+			version(2, "Two", "text of two", []byte("2")),
+			version(3, "Three", "text of three", []byte("3")),
+			version(4, "Four", "text of four, pinned by nobody", []byte("4")),
+		},
+		Sharings: []knowledge.Sharing{
+			sharing("a", "nas", "ann", "2026-12-01", 1),
+			sharing("b", "nas", "bob", "2026-12-02", 2),
+			sharing("a", "nas", "ann", "2026-12-03", 3),
+			sharing("b", "nas", "bob", "2026-12-04", 3),
+		}}
+	if err := repo.Save(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		v    knowledge.Viewer
+		want map[int]bool // versions whose text must be there; the others must be empty
+	}{
+		{"a", knowledge.Viewer{Groups: []string{"a"}}, map[int]bool{1: true, 3: true}},
+		{"b", knowledge.Viewer{Groups: []string{"b"}}, map[int]bool{2: true, 3: true}},
+		{"both", knowledge.Viewer{Groups: []string{"a", "b"}}, map[int]bool{1: true, 2: true, 3: true}},
+		{"admin", knowledge.Viewer{Admin: true}, map[int]bool{1: true, 2: true, 3: true}},
+	} {
+		docs, err := repo.Candidates(ctx, c.v, knowledge.Query{}, "", 10)
+		if err != nil || len(docs) != 1 {
+			t.Fatalf("%s: Candidates = %v, %v", c.name, docs, err)
+		}
+		got := docs[0]
+		if len(got.Versions) != 4 || len(got.Sharings) != 4 {
+			t.Fatalf("%s: the document must come whole: %d versions, %d sharings", c.name, len(got.Versions), len(got.Sharings))
+		}
+		for _, v := range got.Versions {
+			if want := d.Versions[v.N-1].Text; c.want[v.N] && v.Text != want {
+				t.Errorf("%s: version %d text = %q; want %q", c.name, v.N, v.Text, want)
+			} else if !c.want[v.N] && v.Text != "" {
+				t.Errorf("%s: version %d text = %q; the viewer sees no sharing that pins it", c.name, v.N, v.Text)
+			}
+		}
+	}
+	// Load never carries text, and Text reads any version.
+	if got, err := repo.Load(ctx, "multi"); err != nil || got.Versions[0].Text != "" {
+		t.Fatalf("Load = %+v, %v; want no text", got, err)
+	}
+}
+
+// A term is a literal piece of text: the characters LIKE treats as wildcards
+// or as its escape character match only themselves.
+func TestCandidatesTermsAreLiteral(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := newRepo(t)
+	save := func(id, text string) {
+		d := knowledge.Document{ID: id, Allowed: true, Checked: t0,
+			Versions: []knowledge.Version{version(1, "Filler", text, []byte(id))},
+			Sharings: []knowledge.Sharing{sharing("x", "nas", "a", "2026-12-18", 1)}}
+		if err := repo.Save(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("with", `growth of 100% in a_b year, path c:\dir\file`)
+	save("without", `growth of 100 percent in aXb year, path c dir file`)
+	viewer := knowledge.Viewer{Subject: "u", Groups: []string{"x"}}
+	for term, want := range map[string][]string{
+		"100%": {"with"}, "a_b": {"with"}, `c:\dir`: {"with"}, `\dir\file`: {"with"}, "%": {"with"}, "_": {"with"}, `\`: {"with"},
+		"100": {"with", "without"}, "year,": {"with", "without"}, "a%b": nil, "a_": {"with"}, `\_`: nil, "100%%": nil,
+	} {
+		got := candidateIDs(t, repo, viewer, knowledge.Query{Terms: term})
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("term %q: candidates %v; want %v", term, got, want)
+		}
+	}
+}
+
+// On a store this small the planner would read every version rather than use
+// the trigram index (version texts are stored out of line, so the table looks
+// tiny to it); Candidates must not leave that to chance, because on a big
+// store reading every version is the slow path this index exists to avoid.
+func TestSearchForAWordUsesTheTrigramIndex(t *testing.T) {
+	ctx := context.Background()
+	// One connection, so that the statistics of the search are this session's
+	// and can be flushed on demand.
+	repo, pool := newRepoWith(t, func(cfg *pgxpool.Config) { cfg.MaxConns = 1 })
+	for i := 0; i < 30; i++ {
+		text := fmt.Sprintf("filler number %d with some words", i)
+		if i == 17 {
+			text += " zzrareword"
+		}
+		d := knowledge.Document{ID: fmt.Sprintf("d%02d", i), Allowed: true, Checked: t0,
+			Versions: []knowledge.Version{version(1, "Filler", text, []byte("x"))},
+			Sharings: []knowledge.Sharing{sharing("x", "nas", "a", "2026-12-18", 1)}}
+		if err := repo.Save(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `ANALYZE`); err != nil {
+		t.Fatal(err)
+	}
+	scans := func() int64 {
+		if _, err := pool.Exec(ctx, `SELECT pg_stat_force_next_flush()`); err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		if err := pool.QueryRow(ctx, `SELECT coalesce(sum(idx_scan), 0) FROM pg_stat_user_indexes
+			WHERE schemaname = current_schema() AND indexrelname = 'versions_hay_trgm'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := scans(); n != 0 {
+		t.Fatalf("the index was scanned %d times before any search", n)
+	}
+	docs, err := repo.Candidates(ctx, knowledge.Viewer{Groups: []string{"x"}}, knowledge.Query{Terms: "zzrareword"}, "", 10)
+	if err != nil || len(docs) != 1 || docs[0].ID != "d17" {
+		t.Fatalf("Candidates = %v, %v", docs, err)
+	}
+	if n := scans(); n == 0 {
+		t.Fatal("a search for a rare word did not use the trigram index")
 	}
 }

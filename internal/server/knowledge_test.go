@@ -335,12 +335,13 @@ func TestSearchParameters(t *testing.T) {
 		t.Fatalf("條件合併篩選應命中: %+v", r)
 	}
 	// 來源只收固定清單：搜尋時不在清單裡是 400（請求本身有錯），不是「沒結果」。
-	for _, bad := range []string{"chat", "Discord", "other%20", "%25"} {
+	// （搜尋的來源不分大小寫，領域層規定；所以 Discord 是合法的，上傳的來源則要完全相符。）
+	for _, bad := range []string{"chat", "upload", "other%20", "%25"} {
 		if resp, body := f.get(t, alice, "GET", "/api/search?source="+bad); resp.StatusCode != 400 {
 			t.Errorf("source=%s 應回 400，實際 %d %s", bad, resp.StatusCode, body)
 		}
 	}
-	for _, good := range sources {
+	for _, good := range append(knowledge.Sources(), "Discord", "NAS") {
 		if resp, body := f.get(t, alice, "GET", "/api/search?source="+good); resp.StatusCode != 200 {
 			t.Errorf("source=%s 應可搜尋，實際 %d %s", good, resp.StatusCode, body)
 		}

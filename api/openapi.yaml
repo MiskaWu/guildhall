@@ -168,6 +168,8 @@ paths:
         X-Content-Type-Options nosniff, Cache-Control private, no-store and
         Content-Security-Policy sandbox. Visibility is checked again after the
         bytes are read, so a revoke that lands meanwhile still answers 404.
+        Conditional requests are not supported: If-None-Match is ignored and
+        every success answers 200 with the bytes.
       parameters:
         - $ref: "#/components/parameters/DocID"
         - $ref: "#/components/parameters/VersionN"
@@ -226,7 +228,7 @@ paths:
               type: object
               required: [file, group, source, sharedOn]
               properties:
-                file: { type: string, contentMediaType: application/octet-stream, description: At most 8 MiB }
+                file: { type: string, contentMediaType: application/octet-stream, description: At most 8 MiB, x-max-bytes: 8388608 }
                 doc: { $ref: "#/components/schemas/DocID", description: "Existing document, visible to the uploader, to add a version to; omit to create a new document whose ID the server assigns" }
                 title: { type: string, maxLength: 200, description: Defaults to the file name }
                 author: { type: string, maxLength: 200 }
@@ -324,8 +326,11 @@ components:
         homeText: { type: string, description: "Homepage introduction from configuration; empty when not set" }
         colors:
           type: object
-          description: CSS custom properties without the leading --, e.g. accent
-          additionalProperties: { type: string }
+          description: "Brand colors. Only these keys exist; the client derives every other color, including dark-mode variants that keep text contrast at 4.5:1 or more."
+          additionalProperties: false
+          properties:
+            primary: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+            accent: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
     Me:
       type: object
       required: [subject, name, groups, admin]
@@ -346,16 +351,24 @@ components:
       description: "Where the document was shared: Discord, a NAS folder, a cloud drive, or other for places Guildhall does not capture from. Display labels belong to the client."
     Sharing:
       type: object
-      required: [group, source, channel, sharedBy, sharedOn, url, version, recorded]
+      required: [group, source, channel, sharedBy, sharedOn, url, version, recorded, recordedBy]
       properties:
         group: { $ref: "#/components/schemas/Group" }
         source: { $ref: "#/components/schemas/Source" }
         channel: { type: string }
-        sharedBy: { type: string }
+        sharedBy: { type: string, description: "Who originally shared it, as the recorder stated; free text" }
         sharedOn: { type: string, format: date }
         url: { type: string }
         version: { type: integer, minimum: 1, description: The version this sharing pinned }
         recorded: { type: string, format: date-time }
+        recordedBy: { $ref: "#/components/schemas/Recorder" }
+    Recorder:
+      type: object
+      required: [subject, name]
+      description: Who recorded the sharing, set by the server from the login session (or the source for synchronized captures); never taken from the request.
+      properties:
+        subject: { type: string }
+        name: { type: string, description: Display name at the time of recording }
     Status:
       type: object
       required: [missing, restored, checked]

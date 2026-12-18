@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,28 +54,25 @@ func tooLong(name, s string, max int) error {
 	return nil
 }
 
-// sources 是契約的來源固定清單（components.schemas.Source；測試會和契約逐項對照）。
-// 只在伺服器這一層擋：之後的連接器可能有新來源，到時先擴契約與這份清單，領域層不必動。
-var sources = []string{"discord", "nas", "drive", "other"}
-
-func checkSource(v string) error {
-	if !slices.Contains(sources, v) {
-		return invalidf("source must be one of %s", strings.Join(sources, ", "))
-	}
-	return nil
-}
-
 // ---- 線上格式（api/openapi.yaml 的 schemas） ----
 
+type recorderJSON struct {
+	Subject string `json:"subject"`
+	Name    string `json:"name"`
+}
+
+// sharingJSON 的 sharedBy 是收錄者自己說的「原本是誰分享的」；recordedBy 是誰收錄的，由程式庫依登入身分填，
+// 不從請求來。兩者分開，看得到文件的人才不能冒名加新版。
 type sharingJSON struct {
-	Group    groupJSON `json:"group"`
-	Source   string    `json:"source"`
-	Channel  string    `json:"channel"`
-	SharedBy string    `json:"sharedBy"`
-	SharedOn string    `json:"sharedOn"`
-	URL      string    `json:"url"`
-	Version  int       `json:"version"`
-	Recorded string    `json:"recorded"`
+	Group      groupJSON    `json:"group"`
+	Source     string       `json:"source"`
+	Channel    string       `json:"channel"`
+	SharedBy   string       `json:"sharedBy"`
+	SharedOn   string       `json:"sharedOn"`
+	URL        string       `json:"url"`
+	Version    int          `json:"version"`
+	Recorded   string       `json:"recorded"`
+	RecordedBy recorderJSON `json:"recordedBy"`
 }
 
 type statusJSON struct {
@@ -128,7 +124,8 @@ func checkedJSON(t time.Time) *string {
 }
 
 func (srv *Server) toSharing(s knowledge.Sharing) sharingJSON {
-	return sharingJSON{srv.group(s.Group), s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, s.Version, timeJSON(s.Recorded)}
+	return sharingJSON{srv.group(s.Group), s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, s.Version, timeJSON(s.Recorded),
+		recorderJSON{s.RecordedBy.Subject, s.RecordedBy.Name}}
 }
 
 func (srv *Server) toSharings(ss []knowledge.Sharing) []sharingJSON {
@@ -153,11 +150,6 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, v knowledge.View
 	}
 	if err := tooLong("q", q.Terms, 200); err != nil {
 		return err
-	}
-	if q.Source != "" {
-		if err := checkSource(q.Source); err != nil {
-			return err
-		}
 	}
 	res, err := s.lib.Search(r.Context(), v, q)
 	if err != nil {

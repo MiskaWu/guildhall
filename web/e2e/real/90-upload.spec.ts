@@ -28,6 +28,8 @@ test('從文件頁上傳新版，落在新的第 3 版，舊版不受影響', as
   await pick(page, '群組', seed.rules.group)
   await pick(page, '來源', upload.source)
   await page.getByLabel(/頻道或資料夾/).fill(upload.channel)
+  // 防冒名：分享者可以自由填成別人，但收錄者是伺服器依登入身分記的。
+  await page.getByLabel(/分享者/).fill('小芳')
   await page.getByRole('button', {name: '送出收錄'}).click()
 
   const done = page.getByRole('status').filter({hasText: /已收錄為第 3 版/})
@@ -40,6 +42,12 @@ test('從文件頁上傳新版，落在新的第 3 版，舊版不受影響', as
   await expect(page).toHaveURL(new RegExp(`/docs/${seed.rules.id}\\?v=3$`))
   await expect(page.getByLabel('文件內容')).toContainText(upload.marker)
   await expect(page.getByRole('link', {name: '第 3 版（最新）'})).toHaveAttribute('aria-current', 'page')
+
+  // 分享者顯示填的「小芳」，收錄者是登入的 alice，兩個都看得到。
+  const aside = page.getByRole('complementary')
+  const mine = aside.locator('li').filter({hasText: '第 3 版'})
+  await expect(mine).toContainText('小芳')
+  await expect(mine).toContainText('由 Alice（企劃） 收錄')
 
   // 舊版不變；最新版變成第 3 版。
   await page.goto(`/docs/${seed.rules.id}?v=1`)

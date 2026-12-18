@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -22,11 +23,13 @@ var (
 	inX   = knowledge.Viewer{Subject: "in-x", Groups: []string{"x"}}
 	inY   = knowledge.Viewer{Subject: "in-y", Groups: []string{"y"}}
 	admin = knowledge.Viewer{Subject: "admin", Admin: true}
+
+	recorder = knowledge.Recorder{Subject: "tester", Name: "測試者"}
 )
 
 func upload(doc, group, text string) knowledge.Upload {
 	return knowledge.Upload{Doc: doc, At: at, Title: "標題", Author: "作者", Name: "n.md", Raw: []byte(text), Text: text,
-		Sharing: knowledge.Sharing{Group: group, Source: "upload", SharedBy: "someone", SharedOn: "2026-12-18"}}
+		Sharing: knowledge.Sharing{Group: group, Source: "other", SharedBy: "someone", SharedOn: "2026-12-18"}}
 }
 
 // seed creates a granted document holding text, shared with group.
@@ -35,7 +38,7 @@ func seed(t *testing.T, lib knowledge.Library, id, group, text string) {
 	for _, c := range []knowledge.Change{
 		{Doc: id, Action: knowledge.Grant, At: at},
 		{Doc: id, Action: knowledge.Capture, Epoch: 1, At: at, Title: "標題", Author: "作者", Name: "n.md", Raw: []byte(text), Text: text,
-			Sharing: knowledge.Sharing{Group: group, Source: "nas", SharedBy: "someone", SharedOn: "2026-12-18"}},
+			Sharing: knowledge.Sharing{Group: group, Source: "nas", SharedBy: "someone", SharedOn: "2026-12-18"}, Recorder: recorder},
 	} {
 		if err := lib.Apply(ctx, c); err != nil {
 			t.Fatal(err)
@@ -335,6 +338,10 @@ func TestInvalidInput(t *testing.T) {
 		"SharedBy": func(u *knowledge.Upload, s string) { u.Sharing.SharedBy = s },
 		"URL":      func(u *knowledge.Upload, s string) { u.Sharing.URL = s },
 	}
+	recorderFields := map[string]func(r *knowledge.Recorder, s string){
+		"Subject": func(r *knowledge.Recorder, s string) { r.Subject = s },
+		"Name":    func(r *knowledge.Recorder, s string) { r.Name = s },
+	}
 	queryFields := map[string]func(q *knowledge.Query, s string){
 		"Terms":    func(q *knowledge.Query, s string) { q.Terms = s },
 		"Source":   func(q *knowledge.Query, s string) { q.Source = s },
@@ -351,12 +358,30 @@ func TestInvalidInput(t *testing.T) {
 				t.Errorf("upload %s with %s: %v", field, kind, err)
 			}
 			c := knowledge.Change{Doc: "hero", Action: knowledge.Capture, Epoch: 1, At: at, Title: "t", Raw: []byte("ok"), Text: "ok",
-				Sharing: knowledge.Sharing{Group: "x", Source: "nas", SharedOn: "2026-12-18"}}
+				Sharing: knowledge.Sharing{Group: "x", Source: "nas", SharedOn: "2026-12-18"}, Recorder: recorder}
 			cu := knowledge.Upload{Title: c.Title, Text: c.Text, Sharing: c.Sharing}
 			set(&cu, s)
 			c.Title, c.Author, c.Name, c.Text, c.Sharing = cu.Title, cu.Author, cu.Name, cu.Text, cu.Sharing
 			if err := lib.Apply(ctx, c); !errors.Is(err, knowledge.ErrInvalid) {
 				t.Errorf("apply %s with %s: %v", field, kind, err)
+			}
+		}
+		for field, set := range recorderFields {
+			r := recorder
+			set(&r, s)
+			c := knowledge.Change{Doc: "hero", Action: knowledge.Capture, Epoch: 1, At: at, Title: "t", Raw: []byte("ok"), Text: "ok",
+				Sharing: knowledge.Sharing{Group: "x", Source: "nas", SharedOn: "2026-12-18"}, Recorder: r}
+			if err := lib.Apply(ctx, c); !errors.Is(err, knowledge.ErrInvalid) {
+				t.Errorf("apply recorder %s with %s: %v", field, kind, err)
+			}
+			v := admin
+			if field == "Subject" {
+				v.Subject = s
+			} else {
+				v.Name = s
+			}
+			if _, err := lib.Upload(ctx, v, upload("", "x", "ok")); !errors.Is(err, knowledge.ErrInvalid) {
+				t.Errorf("upload viewer %s with %s: %v", field, kind, err)
 			}
 		}
 		for field, set := range queryFields {
@@ -450,5 +475,185 @@ func TestConflictsAreRetried(t *testing.T) {
 	repo.conflicts = 1000
 	if _, err = lib.Upload(ctx, inX, upload("", "x", "never")); !errors.Is(err, knowledge.ErrConflict) {
 		t.Errorf("upload that never wins: %v", err)
+	}
+}
+
+// sharingsOf returns the sharings an administrator sees on doc.
+func sharingsOf(t *testing.T, lib knowledge.Library, doc string) []knowledge.Sharing {
+	t.Helper()
+	page, err := lib.Open(ctx, admin, doc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Sharings
+}
+
+func TestRecorderIsSetByTheLibrary(t *testing.T) {
+	lib := knowledge.NewLibrary(knowledge.NewMemoryRepository())
+	forged := knowledge.Recorder{Subject: "forged", Name: "冒名"}
+	share := knowledge.Sharing{Group: "x", Source: "nas", SharedBy: "someone", SharedOn: "2026-12-18", RecordedBy: forged}
+	capture := func(rec knowledge.Recorder) knowledge.Change {
+		return knowledge.Change{Doc: "hero", Action: knowledge.Capture, Epoch: 1, At: at, Title: "標題", Raw: []byte("spec"), Text: "spec", Sharing: share, Recorder: rec}
+	}
+	if err := lib.Apply(ctx, knowledge.Change{Doc: "hero", Action: knowledge.Grant, At: at}); err != nil {
+		t.Fatal(err)
+	}
+	// The same sharing recorded by two people is two records, ordered by subject.
+	for _, rec := range []knowledge.Recorder{{Subject: "zed", Name: "Z"}, {Subject: "amy", Name: "A"}, {Subject: "zed", Name: "Z"}} {
+		if err := lib.Apply(ctx, capture(rec)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := upload("hero", "x", "spec")
+	u.Sharing = share
+	u.Sharing.Source = "drive"
+	if _, err := lib.Upload(ctx, knowledge.Viewer{Subject: "bob", Name: "鮑伯", Groups: []string{"x"}}, u); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range sharingsOf(t, lib, "hero") {
+		got = append(got, s.Source+"/"+s.RecordedBy.Subject+"/"+s.RecordedBy.Name)
+	}
+	if want := []string{"drive/bob/鮑伯", "nas/amy/A", "nas/zed/Z"}; !slices.Equal(got, want) {
+		t.Errorf("sharings %v, want %v", got, want)
+	}
+	res := docs(t, lib, inX, knowledge.Query{})
+	for _, m := range res.Docs[0].Matches {
+		if m.Sharing.RecordedBy == forged {
+			t.Errorf("search kept the caller's recorder: %+v", m.Sharing)
+		}
+	}
+}
+
+func TestSourcesAndRecordersAreValidated(t *testing.T) {
+	repo := knowledge.NewMemoryRepository()
+	lib := knowledge.NewLibrary(repo)
+	seed(t, lib, "hero", "x", "spec")
+	before := rev(t, repo, "hero")
+	for _, bad := range []string{"", "upload", "Discord", "NAS", " nas", "nas "} {
+		c := knowledge.Change{Doc: "hero", Action: knowledge.Capture, Epoch: 1, At: at, Title: "t", Raw: []byte("new"), Text: "new",
+			Sharing: knowledge.Sharing{Group: "x", Source: bad, SharedOn: "2026-12-18"}, Recorder: recorder}
+		if err := lib.Apply(ctx, c); !errors.Is(err, knowledge.ErrInvalid) {
+			t.Errorf("apply source %q: %v", bad, err)
+		}
+		u := upload("hero", "x", "new")
+		u.Sharing.Source = bad
+		if r, err := lib.Upload(ctx, admin, u); !errors.Is(err, knowledge.ErrInvalid) || r != (knowledge.Receipt{}) {
+			t.Errorf("upload source %q: %+v %v", bad, r, err)
+		}
+	}
+	// Invalid input wins over a stale epoch, a revoked document and a missing one.
+	c := knowledge.Change{Doc: "ghost", Action: knowledge.Capture, Epoch: 9, At: at, Title: "t", Raw: []byte("x"),
+		Sharing: knowledge.Sharing{Group: "x", Source: "upload", SharedOn: "2026-12-18"}, Recorder: recorder}
+	if err := lib.Apply(ctx, c); !errors.Is(err, knowledge.ErrInvalid) {
+		t.Errorf("stale and malformed: %v", err)
+	}
+	c = knowledge.Change{Doc: "hero", Action: knowledge.Capture, Epoch: 1, At: at, Title: "t", Raw: []byte("new"), Text: "new",
+		Sharing: knowledge.Sharing{Group: "x", Source: "nas", SharedOn: "2026-12-18"}}
+	if err := lib.Apply(ctx, c); !errors.Is(err, knowledge.ErrInvalid) {
+		t.Errorf("apply without a recorder: %v", err)
+	}
+	c.Recorder = knowledge.Recorder{Name: "沒有編號"}
+	if err := lib.Apply(ctx, c); !errors.Is(err, knowledge.ErrInvalid) {
+		t.Errorf("apply with a recorder name only: %v", err)
+	}
+	if _, err := lib.Upload(ctx, knowledge.Viewer{Groups: []string{"x"}}, upload("hero", "x", "new")); !errors.Is(err, knowledge.ErrInvalid) {
+		t.Errorf("upload by a viewer without a subject: %v", err)
+	}
+	if after := rev(t, repo, "hero"); after != before || stored(t, repo) != 1 {
+		t.Errorf("a refused input changed something: rev %d to %d, %d documents", before, after, stored(t, repo))
+	}
+	// A query's source is case-insensitive, and still has to be a known one.
+	for q, want := range map[string]int{"nas": 1, "NAS": 1, "Nas": 1, "drive": 0} {
+		if got := docs(t, lib, admin, knowledge.Query{Source: q}); len(got.Docs) != want {
+			t.Errorf("query source %q: %d documents, want %d", q, len(got.Docs), want)
+		}
+	}
+	for _, bad := range []string{"upload", " nas", "nas "} {
+		if _, err := lib.Search(ctx, admin, knowledge.Query{Source: bad}); !errors.Is(err, knowledge.ErrInvalid) {
+			t.Errorf("query source %q: %v", bad, err)
+		}
+	}
+}
+
+func TestUploadComparesWithWhatTheUploaderCanOpen(t *testing.T) {
+	lib := knowledge.NewLibrary(knowledge.NewMemoryRepository())
+	seed(t, lib, "hero", "y", "one") // v1, shared with y
+	next := knowledge.Change{Doc: "hero", Action: knowledge.Capture, Epoch: 1, At: at, Title: "標題", Author: "作者", Name: "n.md",
+		Raw: []byte("two"), Text: "two", Recorder: recorder,
+		Sharing: knowledge.Sharing{Group: "x", Source: "nas", SharedBy: "someone", SharedOn: "2026-12-18"}}
+	if err := lib.Apply(ctx, next); err != nil { // v2, shared with x only: the latest of all
+		t.Fatal(err)
+	}
+	// y cannot open v2, so "two" is new content to y: it must not learn that v2 holds it.
+	r, err := lib.Upload(ctx, inY, upload("hero", "y", "two"))
+	if err != nil || r != (knowledge.Receipt{Doc: "hero", Version: 3, Created: true}) {
+		t.Fatalf("y uploads the content of a version it cannot open: %+v %v", r, err)
+	}
+	// An administrator compares with the latest of all, which is now v3.
+	if r, err = lib.Upload(ctx, admin, upload("hero", "y", "two")); err != nil || r != (knowledge.Receipt{Doc: "hero", Version: 3}) {
+		t.Errorf("administrator, same as the latest: %+v %v", r, err)
+	}
+	// A document nobody sees yet is compared with nothing.
+	if err := lib.Apply(ctx, knowledge.Change{Doc: "empty", Action: knowledge.Grant, At: at}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = lib.Upload(ctx, admin, upload("empty", "y", "two")); err != nil || r != (knowledge.Receipt{Doc: "empty", Version: 1, Created: true}) {
+		t.Errorf("first version of a granted empty document: %+v %v", r, err)
+	}
+}
+
+// allocated returns the bytes allocated while f runs.
+func allocated(f func()) uint64 {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	f()
+	runtime.ReadMemStats(&b)
+	return b.TotalAlloc - a.TotalAlloc
+}
+
+func TestSearchCostDoesNotGrowWithSharings(t *testing.T) {
+	// One large version pinned by one sharing or by 40: searching works out the
+	// version once, so the bytes allocated stay about the same. Bytes, not
+	// time, so the test does not depend on the machine.
+	const size = 4 << 20
+	text := strings.Repeat("Alpha Beta Gamma 營地 升星需求\n", size/40) + " needle"
+	build := func(sharings int) knowledge.Library {
+		lib := knowledge.NewLibrary(knowledge.NewMemoryRepository())
+		for i := 0; i < sharings; i++ {
+			if i == 0 {
+				if err := lib.Apply(ctx, knowledge.Change{Doc: "big", Action: knowledge.Grant, At: at}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := knowledge.Change{Doc: "big", Action: knowledge.Capture, Epoch: 1, At: at, Title: "標題", Author: "作者", Name: "n.md",
+				Raw: []byte("raw"), Text: text, Recorder: recorder,
+				Sharing: knowledge.Sharing{Group: "x", Source: "nas", Channel: fmt.Sprintf("頻道%02d", i), SharedBy: "someone", SharedOn: "2026-12-18"}}
+			if err := lib.Apply(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return lib
+	}
+	one, many := build(1), build(40)
+	for _, terms := range []string{"absent-term", "needle", "alpha 升星"} {
+		var w1, w40 knowledge.Results
+		cost1 := allocated(func() { w1 = docs(t, one, inX, knowledge.Query{Terms: terms}) })
+		cost40 := allocated(func() { w40 = docs(t, many, inX, knowledge.Query{Terms: terms}) })
+		wantMatches := 0
+		if terms != "absent-term" {
+			wantMatches = 1
+		}
+		if len(w1.Docs) != wantMatches || (wantMatches == 1 && (len(w1.Docs[0].Matches) != 1 || len(w40.Docs[0].Matches) != 40)) || (wantMatches == 0 && len(w40.Docs) != 0) {
+			t.Fatalf("%q: results %+v and %+v", terms, w1, w40)
+		}
+		t.Logf("%q: %d bytes for 1 sharing, %d for 40", terms, cost1, cost40)
+		if cost40 > cost1*3/2+(1<<20) {
+			t.Errorf("%q: 40 sharings allocate %d bytes, 1 sharing %d: cost follows the sharings", terms, cost40, cost1)
+		}
+		if cost40 > 6*size {
+			t.Errorf("%q: %d bytes for a %d byte text", terms, cost40, size)
+		}
 	}
 }

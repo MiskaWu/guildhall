@@ -13,18 +13,18 @@ const digest = (c: string) => c.repeat(64)
 const planning: Group = {id: 'planning', name: '企劃組'}
 const art: Group = {id: 'art', name: '美術組'}
 
-const xiaoming: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-11-18', url: 'https://example.invalid/discord/messages/1', version: 1, recorded: '2026-11-19T02:10:00Z'}
-const xiaofang: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-02', url: 'https://example.invalid/nas/planning/hero.md', version: 2, recorded: '2026-12-03T01:20:00Z'}
-const balanceSharing: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-05', url: '', version: 1, recorded: '2026-12-06T03:00:00Z'}
-const legacySharing: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小芳', sharedOn: '2026-11-25', url: '', version: 1, recorded: '2026-11-26T05:00:00Z'}
+const xiaoming: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-11-18', url: 'https://example.invalid/discord/messages/1', version: 1, recordedBy: {subject: 'u-小明', name: '小明'}, recorded: '2026-11-19T02:10:00Z'}
+const xiaofang: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-02', url: 'https://example.invalid/nas/planning/hero.md', version: 2, recordedBy: {subject: 'u-bob', name: '上傳者乙'}, recorded: '2026-12-03T01:20:00Z'}
+const balanceSharing: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-05', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-12-06T03:00:00Z'}
+const legacySharing: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小芳', sharedOn: '2026-11-25', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-11-26T05:00:00Z'}
 
 const heroV1: Version = {n: 1, digest: digest('a'), title: '角色升星設計', author: '企劃甲', name: 'hero.md', text: V1, captured: '2026-11-19T02:10:00Z'}
 const heroV2: Version = {n: 2, digest: digest('b'), title: '角色升星設計', author: '企劃甲', name: 'hero.md', text: V2, captured: '2026-12-03T01:20:00Z'}
 const balanceV1: Version = {n: 1, digest: digest('c'), title: '平衡數值表', author: '企劃乙', name: 'balance.xlsx', text: '等級 碎片 1 12', captured: '2026-12-06T03:00:00Z'}
 const legacyV1: Version = {n: 1, digest: digest('d'), title: '舊任務表', author: '企劃丙', name: 'quests.md', text: '# 舊任務表\n\n已停用的任務清單。\n', captured: '2026-11-26T05:00:00Z'}
 // 中間版本（第 2 版）分享給了別的群組：這位觀看者能開的版本是 [1, 3]，版本號有空號。
-const gapSharing1: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-08', url: '', version: 1, recorded: '2026-12-09T03:00:00Z'}
-const gapSharing3: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-12-12', url: '', version: 3, recorded: '2026-12-13T03:00:00Z'}
+const gapSharing1: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-08', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-12-09T03:00:00Z'}
+const gapSharing3: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-12-12', url: '', version: 3, recordedBy: {subject: 'u-小明', name: '小明'}, recorded: '2026-12-13T03:00:00Z'}
 const gapV1: Version = {n: 1, digest: digest('f'), title: '缺號示範', author: '企劃丁', name: 'gap.md', text: '# 缺號 v1\n\n缺號示範的第一版。\n', captured: '2026-12-09T03:00:00Z'}
 const gapV3: Version = {n: 3, digest: digest('g'), title: '缺號示範', author: '企劃丁', name: 'gap.md', text: '# 缺號 v3\n\n缺號示範的第三版。\n', captured: '2026-12-13T03:00:00Z'}
 

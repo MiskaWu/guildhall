@@ -101,7 +101,7 @@ func newFixture(t *testing.T) *fixture {
 		Listen: ":0", WebDir: web,
 		PublicURL: "http://" + ts.Listener.Addr().String(), AdminGroups: []string{"admins"},
 		Groups:   []GroupName{{"planning", "企劃組"}, {"art", "美術組"}, {"everyone", "全體"}}, // admins 故意不命名，測名稱退回 ID
-		Branding: Branding{Name: "測試名稱", LogoURL: "/logo.svg", Colors: map[string]string{"accent": "#336699"}, HomeText: "歡迎"},
+		Branding: Branding{Name: "測試名稱", LogoURL: "/logo.svg", Colors: BrandColors{Accent: "#336699"}, HomeText: "歡迎"},
 	}
 	cfg.Auth = auth.Config{Issuer: idp.URL, ClientID: "cid", ClientSecret: "csecret", RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback"}
 	a, err := auth.New(cfg.Auth, store, auth.WithLogger(logger))
@@ -503,7 +503,7 @@ func TestViewerOfIsTheOnlyIdentityResolution(t *testing.T) {
 		t.Fatal("沒登入應回 ok=false")
 	}
 	v, ok := f.srv.viewerOf(req(&auth.Viewer{Subject: "u1", Name: "顯示名稱", Groups: []string{"全體", "企劃組"}}))
-	if want := (knowledge.Viewer{Subject: "u1", Groups: []string{"全體", "企劃組"}}); !ok || !reflect.DeepEqual(v, want) {
+	if want := (knowledge.Viewer{Subject: "u1", Name: "顯示名稱", Groups: []string{"全體", "企劃組"}}); !ok || !reflect.DeepEqual(v, want) {
 		t.Fatalf("一般成員: %+v，應為 %+v", v, want)
 	}
 	v, _ = f.srv.viewerOf(req(&auth.Viewer{Subject: "u2", Groups: []string{"全體", "admins"}}))

@@ -34,7 +34,7 @@ func TestWorkflow(t *testing.T) {
 		}
 		return res.Docs
 	}
-	command(nil, "apply", "testdata/demo.json")
+	command(nil, "apply", "-recorder-subject", "op-1", "-recorder-name", "操作員", "testdata/demo.json")
 
 	// The handover story: what 小明 shared is the version he shared, not the latest one.
 	rs := search("-q", "升星 hero_07", "-source", "discord", "-by", "小明", "-channel", "玩法設計", "-from", "2026-11-01", "-to", "2026-11-30")
@@ -43,7 +43,7 @@ func TestWorkflow(t *testing.T) {
 	}
 	m := rs[0].Matches[0]
 	if !rs[0].Missing || rs[0].Latest != 2 || m.Sharing.Version != 1 || m.Sharing.SharedBy != "小明" || m.Sharing.Group != "design" ||
-		m.Author != "企劃甲" || !strings.Contains(m.Snippet, "8 枚") || strings.Contains(m.Snippet, "12 枚") {
+		m.Sharing.RecordedBy != (knowledge.Recorder{Subject: "op-1", Name: "操作員"}) || m.Author != "企劃甲" || !strings.Contains(m.Snippet, "8 枚") || strings.Contains(m.Snippet, "12 枚") {
 		t.Errorf("wrong handover result: %+v", rs)
 	}
 	if rs = search("-by", "小明"); len(rs) != 1 || len(rs[0].Matches) != 1 || rs[0].Matches[0].Sharing.Version != 1 || !strings.Contains(rs[0].Matches[0].Snippet, "8 枚") {
@@ -79,9 +79,9 @@ func TestWorkflow(t *testing.T) {
 		t.Fatal("export changed bytes", err)
 	}
 	command(os.ErrExist, "export", "hero", "1", path)
-	command(nil, "apply", "testdata/revoke.json")
-	command(knowledge.ErrDenied, "apply", "testdata/late.json")
-	command(knowledge.ErrDenied, "apply", "testdata/demo.json") // old batch must not re-enable history on partial failure
+	command(nil, "apply", "-recorder-subject", "op-1", "testdata/revoke.json")
+	command(knowledge.ErrDenied, "apply", "-recorder-subject", "op-1", "testdata/late.json")
+	command(knowledge.ErrDenied, "apply", "-recorder-subject", "op-1", "testdata/demo.json") // old batch must not re-enable history on partial failure
 	if len(search()) != 0 {
 		t.Fatal("document visible after revoke")
 	}
@@ -104,10 +104,13 @@ func TestRemovedSourceAndFailedImport(t *testing.T) {
 		if err := os.WriteFile(manifest, []byte(payload), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return run(db, []string{"apply", manifest}, &out)
+		return run(db, []string{"apply", "-recorder-subject", "op-2", manifest}, &out)
 	}
 	if err := do(batch); err != nil {
 		t.Fatal(err)
+	}
+	if err := run(db, []string{"apply", manifest}, &out); !errors.Is(err, knowledge.ErrInvalid) {
+		t.Errorf("apply without -recorder-subject must be refused, got %v", err)
 	}
 	noGroup := strings.ReplaceAll(batch, "\"Group\":\"g\",", "")
 	if err := do(noGroup); !errors.Is(err, knowledge.ErrInvalid) {

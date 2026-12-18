@@ -43,7 +43,9 @@ Casdoor 只綁 `127.0.0.1:8000`（要換埠：`CASDOOR_PORT=8001`，並把 `serv
 - **`storage` 必須明寫**：`memory`（記憶體，重啟就沒了，只給開發；可搭 `seed`）或 `postgres`（要設 `database.url`，啟動時自動建表，不准設 `seed`）。沒寫、寫錯、或和 `database.url`／`seed` 搭錯都拒絕啟動，不會默默退回記憶體。
 - 想換成自己的資料：複製 `deploy/dev/seed/` 改檔案，格式與 `testdata/demo.json` 相同（先 `grant`，再一筆一筆 `capture`；群組要寫成 Casdoor 發出的值，例如 `dev-org/planning`）。
 - 上傳、撤下都在記憶體裡，重啟後消失。
-- **來源只收固定清單** `discord`、`nas`、`drive`、`other`（契約的 `Source`）：上傳不在清單裡回 422，搜尋時回 400；seed 檔裡的來源也要在清單內（測試會檢查）。
+- **來源只收固定清單** `discord`、`nas`、`drive`、`other`：清單只在領域層定義一份（`knowledge.Sources()`），契約的 `Source` 照抄，測試逐項比對。上傳不在清單裡回 422（要完全相符，大小寫不同也不行），搜尋時回 400（搜尋不分大小寫）；seed 檔裡的來源也要在清單內（測試會檢查）。
+- **收錄者**：每一筆分享都記下「誰收錄的」（`recordedBy`：`subject` 與顯示名稱），由伺服器依登入身分填，不從請求來；`sharedBy` 只是收錄者自己說的「原本是誰分享的」，可以填別人的名字，但改不了收錄者。上傳成功時伺服器紀錄會寫下收錄者的 `subject`（欄位 `recorder`），事後查得到。seed 檔的收錄者固定是 `seed`（顯示名稱「種子資料」）。
+- **品牌色**：`branding.colors` 只收 `primary` 與 `accent`，格式 `#RRGGBB`；其他鍵或格式不對都拒絕啟動。其他顏色（含深色模式）由前端推導。
 - **群組的顯示名稱由部署決定**：設定檔的 `groups: [{id, name}]`（兩份開發設定都已照 `init_data.json` 的群組顯示名稱寫好，管理群組也命名）。
   `/api/me` 的群組與每筆分享的群組都以 `{id, name}` 送出；設定沒命名的群組，名稱就等於 ID。上傳與篩選仍然只認 ID，顯示名稱不能當群組用。
 

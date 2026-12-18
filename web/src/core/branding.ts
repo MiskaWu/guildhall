@@ -1,14 +1,18 @@
+import type {components} from '../api/schema.gen.ts'
 import {safeLogoUrl} from './url.ts'
 
 // 品牌由部署設定決定（/api/branding）。預設是中性外觀，不含任何組織的名稱或網址。
 // 契約給名稱、標誌網址、顏色與首頁文字；沒設的欄位用中性預設。
 // 顏色只接受 primary 與 accent，其他名稱一律忽略：部署設定不能藉由 colors 覆蓋畫面上任何別的 CSS 變數（含深色模式的底色）。
+// 白名單的鍵來自契約產生的型別：契約多一個顏色，這裡編譯就會要求處理；少一個，這裡也會報錯。
+type ContractColors = NonNullable<components['schemas']['Branding']['colors']>
+export type ColorKey = keyof ContractColors
 export type RawBranding = {name?: string; logoUrl?: string | null; homeText?: string; colors?: Record<string, string>}
 
 export type Branding = {
   name: string
   logoUrl?: string
-  colors: Record<string, string>
+  colors: Partial<Record<ColorKey, string>>
   homeTitle: string
   homeText: string
 }
@@ -20,15 +24,16 @@ export const defaultBranding: Branding = {
   homeText: '用「誰分享、在哪裡、什麼時候」加關鍵字，找回文件分享當時的內容。',
 }
 
-const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
-const allowedColors = ['primary', 'accent'] as const
+// 契約的格式是 #RRGGBB（pattern ^#[0-9a-fA-F]{6}$）。
+const hex = /^#[0-9a-f]{6}$/i
+const allowedColors: readonly ColorKey[] = ['primary', 'accent']
 
 export function safeColor(c: string | undefined): string | undefined {
   return c && hex.test(c.trim()) ? c.trim() : undefined
 }
 
 export function resolveBranding(raw: RawBranding | null | undefined): Branding {
-  const colors: Record<string, string> = {}
+  const colors: Partial<Record<ColorKey, string>> = {}
   for (const key of allowedColors) {
     const color = safeColor(raw?.colors?.[key])
     if (color) colors[key] = color
@@ -45,8 +50,7 @@ export function resolveBranding(raw: RawBranding | null | undefined): Branding {
 }
 
 function rgb(color: string): [number, number, number] {
-  let h = color.slice(1)
-  if (h.length === 3) h = [...h].map((c) => c + c).join('')
+  const h = color.slice(1)
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number]
 }
 

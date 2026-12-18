@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -59,12 +60,42 @@ type Database struct {
 	URL string `yaml:"url"`
 }
 
-// Branding 是品牌設定。Colors 的鍵是 CSS 自訂屬性名（不含開頭的 --），例如 accent。
+// Branding 是品牌設定。顏色只有主色與強調色（契約 Branding.colors），其他顏色（含深色模式）由前端推導並保證對比；
+// 所以設定檔不收別的鍵，也不收別的格式。
 type Branding struct {
-	Name     string            `yaml:"name"`
-	LogoURL  string            `yaml:"logo_url"`
-	Colors   map[string]string `yaml:"colors"`
-	HomeText string            `yaml:"home_text"`
+	Name     string      `yaml:"name"`
+	LogoURL  string      `yaml:"logo_url"`
+	Colors   BrandColors `yaml:"colors"`
+	HomeText string      `yaml:"home_text"`
+}
+
+// BrandColors 是 #RRGGBB；沒設的不送出。
+type BrandColors struct {
+	Primary string `yaml:"primary"`
+	Accent  string `yaml:"accent"`
+}
+
+var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func (c BrandColors) check() error {
+	for name, v := range map[string]string{"primary": c.Primary, "accent": c.Accent} {
+		if v != "" && !hexColor.MatchString(v) {
+			return fmt.Errorf("branding.colors.%s 必須是 #RRGGBB（實際為 %q）", name, v)
+		}
+	}
+	return nil
+}
+
+// present 是線上格式：只含有設的顏色。
+func (c BrandColors) present() map[string]string {
+	out := map[string]string{}
+	if c.Primary != "" {
+		out["primary"] = c.Primary
+	}
+	if c.Accent != "" {
+		out["accent"] = c.Accent
+	}
+	return out
 }
 
 // LoadConfig 讀 YAML 設定檔。未知的欄位視為錯誤，免得打錯字被默默忽略。
@@ -97,6 +128,9 @@ func ParseConfig(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("設定 public_url: %w", err)
 	}
 	if err := c.checkStorage(local); err != nil {
+		return Config{}, err
+	}
+	if err := c.Branding.Colors.check(); err != nil {
 		return Config{}, err
 	}
 	seen := map[string]bool{}

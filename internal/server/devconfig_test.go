@@ -134,8 +134,8 @@ func TestDevConfigsMatchCasdoorInitData(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, e := range events {
-				if e.Action == "capture" && !slices.Contains(sources, e.Source) {
-					t.Errorf("seed 第 %d 筆的來源 %q 不在 %v", i+1, e.Source, sources)
+				if e.Action == "capture" && !knowledge.ValidSource(e.Source) {
+					t.Errorf("seed 第 %d 筆的來源 %q 不在 %v", i+1, e.Source, knowledge.Sources())
 				}
 			}
 			if len(cfg.AdminGroups) == 0 {

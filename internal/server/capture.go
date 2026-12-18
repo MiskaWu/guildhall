@@ -55,7 +55,7 @@ func (s *Server) capture(w http.ResponseWriter, r *http.Request, v knowledge.Vie
 	}
 	sharedBy := form.fields["sharedBy"]
 	if sharedBy == "" {
-		sharedBy = displayNameOf(r)
+		sharedBy = v.Name
 	}
 	rec, err := s.lib.Upload(r.Context(), v, knowledge.Upload{
 		Doc: form.fields["doc"], At: time.Now().UTC(),
@@ -68,6 +68,9 @@ func (s *Server) capture(w http.ResponseWriter, r *http.Request, v knowledge.Vie
 	if err != nil {
 		return err
 	}
+	// 事後要查得到是誰收錄的：收錄者的身分來自登入，和資料庫裡存的 recordedBy 是同一個值。
+	s.logger.Info("收錄", "recorder", v.Subject, "doc", rec.Doc, "version", rec.Version, "created", rec.Created,
+		"group", form.fields["group"], "source", form.fields["source"])
 	writeJSON(w, http.StatusCreated, struct {
 		Doc     string `json:"doc"`
 		Version int    `json:"version"`
@@ -170,9 +173,7 @@ func checkCaptureFields(f map[string]string) error {
 			return err
 		}
 	}
-	if err := checkSource(f["source"]); err != nil { // 契約要求 source，而且只收固定清單
-		return err
-	}
+	// source 只收固定清單，由領域層用 knowledge.Sources() 驗：只有一份定義。
 	if raw := f["url"]; raw != "" {
 		// 只收 http(s)：畫面會把它當連結，javascript: 之類的網址不能進來。
 		u, err := url.Parse(raw)

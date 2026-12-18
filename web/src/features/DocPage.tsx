@@ -199,6 +199,7 @@ function DocContent() {
                       <span className={`${styles.small} ${styles.muted}`}>
                         {place(s)} · {s.sharedOn}
                       </span>
+                      <span className={`${styles.small} ${styles.muted}`}>由 {s.recordedBy.name} 收錄</span>
                     </span>
                   </DocLink>
                   {orig ? (

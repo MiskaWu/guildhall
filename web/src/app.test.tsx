@@ -37,6 +37,17 @@ describe('搜尋結果', () => {
     expect(within(row).getByText('正常')).toBeTruthy()
   })
 
+  it('收錄者和分享者不同才多一句「（某某 收錄）」；相同就不重複', async () => {
+    renderAt('/search?q=12+枚')
+    const diff = (await screen.findAllByRole('link', {name: '角色升星設計'}))[0]!.closest('li')!
+    expect(diff.textContent).toContain('小芳')
+    expect(diff.textContent).toContain('（上傳者乙 收錄）')
+    cleanup()
+    renderAt('/search?q=8+枚')
+    const same = (await screen.findByRole('link', {name: '角色升星設計'})).closest('li')!
+    expect(same.textContent).not.toContain('收錄）')
+  })
+
   it('每個文件連結都指向那次分享釘住的版本，而且網址長得和「複製固定連結」一樣', async () => {
     renderAt('/search?q=8+枚')
     await screen.findByRole('link', {name: '角色升星設計'})
@@ -175,6 +186,8 @@ describe('文件頁', () => {
     expect(docLinks).toEqual(['/docs/hero?v=1', '/docs/hero?v=2'])
     expect(within(aside).getByText(/小芳/)).toBeTruthy()
     expect(within(aside).getByText(/NAS #企劃目錄/)).toBeTruthy()
+    // 每一筆都寫由誰收錄（防冒名）：小芳那筆是上傳者乙收的，小明那筆是小明自己。
+    expect(within(aside).getAllByText(/^由 .+ 收錄$/).map((e) => e.textContent)).toEqual(['由 小明 收錄', '由 上傳者乙 收錄'])
   })
 
   it.each(['1)', '01', '1.0', '', 'one'])('版本參數 v=%j 不合法：和「找不到」同一句話，不會默默開最新版', async (v) => {

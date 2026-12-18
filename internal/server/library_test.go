@@ -87,7 +87,7 @@ func TestApplySeedRejectsBadFiles(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Remove(secret) })
 	grant := `{"ID":"d1","Action":"grant"},`
-	ok := `{"ID":"d1","Action":"capture","Epoch":1,"Title":"t","Author":"a","Group":"g","Source":"s","SharedBy":"b","Date":"2026-01-02","File":"a.md"}`
+	ok := `{"ID":"d1","Action":"capture","Epoch":1,"Title":"t","Author":"a","Group":"g","Source":"other","SharedBy":"b","Date":"2026-01-02","File":"a.md"}`
 	write("a.md", "內容")
 	cases := map[string]string{
 		"檔案跳出目錄":   strings.Replace(ok, `"a.md"`, `"../outside.md"`, 1),

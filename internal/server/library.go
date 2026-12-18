@@ -50,6 +50,9 @@ func OpenLibrary(ctx context.Context, cfg Config, logger *slog.Logger) (knowledg
 	return lib, func() {}, nil
 }
 
+// SeedRecorder 是 seed 檔所有收錄的收錄者：種子資料不是哪個人收錄的，事後查得到它是種子。
+var SeedRecorder = knowledge.Recorder{Subject: "seed", Name: "種子資料"}
+
 // seedEvent 是 seed 檔的一行，格式同 testdata/demo.json。File 相對於 seed 檔所在的目錄。
 type seedEvent struct {
 	ID, Action                                                       string
@@ -80,7 +83,7 @@ func ApplySeed(ctx context.Context, lib knowledge.Library, path string) (int, er
 	}
 	defer root.Close()
 	for i, e := range events {
-		c := knowledge.Change{Doc: e.ID, Action: knowledge.Action(e.Action), Epoch: e.Epoch, At: time.Now().UTC()}
+		c := knowledge.Change{Doc: e.ID, Action: knowledge.Action(e.Action), Epoch: e.Epoch, At: time.Now().UTC(), Recorder: SeedRecorder}
 		if c.Action == knowledge.Capture {
 			v, err := readSeedFile(root, e.File)
 			if err != nil {

@@ -14,13 +14,12 @@ const need = (v, what) => {
 
 const upload = need(spec.paths?.['/api/captures']?.post?.requestBody?.content?.['multipart/form-data']?.schema?.properties, '收錄請求的欄位')
 const maxLength = (name) => need(upload[name]?.maxLength, `收錄欄位 ${name} 的 maxLength`)
-// 檔案大小上限目前只寫在 description（"At most 8 MiB"），沒有機器可讀的欄位；抓不到就讓產生失敗，不默默用舊值。
-const fileMatch = /At most (\d+) MiB/.exec(need(upload.file?.description, '收錄檔案的 description'))
-if (!fileMatch) throw new Error('收錄檔案的 description 不再是 "At most N MiB"，請更新 scripts/gen-contract.mjs')
+const fileMaxBytes = need(upload.file?.['x-max-bytes'], '收錄檔案的 x-max-bytes')
+if (!Number.isSafeInteger(fileMaxBytes) || fileMaxBytes <= 0) throw new Error('收錄檔案的 x-max-bytes 必須是正整數')
 const search = need(spec.paths?.['/api/search']?.get?.parameters, '搜尋參數').find((p) => p.name === 'q')
 
 const out = {
-  fileMaxBytes: Number(fileMatch[1]) * 1024 * 1024,
+  fileMaxBytes,
   capture: {
     titleMax: maxLength('title'),
     authorMax: maxLength('author'),

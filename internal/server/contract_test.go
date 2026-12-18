@@ -175,15 +175,16 @@ func TestContractRoutesMatchSpec(t *testing.T) {
 	}
 }
 
-// 契約的來源清單與伺服器擋的清單必須逐項相同：只改其中一邊，這裡就紅。
+// 契約的來源清單與領域層的唯一定義（knowledge.Sources()）必須逐項相同：只改其中一邊，這裡就紅。
+// 伺服器自己不留一份清單。
 func TestSourceListMatchesContract(t *testing.T) {
 	c := loadContract(t)
 	var spec []string
 	for _, v := range c.doc.Components.Schemas["Source"].Value.Enum {
 		spec = append(spec, v.(string))
 	}
-	if !slices.Equal(spec, sources) {
-		t.Fatalf("契約的來源清單 %v 與伺服器的 %v 不同", spec, sources)
+	if !slices.Equal(spec, knowledge.Sources()) {
+		t.Fatalf("契約的來源清單 %v 與 knowledge.Sources() 的 %v 不同", spec, knowledge.Sources())
 	}
 }
 

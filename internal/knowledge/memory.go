@@ -79,8 +79,8 @@ func (m *memoryRepo) Save(ctx context.Context, d Document) error {
 	return nil
 }
 
-// Candidates returns the next documents by ID, whatever q and v ask: the
-// library applies all rules itself.
+// Candidates returns the next documents by ID, whatever q asks: the library
+// applies all rules itself. Only v's visible versions carry their text.
 func (m *memoryRepo) Candidates(ctx context.Context, v Viewer, q Query, after string, limit int) ([]Document, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -93,8 +93,13 @@ func (m *memoryRepo) Candidates(ctx context.Context, v Viewer, q Query, after st
 	out := make([]Document, 0, len(ids))
 	for _, id := range ids {
 		d := clone(m.docs[id])
-		for i := range d.Versions {
-			d.Versions[i].Text = m.texts[id][d.Versions[i].N]
+		// Only the texts of versions a sharing of v's pins are loaded, as
+		// Repository.Candidates allows, so a library that reads any other
+		// version's text sees an empty one.
+		for _, s := range d.Sharings {
+			if d.Allowed && (v.Admin || slices.Contains(v.Groups, s.Group)) {
+				d.Versions[s.Version-1].Text = m.texts[id][s.Version]
+			}
 		}
 		out = append(out, d)
 	}

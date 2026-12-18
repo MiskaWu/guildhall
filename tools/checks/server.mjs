@@ -45,7 +45,7 @@ async function stop(p){
 }
 
 // 寫一份設定並啟動 cmd/server。issuer 不給就指向連不上的位址。
-async function startServer(bin,name,{extra='',issuer,storage='memory',expectUp=true}={}){
+async function startServer(bin,name,{extra='',issuer,storage='memory',colors='{primary: "#0a1b2c", accent: "#123456"}',expectUp=true}={}){
   const port=await freePort()
   const web=join(work,'web');mkdirSync(web,{recursive:true})
   writeFileSync(join(web,'index.html'),'<!doctype html><title>spa</title>')
@@ -58,7 +58,7 @@ ${storage?`storage: ${storage}\n`:''}groups:
   - {id: dev-org/everyone, name: 全體}
   - {id: dev-org/planning, name: 企劃組}
   - {id: dev-org/art, name: 美術組}
-branding: {name: 檢查用, colors: {accent: "#123456"}}
+branding: {name: 檢查用, colors: ${colors}}
 auth:
   issuer: ${issuer??`http://127.0.0.1:${await freePort()}`}
   client_id: guildhall-dev-client
@@ -128,9 +128,10 @@ async function story(base,label,{seeded}){
   const mark=`story${Date.now()}x${randomBytes(3).toString('hex')}`
   const body1=`# 企劃文件\n\n${mark} 初版：升星需要三枚星塵。\n`
   const body2=`# 企劃文件\n\n${mark} 第二版：升星改成兩枚星塵。\n`
-  const upload=(s,{group,doc,text=body1,name=`${mark}.md`,source='other'})=>{
+  const upload=(s,{group,doc,text=body1,name=`${mark}.md`,source='other',sharedBy})=>{
     const f=new FormData()
     f.append('file',new Blob([text]),name);f.append('group',group);f.append('source',source);f.append('channel','檢查');f.append('sharedOn',today)
+    if(sharedBy)f.append('sharedBy',sharedBy)
     if(doc)f.append('doc',doc)
     return s.fetch('/api/captures',{method:'POST',body:f})
   }
@@ -145,10 +146,28 @@ async function story(base,label,{seeded}){
   assert.equal(found.results.length,1,'alice 應搜得到');assert.equal(found.results[0].doc,doc)
   assert.equal(found.results[0].matches[0].sharing.sharedBy,'Alice（企劃）','分享者預設為上傳者的顯示名稱')
   assert.deepEqual(found.results[0].matches[0].sharing.group,{id:'dev-org/planning',name:'企劃組'},'分享所屬群組帶顯示名稱')
-  // 來源只收固定清單：上傳不在清單裡 422，搜尋 400；顯示名稱不能當群組 ID 用。
+  // 來源只收固定清單（領域層唯一的定義）：上傳不在清單裡 422（大小寫不同也不行），搜尋 400；顯示名稱不能當群組 ID 用。
   ok(await upload(alice,{group:'dev-org/planning',source:'chat'}),422,'上傳來源 chat')
+  ok(await upload(alice,{group:'dev-org/planning',source:'Discord'}),422,'上傳來源 Discord（大小寫不同）')
   ok(await alice.fetch('/api/search?source=chat'),400,'搜尋來源 chat')
   ok(await upload(alice,{group:'企劃組'}),403,'用顯示名稱當群組')
+
+  // 一之一、收錄者由登入身分決定，不由請求決定：alice 自己上傳的那筆，收錄者是 alice。
+  assert.deepEqual(found.results[0].matches[0].sharing.recordedBy,{subject:me.subject,name:'Alice（企劃）'},'收錄者是登入的 alice')
+  // bob 上傳到全體可見的群組，把分享者填成「Alice」：recordedBy 仍然是 bob；alice 看到的那一筆也是。
+  const bobMe=await json(await bob.fetch('/api/me'))
+  assert.notEqual(bobMe.subject,me.subject)
+  const impersonation=`imp${randomBytes(4).toString("hex")}z`
+  const bobDoc=await json(ok(await upload(bob,{group:'dev-org/everyone',sharedBy:'Alice',text:`# 冒名測試\n\n${impersonation}\n`,name:`${impersonation}.md`}),201,'bob 上傳並把分享者填成 Alice'))
+  for(const [who,s] of [['bob',bob],['alice',alice]]){
+    const hit=(await search(s,impersonation)).results.find(r=>r.doc===bobDoc.doc)
+    assert.ok(hit,`${who} 應搜得到 bob 上傳的文件`)
+    const sh=hit.matches[0].sharing
+    assert.equal(sh.sharedBy,'Alice',`${who} 看到的 sharedBy 是 bob 填的「Alice」`)
+    assert.deepEqual(sh.recordedBy,{subject:bobMe.subject,name:bobMe.name},`${who} 看到的 recordedBy 仍是 bob，不是 Alice`)
+  }
+  const bobPage=await json(ok(await alice.fetch(`/api/docs/${bobDoc.doc}`),200,'alice 開 bob 上傳的文件'))
+  assert.deepEqual(bobPage.sharings.map(s=>s.recordedBy),[{subject:bobMe.subject,name:bobMe.name}],'文件頁的每筆分享也帶 recordedBy')
 
   // 二、bob（美術組）搜不到、打不開；看不到的與不存在的 404 一模一樣，不洩漏「它存在」。
   assert.equal((await search(bob,mark)).results.length,0,'bob 不該搜到')
@@ -227,6 +246,7 @@ async function story(base,label,{seeded}){
     for(const s of [aliceSeed,bobSeed])assert.ok((await search(s,'手冊')).results.some(r=>r.doc==='seed-handbook'),'全體都該看得到手冊')
     const old=await json(ok(await aliceSeed.fetch('/api/docs/seed-upgrade-rules/versions/1'),200,'種子版本 1'))
     assert.ok(old.version.text.includes('三枚'))
+    assert.deepEqual(seededDoc.matches[0].sharing.recordedBy,{subject:'seed',name:'種子資料'},'種子資料的收錄者是 seed')
   }
   console.log(`  ${label}：故事通過（${since(t0)}）`)
   return {mark,doc}
@@ -248,7 +268,7 @@ try{
     const base=s.base
     assert.deepEqual(await (await fetch(base+'/healthz')).json(),{status:'ok',version:'check-1.2.3'},'版本應來自 ldflags')
     const branding=await (await fetch(base+'/api/branding')).json()
-    assert.equal(branding.name,'檢查用');assert.equal(branding.colors.accent,'#123456');assert.equal(branding.logoUrl,null)
+    assert.equal(branding.name,'檢查用');assert.deepEqual(branding.colors,{primary:'#0a1b2c',accent:'#123456'},'契約只有 primary 與 accent');assert.equal(branding.logoUrl,null)
     const me=await fetch(base+'/api/me')
     assert.equal(me.status,401);assert.equal(me.headers.get('content-type'),'application/problem+json')
     assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403)
@@ -329,6 +349,8 @@ try{
     }
     const db='database: {url: "postgres://u@127.0.0.1:1/db"}\n'
     await refuse('postgres-with-seed',{storage:'postgres',extra:`seed: ${JSON.stringify(seed)}\n${db}`},/seed/)
+    await refuse('brand-color-other-key',{colors:'{surface: "#ffffff"}'},/surface/)
+    await refuse('brand-color-bad-format',{colors:'{accent: "#fff"}'},/#RRGGBB/)
     await refuse('no-storage',{storage:'',extra:''},/storage/)
     await refuse('memory-with-database',{extra:db},/database\.url/)
   }

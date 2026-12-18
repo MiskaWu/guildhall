@@ -121,12 +121,9 @@ func (s *Server) branding(w http.ResponseWriter, _ *http.Request) {
 		LogoURL  *string           `json:"logoUrl"`
 		Colors   map[string]string `json:"colors"`
 		HomeText string            `json:"homeText"`
-	}{Name: b.Name, Colors: map[string]string{}, HomeText: b.HomeText}
+	}{Name: b.Name, Colors: b.Colors.present(), HomeText: b.HomeText}
 	if b.LogoURL != "" {
 		out.LogoURL = &b.LogoURL
-	}
-	for k, v := range b.Colors {
-		out.Colors[k] = v
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -139,7 +136,7 @@ func (s *Server) viewerOf(r *http.Request) (knowledge.Viewer, bool) {
 	if !ok {
 		return knowledge.Viewer{}, false
 	}
-	out := knowledge.Viewer{Subject: v.Subject, Groups: append([]string{}, v.Groups...)}
+	out := knowledge.Viewer{Subject: v.Subject, Name: v.Name, Groups: append([]string{}, v.Groups...)}
 	for _, g := range v.Groups {
 		if s.admins[g] {
 			out.Admin = true
@@ -171,26 +168,14 @@ func (s *Server) groupsJSON(ids []string) []groupJSON {
 	return out
 }
 
-// displayNameOf 是登入者的顯示名稱，只用來當預設值（例如上傳的分享者），不參與任何權限判斷。
-func displayNameOf(r *http.Request) string {
-	if v, ok := auth.ViewerFrom(r.Context()); ok {
-		return v.Name
-	}
-	return ""
-}
-
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	v, _ := s.viewerOf(r)
-	name := v.Subject // 顯示名稱只給畫面用，不是領域的觀看者資料
-	if av, ok := auth.ViewerFrom(r.Context()); ok {
-		name = av.Name
-	}
 	writeJSON(w, http.StatusOK, struct {
 		Subject string      `json:"subject"`
 		Name    string      `json:"name"`
 		Groups  []groupJSON `json:"groups"`
 		Admin   bool        `json:"admin"`
-	}{v.Subject, name, s.groupsJSON(v.Groups), v.Admin})
+	}{v.Subject, v.Name, s.groupsJSON(v.Groups), v.Admin})
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) {

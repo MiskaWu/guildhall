@@ -20,7 +20,7 @@ var operator = knowledge.Viewer{Subject: "operator", Admin: true}
 
 // storeFormat tags the local file, so a file from an older layout is refused
 // instead of being read as an empty catalog.
-const storeFormat = 2
+const storeFormat = 3
 
 // store is the private local file: the changes the library accepted, in order.
 // Replaying them through the library rebuilds the catalog, rules included.
@@ -64,7 +64,7 @@ func load(path string) (*store, error) {
 
 func run(db string, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: guildhall [-db path] apply manifest.json | search [filters] | read id [version] | export id version newfile")
+		return errors.New("usage: guildhall [-db path] apply -recorder-subject ID [-recorder-name NAME] manifest.json | search [filters] | read id [version] | export id version newfile")
 	}
 	ctx := context.Background()
 	st, err := load(db)
@@ -79,11 +79,21 @@ func run(db string, args []string, out io.Writer) error {
 	}
 	switch args[0] {
 	case "apply":
-		if len(args) != 2 {
-			return errors.New("expected manifest path")
+		set := flag.NewFlagSet("apply", flag.ContinueOnError)
+		var rec knowledge.Recorder
+		set.StringVar(&rec.Subject, "recorder-subject", "", "who records this batch (required): a stable ID")
+		set.StringVar(&rec.Name, "recorder-name", "", "display name of the recorder")
+		if err = set.Parse(args[1:]); err != nil {
+			return err
+		}
+		if set.NArg() != 1 {
+			return errors.New("usage: apply -recorder-subject ID [-recorder-name NAME] manifest.json")
+		}
+		if rec.Subject == "" {
+			return fmt.Errorf("%w: apply needs -recorder-subject: every capture records who recorded it", knowledge.ErrInvalid)
 		}
 		// The catalog is rewritten only when the whole batch is accepted.
-		if err = apply(ctx, lib, st, args[1]); err != nil {
+		if err = apply(ctx, lib, st, set.Arg(0), rec); err != nil {
 			return err
 		}
 		if err = save(db, st); err != nil {
@@ -154,7 +164,7 @@ func run(db string, args []string, out io.Writer) error {
 }
 
 // Only import manifests reviewed by the operator. Paths stay under their directory.
-func apply(ctx context.Context, lib knowledge.Library, st *store, path string) error {
+func apply(ctx context.Context, lib knowledge.Library, st *store, path string, rec knowledge.Recorder) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -175,7 +185,7 @@ func apply(ctx context.Context, lib knowledge.Library, st *store, path string) e
 	}
 	defer root.Close()
 	for i, e := range events {
-		c := knowledge.Change{Doc: e.ID, Action: knowledge.Action(e.Action), Epoch: e.Epoch, At: time.Now().UTC()}
+		c := knowledge.Change{Doc: e.ID, Action: knowledge.Action(e.Action), Epoch: e.Epoch, At: time.Now().UTC(), Recorder: rec}
 		if c.Action == knowledge.Capture {
 			v, err := readSource(root, e.File)
 			if err != nil {

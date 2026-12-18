@@ -21,7 +21,7 @@ seed: deploy/dev/seed/events.json # 開發用合成資料，灌進記憶體儲�
 branding:
   name: Guildhall
   logo_url: ""
-  colors: { accent: "#3b5bdb" } # 鍵是 CSS 自訂屬性名（不含 --）
+  colors: { accent: "#3b5bdb" } # 只有 primary 與 accent，格式 #RRGGBB；其他顏色由前端推導
   home_text: 用「誰分享、在哪裡、什麼時候」加關鍵字，找回分享當時的那一版。
 
 auth:

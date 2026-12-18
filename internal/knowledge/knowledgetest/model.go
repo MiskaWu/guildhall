@@ -39,6 +39,13 @@ import (
 //	T  like A but under another title
 //	S  like M, scheduled under a stale epoch
 //	U  a viewer of group y uploads text A to the document for group y
+//
+// Every capture's Sharing carries a forged RecordedBy that the library must
+// replace: with the operator for a source, with the uploader for U. U after
+// GCBA is the case where the latest version of all (A, shared with x) equals
+// the upload but the uploader's latest (B) does not, so a new version is due.
+// After each history, malformed input (a source outside Sources(), a capture
+// without a recorder) must be refused with ErrInvalid and change nothing.
 const Alphabet = "GRABCMLTSU"
 
 const (
@@ -55,9 +62,11 @@ var textB = "HERO_07  升星需求整理\n\n" + strings.Repeat("一星到五星�
 	"最後決議：需要 12 枚碎片，營地確認後生效。" + strings.Repeat("附錄記錄了每次討論的時間與參與者。", 4)
 
 var (
-	ming     = knowledge.Sharing{Group: "x", Source: "discord", Channel: "玩法設計", SharedBy: "小明", SharedOn: "2026-11-18", URL: "https://chat.example/m/1"}
-	fang     = knowledge.Sharing{Group: "y", Source: "nas", Channel: "企劃目錄", SharedBy: "小芳", SharedOn: "2026-12-02"}
-	uploader = knowledge.Viewer{Subject: "uploader-y", Groups: []string{"y"}}
+	forged   = knowledge.Recorder{Subject: "forged", Name: "冒名"}
+	operator = knowledge.Recorder{Subject: "cli-operator", Name: "管理員"}
+	ming     = knowledge.Sharing{Group: "x", Source: "discord", Channel: "玩法設計", SharedBy: "小明", SharedOn: "2026-11-18", URL: "https://chat.example/m/1", RecordedBy: forged}
+	fang     = knowledge.Sharing{Group: "y", Source: "nas", Channel: "企劃目錄", SharedBy: "小芳", SharedOn: "2026-12-02", RecordedBy: forged}
+	uploader = knowledge.Viewer{Subject: "uploader-y", Name: "上傳者乙", Groups: []string{"y"}}
 	base     = time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 )
 
@@ -187,15 +196,24 @@ func (m *model) apply(s step, at time.Time) knowledge.Receipt {
 		m.missing = true
 		m.checked = at
 	case knowledge.Capture:
+		// The version compared against: the latest of all for a source, the
+		// latest the uploader can open for an upload.
 		n := len(m.versions)
+		recorder := operator
+		if s.upload {
+			opens := versionsOf(m.visible(uploader))
+			n = opens[len(opens)-1]
+			recorder = knowledge.Recorder{Subject: uploader.Subject, Name: uploader.Name}
+		}
 		created := n == 0 || m.versions[n-1].text != s.text || m.versions[n-1].title != s.title
 		if created {
 			m.versions = append(m.versions, version{s.text, s.title, at})
-			n++
+			n = len(m.versions)
 		}
 		sh := s.sharing
 		sh.Version = n
 		sh.Recorded = at
+		sh.RecordedBy = recorder
 		if !slices.ContainsFunc(m.sharings, func(o knowledge.Sharing) bool { return sameSharing(o, sh) }) {
 			m.sharings = append(m.sharings, sh)
 		}
@@ -241,6 +259,7 @@ func replay(t *testing.T, lib knowledge.Library, history string) {
 			if s.action == knowledge.Capture {
 				c.Title, c.Author, c.Name = s.title, author, name
 				c.Raw, c.Text, c.Sharing = []byte(s.text), s.text, s.sharing
+				c.Recorder = operator
 			}
 			err = lib.Apply(ctx, c)
 		}
@@ -261,7 +280,38 @@ func replay(t *testing.T, lib knowledge.Library, history string) {
 			t.Fatalf("GUILDHALL_TRACE=%s at %s: receipt want %+v, got %+v", history, history[:i+1], receipt, got)
 		}
 	}
+	refuseMalformed(t, lib, history, &m)
 	observe(t, lib, history, &m)
+}
+
+// refuseMalformed sends input that is malformed whatever the document's state;
+// observe then checks that nothing changed.
+func refuseMalformed(t *testing.T, lib knowledge.Library, history string, m *model) {
+	t.Helper()
+	ctx := context.Background()
+	at := base.Add(time.Duration(len(history)+1) * time.Second)
+	badSource := fang
+	badSource.Source = "upload"
+	capture := func(sh knowledge.Sharing, rec knowledge.Recorder) knowledge.Change {
+		return knowledge.Change{Doc: doc, Action: knowledge.Capture, Epoch: m.epoch, At: at, Title: title, Author: author,
+			Name: name, Raw: []byte(textA), Text: textA, Sharing: sh, Recorder: rec}
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, knowledge.ErrInvalid) {
+			t.Fatalf("GUILDHALL_TRACE=%s: %s: want ErrInvalid, got %v", history, what, err)
+		}
+	}
+	refused("apply with a source outside Sources()", lib.Apply(ctx, capture(badSource, operator)))
+	refused("apply without a recorder", lib.Apply(ctx, capture(fang, knowledge.Recorder{Name: "無名"})))
+	receipt, err := lib.Upload(ctx, uploader, knowledge.Upload{Doc: doc, At: at, Title: title, Author: author,
+		Name: name, Raw: []byte(textA), Text: textA, Sharing: badSource})
+	refused("upload with a source outside Sources()", err)
+	if receipt != (knowledge.Receipt{}) {
+		t.Fatalf("GUILDHALL_TRACE=%s: refused upload returned receipt %+v", history, receipt)
+	}
+	_, err = lib.Search(ctx, viewers[2], knowledge.Query{Source: "upload"})
+	refused("search with a source outside Sources()", err)
 }
 
 func observe(t *testing.T, lib knowledge.Library, history string, m *model) {
@@ -339,7 +389,7 @@ func (m *model) visible(v knowledge.Viewer) []knowledge.Sharing {
 		if a.Version != b.Version {
 			return b.Version - a.Version
 		}
-		for _, p := range [][2]string{{a.Group, b.Group}, {a.Source, b.Source}, {a.Channel, b.Channel}, {a.SharedBy, b.SharedBy}, {a.URL, b.URL}} {
+		for _, p := range [][2]string{{a.Group, b.Group}, {a.Source, b.Source}, {a.Channel, b.Channel}, {a.SharedBy, b.SharedBy}, {a.URL, b.URL}, {a.RecordedBy.Subject, b.RecordedBy.Subject}} {
 			if c := strings.Compare(p[0], p[1]); c != 0 {
 				return c
 			}
@@ -427,8 +477,9 @@ func stamp(t time.Time) string {
 }
 
 func renderSharing(s knowledge.Sharing) string {
-	return fmt.Sprintf("v%d group=%s source=%s channel=%s by=%s on=%s url=%s recorded=%s",
-		s.Version, s.Group, s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, stamp(s.Recorded))
+	return fmt.Sprintf("v%d group=%s source=%s channel=%s by=%s on=%s url=%s recorded=%s recorder=%s/%s",
+		s.Version, s.Group, s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, stamp(s.Recorded),
+		s.RecordedBy.Subject, s.RecordedBy.Name)
 }
 
 func renderResults(rs []knowledge.Result) string {

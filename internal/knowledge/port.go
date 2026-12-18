@@ -24,19 +24,26 @@ import (
 //     pinned to the version it captured. Content identical to the latest
 //     version (bytes, title and author) adds no version and the sharing pins
 //     the latest one; content identical to an older version adds a new
-//     version. An identical sharing (every field but Recorded) is recorded once.
+//     version. For Upload, "the latest version" is the highest version the
+//     uploader can open (the latest of all for administrators), so a receipt
+//     never tells an uploader whether a version they cannot open has the same
+//     content. An identical sharing (every field but Recorded) is recorded once.
+//   - The library sets Sharing.RecordedBy, whatever the caller put there: the
+//     viewer for Upload, Change.Recorder for Apply. SharedBy is what the
+//     caller says about who originally shared it; RecordedBy is who recorded it.
 //   - A viewer sees a sharing when the document is granted and the sharing's
 //     group is one of the viewer's groups; administrators see every sharing of
 //     a granted document. A viewer can open exactly the versions pinned by the
 //     sharings they see; Latest is the highest of them. Version numbers count
 //     every version of the document, so a gap tells a viewer that versions
 //     shared with other groups exist; this is accepted.
-//   - A logged-in viewer uploads with Upload, never Apply. The sharing's group
-//     must be one of the viewer's groups (any group for administrators), else
-//     ErrForbidden. Uploading to an existing document requires that the viewer
-//     sees it (administrators see every granted document); a document that
-//     does not exist, is revoked or is not visible is ErrNotFound alike, and
-//     nothing changes. Uploading without a document ID creates a new document,
+//   - A logged-in viewer uploads with Upload, never Apply; an empty
+//     Viewer.Subject is ErrInvalid. The sharing's group must be one of the
+//     viewer's groups (any group for administrators), else ErrForbidden.
+//     Uploading to an existing document requires that the viewer sees it
+//     (administrators see every granted document); a document that does not
+//     exist, is revoked or is not visible is ErrNotFound alike, and nothing
+//     changes. Uploading without a document ID creates a new document,
 //     granted and captured in one step, whose ID the library assigns.
 //   - Search matches one sharing at a time: the filters apply to that sharing
 //     and the terms to the version that sharing pinned, never to another
@@ -46,11 +53,18 @@ import (
 //     granted again after a revoke while it had versions, so its retained
 //     history awaits reconfirmation. A successful Capture clears both.
 //   - Checked is the time of the last successful Capture or Missing.
+//     Missing, Restored and Checked describe the document as a whole and are
+//     the same for every viewer who sees it, so they reveal when the source
+//     was last captured or reported for any group; this is accepted.
 //   - Open and Raw report ErrNotFound alike for a document or version that does
 //     not exist and for one the viewer may not see, and return nothing else. A
 //     malformed document ID is ErrNotFound there and ErrInvalid in writes.
+//     Search, Open and Raw never return ErrForbidden.
+//   - A sharing's Source is one of Sources(), else ErrInvalid; a Query.Source
+//     must be empty or one of them, compared case-insensitively.
 //   - Every string in a Change, Upload or Query must be valid UTF-8 without NUL
-//     characters, else ErrInvalid.
+//     characters, else ErrInvalid. Malformed input is ErrInvalid before any
+//     other check, and nothing changes.
 
 // Action is the kind of a Change.
 type Action string
@@ -89,6 +103,23 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~:-]{0,199}$`)
 // definition; the API contract repeats it as DocID.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
+var sources = []string{"discord", "nas", "drive", "other"}
+
+// Sources lists the places a document can have been shared, in this order. It
+// is the only definition; the API contract repeats it as Source. other is for
+// places Guildhall does not capture from.
+func Sources() []string { return append([]string(nil), sources...) }
+
+// ValidSource reports whether s is one of Sources(), exactly.
+func ValidSource(s string) bool {
+	for _, o := range sources {
+		if s == o {
+			return true
+		}
+	}
+	return false
+}
+
 // Change is one event a source reports about a document: the command line and,
 // later, synchronization. People use Upload.
 type Change struct {
@@ -99,12 +130,22 @@ type Change struct {
 	// At is when the event is applied; it becomes Checked, Recorded and Captured.
 	At time.Time
 
-	// Capture only. Title, Raw, Sharing.Group, Sharing.Source and a valid
-	// Sharing.SharedOn are required; violations wrap ErrInvalid.
+	// Capture only. Title, Raw, Sharing.Group, a valid Sharing.Source, a valid
+	// Sharing.SharedOn and Recorder.Subject are required; violations wrap
+	// ErrInvalid.
 	Title, Author, Name string
 	Raw                 []byte // original bytes, at most MaxBytes
 	Text                string // searchable text extracted from Raw, at most MaxText
 	Sharing             Sharing
+	// Recorder is who records this capture on the source's side, e.g. the
+	// command line's operator or, later, the person a connector acts for.
+	Recorder Recorder
+}
+
+// Recorder is who recorded a sharing.
+type Recorder struct {
+	Subject string // stable ID: the login subject, or a source's own identity
+	Name    string // display name at the time of recording
 }
 
 // Upload is a capture made by a logged-in viewer. Fields mean what they mean
@@ -127,14 +168,15 @@ type Receipt struct {
 
 // Sharing is one occasion on which a document was shared.
 type Sharing struct {
-	Group    string // audience: only members of this group (and administrators) see it
-	Source   string // where it was shared, e.g. discord, nas, upload
-	Channel  string
-	SharedBy string
-	SharedOn string // YYYY-MM-DD
-	URL      string
-	Version  int       // set by the library: the version this sharing pinned
-	Recorded time.Time // set by the library: when this sharing was first recorded
+	Group      string // audience: only members of this group (and administrators) see it
+	Source     string // where it was shared: one of Sources()
+	Channel    string
+	SharedBy   string // who originally shared it, as the recorder states
+	SharedOn   string // YYYY-MM-DD
+	URL        string
+	Version    int       // set by the library: the version this sharing pinned
+	Recorded   time.Time // set by the library: when this sharing was first recorded
+	RecordedBy Recorder  // set by the library: who recorded it
 }
 
 // Version is one retained copy of a document.
@@ -167,6 +209,7 @@ type Document struct {
 // Viewer is who is asking. Groups come from the login token.
 type Viewer struct {
 	Subject string
+	Name    string // display name; recorded as RecordedBy.Name, never used for access
 	Groups  []string
 	Admin   bool
 }
@@ -195,7 +238,7 @@ type Result struct {
 	Restored bool
 	Checked  time.Time
 	// Matches are ordered by SharedOn descending, then Version descending, then
-	// Group, Source, Channel, SharedBy and URL ascending.
+	// Group, Source, Channel, SharedBy, URL and RecordedBy.Subject ascending.
 	Matches []Match
 }
 
@@ -257,11 +300,13 @@ type Repository interface {
 	// whose Raw is non-nil are new: their text and bytes are stored too.
 	Save(ctx context.Context, d Document) error
 	// Candidates returns, in ascending ID order, at most limit stored
-	// documents whose ID sorts after `after` (byte order), with version texts
-	// loaded and Raw nil. Every document holding a match for q visible to v
-	// whose ID lies after `after` and up to the last returned ID is among
-	// them; when fewer than limit are returned, that holds for every ID after
-	// `after`. Extra documents are allowed.
+	// documents whose ID sorts after `after` (byte order), with Raw nil and
+	// Text loaded for every version pinned by a sharing v sees; other
+	// versions' Text may be empty, so search cost follows what v can read.
+	// Every document holding a match for q visible to v whose ID lies after
+	// `after` and up to the last returned ID is among them; when fewer than
+	// limit are returned, that holds for every ID after `after`. Extra
+	// documents are allowed.
 	Candidates(ctx context.Context, v Viewer, q Query, after string, limit int) ([]Document, error)
 	// Raw returns the stored bytes of version n.
 	Raw(ctx context.Context, id string, n int) ([]byte, error)

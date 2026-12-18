@@ -85,7 +85,10 @@ const declared = readdirSync('internal/store').filter(f => f.endsWith('_test.go'
 assert.ok(declared.length >= 10, `only ${declared.length} tests declared in internal/store`)
 // Tests that must exist by name: removing one must not go unnoticed.
 for (const name of ['TestLibraryMatchesModel', 'TestTextPostgreSQLRejectsIsInvalid', 'TestOnlyOneConcurrentWriterWins', 'TestCandidatesNeverMissAMatch',
-  'TestCandidatesPagingSurvivesFalsePositives', 'TestSlowStatementsAreCutOff']) {
+  'TestCandidatesPagingSurvivesFalsePositives', 'TestCandidatesLoadOnlyTheVersionsTheViewerSees', 'TestSlowStatementsAreCutOff',
+  'TestCallerCancellationIsNotATimeout', 'TestOlderBuildOnANewerDatabase', 'TestMigrationWithoutATransaction', 'TestUpgradeKeepsExistingRows',
+  'TestSearchForAWordUsesTheTrigramIndex', 'TestCandidatesTermsAreLiteral', 'TestSearchTextIsNormalizedWhateverTheLocale',
+  'TestSaveTimeoutGrowsWithTheText']) {
   assert.ok(declared.includes(name), `${name} is no longer declared`)
 }
 // The model must really have enumerated every history of the configured

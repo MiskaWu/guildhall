@@ -175,6 +175,8 @@ export interface paths {
          *     X-Content-Type-Options nosniff, Cache-Control private, no-store and
          *     Content-Security-Policy sandbox. Visibility is checked again after the
          *     bytes are read, so a revoke that lands meanwhile still answers 404.
+         *     Conditional requests are not supported: If-None-Match is ignored and
+         *     every success answers 200 with the bytes.
          */
         get: operations["downloadRaw"];
         put?: never;
@@ -246,9 +248,10 @@ export interface components {
             logoUrl?: string | null;
             /** @description Homepage introduction from configuration; empty when not set */
             homeText: string;
-            /** @description CSS custom properties without the leading --, e.g. accent */
+            /** @description Brand colors. Only these keys exist; the client derives every other color, including dark-mode variants that keep text contrast at 4.5:1 or more. */
             colors?: {
-                [key: string]: string;
+                primary?: string;
+                accent?: string;
             };
         };
         Me: {
@@ -272,6 +275,7 @@ export interface components {
             group: components["schemas"]["Group"];
             source: components["schemas"]["Source"];
             channel: string;
+            /** @description Who originally shared it, as the recorder stated; free text */
             sharedBy: string;
             /** Format: date */
             sharedOn: string;
@@ -280,6 +284,13 @@ export interface components {
             version: number;
             /** Format: date-time */
             recorded: string;
+            recordedBy: components["schemas"]["Recorder"];
+        };
+        /** @description Who recorded the sharing, set by the server from the login session (or the source for synchronized captures); never taken from the request. */
+        Recorder: {
+            subject: string;
+            /** @description Display name at the time of recording */
+            name: string;
         };
         Status: {
             /** @description The source reported the document gone; the last copy is still readable */
