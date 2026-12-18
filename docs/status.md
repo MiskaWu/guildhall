@@ -1,0 +1,46 @@
+# 現況與下一步
+
+更新：2026-12-18。這是唯一的交接文件，內容過時就直接改這份。
+
+## 現況
+
+- 單機 CLI 與 Knowledge 領域雛形，驗收 `node tools/verify.mjs`（約 20 秒）。
+- 已知要重做（M1）：分享沒有記下是哪一版；搜尋把「某次分享符合篩選」和「最新版文字」拼在一起；`stale` 同時代表來源失效與授權恢復待確認；可見性沒有觀看者；整包 JSON 儲存只適合示範。
+
+## 已定案
+
+- 第一版是網頁加 OIDC 登入，開發與測試用本機 podman 跑的 Casdoor 與假帳號。Discord 右鍵收錄排在 M3。
+- 可見性：每次分享屬於一個群組，只有群組成員搜得到、打得開；觀看者的群組來自登入資訊。管理者可整份撤下。
+- 前端 React、Vite、TypeScript、Ark UI（見 ADR-001）；pnpm 透過 corepack，版本與雜湊鎖在 `web/package.json`。
+- 品牌：名稱、標誌、顏色與首頁文字由部署設定決定。repo 內是中性外觀，不放任何組織的名稱、網址或帳號。
+- 只用合成資料。開發用的服務一律跑在本機 podman。
+
+## 里程碑
+
+| 里程碑 | 內容 |
+|---|---|
+| M1 | 規則改對（分享釘住版本、群組可見、狀態分開），出畫面設計稿 |
+| M2 | 網頁版：登入、群組權限、收錄頁、搜尋與閱讀、固定版本連結、品牌設定、PostgreSQL |
+| M3 | Discord 右鍵收錄；先在測試伺服器，再進組織試用 |
+| M4 | NAS 白名單、簡報與試算表預覽、分割閱讀 |
+| M5 | 物件儲存、Google 明確授權同步、備份還原演練 |
+
+## 分工與目錄負責
+
+先把功能骨架做出來，再集中審程式碼與架構；不做文件審查循環。
+
+| 工作 | 負責的目錄 |
+|---|---|
+| 負責人：規格、預期模型、介面、API 契約、CI、驗收主程式、整合 | `docs/`、`api/`、`internal/knowledge/model_test.go`、`internal/knowledge/port.go`、`.github/`、`tools/verify.mjs`、`tools/mutation.mjs`、根目錄 `main.go` |
+| 後端骨架與登入 | `cmd/server/`、`internal/server/`、`internal/auth/`、`deploy/dev/`、`tools/checks/server.mjs` |
+| 前端骨架 | `web/`、`tools/checks/web.mjs` |
+| 領域實作 | `internal/knowledge/`（不含上列兩個負責人檔案） |
+| 儲存層 | `internal/store/`、`migrations/`、`tools/checks/store.mjs` |
+
+## 共同規矩
+
+- 只改自己負責的目錄；要動共用檔，先回報負責人。
+- 兩個工作都可能加 Go 套件，`go.mod` 與 `go.sum` 的衝突由負責人在併回時處理。
+- commit 前跑 `node tools/verify.mjs`，綠了才 commit。訊息用 Conventional Commits，繁體中文。
+- 在自己的 worktree 與分支上只 commit 不推，由負責人接上 main 最新後快轉併入。
+- 新的檢查放 `tools/checks/<名稱>.mjs`：從專案根目錄執行、失敗時以非 0 結束，驗收主程式會依檔名順序全部跑。

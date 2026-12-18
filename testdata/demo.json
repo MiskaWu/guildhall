@@ -1,0 +1,47 @@
+[
+  {
+    "ID": "hero",
+    "Action": "grant"
+  },
+  {
+    "ID": "hero",
+    "Action": "capture",
+    "Epoch": 1,
+    "Title": "角色升星設計",
+    "Author": "企劃甲",
+    "Source": "discord",
+    "SharedBy": "小明",
+    "Channel": "玩法設計",
+    "Date": "2026-11-18",
+    "File": "v1.md"
+  },
+  {
+    "ID": "hero",
+    "Action": "capture",
+    "Epoch": 1,
+    "Title": "角色升星設計",
+    "Author": "企劃甲",
+    "Source": "discord",
+    "SharedBy": "小明",
+    "Channel": "玩法設計",
+    "Date": "2026-11-18",
+    "File": "v2.md"
+  },
+  {
+    "ID": "hero",
+    "Action": "capture",
+    "Epoch": 1,
+    "Title": "角色升星設計",
+    "Author": "企劃甲",
+    "Source": "nas",
+    "SharedBy": "小芳",
+    "Channel": "企劃目錄",
+    "Date": "2026-12-02",
+    "File": "v2.md"
+  },
+  {
+    "ID": "hero",
+    "Action": "missing",
+    "Epoch": 1
+  }
+]

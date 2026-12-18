@@ -1,0 +1,9 @@
+/.local/
+/guildhall
+/guildhall.exe
+*.tmp
+*.log
+.env*
+node_modules/
+dist/
+coverage/
