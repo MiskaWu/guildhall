@@ -2,8 +2,10 @@
 // 兩種用法：
 //   一、被別的腳本 import：`const s = new Session(base); await s.login('alice'); await s.fetch('/api/me')`，
 //       會自己管 cookie、替改狀態的請求補上正確的 Origin。tools/checks/server.mjs 用它。
-//   二、直接執行，存成 Playwright 的登入狀態檔，給 E2E_STORAGE_STATE 用：
-//       node deploy/dev/login.mjs http://localhost:8080 alice .local/alice.json
+//   二、直接執行，存成 Playwright 的登入狀態檔（檔案權限 600，放在不進版控的 .local/）：
+//       node deploy/dev/login.mjs http://localhost:8080 alice .local/e2e/alice.json
+//       網址的主機名稱要和設定檔的 public_url 相同（localhost，不要換成 127.0.0.1），cookie 才對得上。
+//       前端 e2e 怎麼用這些檔案（E2E_STATE_DIR 指向存放的資料夾）只看 web/e2e/README.md。
 // 只能對 devidp 用：它靠 authorize 的 login_hint 直接選帳號；Casdoor 沒有這個參數，請用 smoke.sh。
 import {writeFileSync,mkdirSync} from 'node:fs'
 import {dirname} from 'node:path'

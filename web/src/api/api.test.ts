@@ -32,10 +32,17 @@ describe('real api against the contract paths', () => {
     const real = makeRealApi(vi.fn().mockResolvedValue(json({title: 'Forbidden', status: 403, detail: 'not in group'}, 403, 'application/problem+json')))
     await expect(real.capture({file: new File(['x'], 'a.md'), group: 'g', source: 'other', sharedOn: '2026-12-01'})).rejects.toMatchObject({
       status: 403,
-      message: '沒有權限做這件事（not in group）',
+      message: '沒有權限做這件事',
     })
     const nf = makeRealApi(vi.fn().mockResolvedValue(json({title: 'Not Found', status: 404, detail: 'secret detail'}, 404, 'application/problem+json')))
     await expect(nf.page('x', null)).rejects.toMatchObject({status: 404, message: '找不到，或你沒有權限查看'})
+  })
+
+  it('伺服器給的英文說明不會出現在畫面上：422 只顯示我們寫的中文', async () => {
+    const real = makeRealApi(vi.fn().mockResolvedValue(json({title: 'Unprocessable', status: 422, detail: 'url: must match ^https?://'}, 422, 'application/problem+json')))
+    const err = (await real.capture({file: new File(['x'], 'a.md'), group: 'g', source: 'other', sharedOn: '2026-12-01'}).catch((e: unknown) => e)) as Error
+    expect(err.message).toBe('送出的欄位不合規定，請檢查每個欄位後再送一次')
+    expect(err.message).not.toMatch(/[A-Za-z]{3,}/)
   })
 
   it('only throws a typed error on 401; what to do about it is the screen’s decision', async () => {

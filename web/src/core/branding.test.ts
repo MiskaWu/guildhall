@@ -12,6 +12,7 @@ describe('resolveBranding', () => {
   it('rejects unsafe logo urls, bad color values and bad property names', () => {
     expect(resolveBranding({name: 'X', logoUrl: 'javascript:alert(1)'}).logoUrl).toBeUndefined()
     expect(resolveBranding({name: 'X', logoUrl: '/brand/logo.svg'}).logoUrl).toBe('/brand/logo.svg')
+    expect(resolveBranding({name: 'X', logoUrl: 'https://cdn.example/logo.png'}).logoUrl).toBeUndefined() // 外部網址一律不顯示
     const b = resolveBranding({name: 'X', colors: {primary: 'red; background:url(x)', accent: '#ffaa00', 'a b': '#fff', '--x': '#fff'}})
     expect(b.colors).toEqual({accent: '#ffaa00'})
   })

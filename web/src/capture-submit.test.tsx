@@ -45,6 +45,17 @@ async function fill() {
 }
 
 describe('送出收錄', () => {
+  it('網址前後有空白、頻道照習慣加 #：驗證通過，送出的是整理過的值', async () => {
+    const api = createFakeApi(0)
+    renderAt('/capture', api)
+    await fill()
+    fireEvent.change(screen.getByLabelText(/原連結/), {target: {value: ' https://example.invalid/post '}})
+    fireEvent.change(screen.getByLabelText(/頻道或資料夾/), {target: {value: ' #玩法設計 '}})
+    fireEvent.click(screen.getByRole('button', {name: '送出收錄'}))
+    await waitFor(() => expect(api.calls.capture).toHaveLength(1))
+    expect(api.calls.capture[0]).toMatchObject({url: 'https://example.invalid/post', channel: '玩法設計'})
+  })
+
   it('新文件：不送 doc，空的選填欄位不送，成功後連到釘住的版本', async () => {
     const api = createFakeApi(0)
     renderAt('/capture', api)

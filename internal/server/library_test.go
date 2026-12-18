@@ -19,7 +19,7 @@ func quietLogger() *slog.Logger {
 }
 
 func TestConfigStorageAndSeedCombinations(t *testing.T) {
-	base := "public_url: http://localhost:8080\n"
+	base := "listen: 127.0.0.1:8080\npublic_url: http://localhost:8080\n"
 	for name, tc := range map[string]struct {
 		yaml string
 		ok   bool

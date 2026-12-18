@@ -63,7 +63,7 @@ func run(configPath string, logger *slog.Logger) error {
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	logger.Info("server 啟動", "listen", cfg.Listen, "version", v)
+	logger.Info("server 啟動", "listen", cfg.Listen, "version", v, "admin_groups", cfg.AdminGroups)
 
 	select {
 	case err := <-errc:

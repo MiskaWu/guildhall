@@ -1,5 +1,5 @@
 // 真伺服器模式的資料依賴：deploy/dev/seed/events.json 的四份合成文件（記憶體儲存，每次啟動都是同一份）。
-// 帳號與群組見 deploy/dev/README.md：alice＝企劃組、bob＝美術組、dave＝管理者。
+// 帳號與群組見 web/e2e/README.md：alice＝企劃組、bob＝美術組、dave＝管理者。
 import world from './world.json' with {type: 'json'}
 
 export const brand = world

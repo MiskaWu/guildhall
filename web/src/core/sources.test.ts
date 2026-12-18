@@ -15,4 +15,9 @@ describe('sources', () => {
     expect(placeLabel('discord', '玩法設計')).toBe('Discord #玩法設計')
     expect(placeLabel('drive', '')).toBe('雲端硬碟')
   })
+  it('頻道前面已經有 # 就不再加一個（舊資料、使用者照習慣填的都一樣）', () => {
+    expect(placeLabel('discord', '#玩法設計')).toBe('Discord #玩法設計')
+    expect(placeLabel('discord', '＃＃ 玩法設計')).toBe('Discord #玩法設計')
+    expect(placeLabel('discord', '#')).toBe('Discord')
+  })
 })

@@ -21,7 +21,9 @@ export default defineConfig({
   outputDir: resolve(import.meta.dirname, '../.local/e2e-results'),
   use: {
     baseURL: external ?? `http://localhost:${port}`,
-    // 使用者在台灣：日期欄顯示 yyyy/mm/dd，日期相關的測試也在台北時區跑。
+    // 使用者在台灣：語言設 zh-TW（影響 navigator.language 與 Intl 的日期格式，實測 2026/12/19），日期相關的測試也在台北時區跑。
+    // 但 <input type=date> 的外觀由瀏覽器內建控制項決定：這台的無頭 Chromium 實測仍顯示 mm/dd/yyyy（2026-12-19 顯示成 12/19/2026），
+    // 所以測試不依賴欄位上的顯示格式，填值一律用 YYYY-MM-DD。
     locale: 'zh-TW',
     timezoneId: 'Asia/Taipei',
     trace: 'retain-on-failure',

@@ -1,6 +1,6 @@
 // 收錄表單的規則：欄位驗證與預設日期。頁面只負責呈現。
 import {contract} from './contract.gen.ts'
-import type {Source} from './sources.ts'
+import {stripChannelMark, type Source} from './sources.ts'
 import {safeHttpUrl} from './url.ts'
 
 // 限制全部來自契約（contract.gen.ts 由 api/openapi.yaml 產生），不在這裡手抄。
@@ -34,25 +34,58 @@ export function localToday(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
+/** 送給伺服器的請求本文（檔案以外）。 */
+export type CaptureRequest = {
+  group: string
+  source: Source
+  sharedOn: string
+  channel?: string
+  sharedBy?: string
+  url?: string
+  title?: string
+  author?: string
+  doc?: string
+}
+
+/**
+ * 把表單整理成請求本文：所有文字欄去掉頭尾空白，頻道再去掉開頭的 #，空的欄位不送。
+ * 驗證與送出都用這一份，「驗的」和「送的」不可能分岔（以前驗證用 trim 過的值、送出用原值，
+ * 前後有空白的網址通過驗證卻被伺服器拒絕）。尚未選來源時 source 是空字串，驗證會擋下，不會送出。
+ */
+export function captureRequest(f: CaptureForm<unknown & {size: number}>, doc?: string): CaptureRequest {
+  const t = (v: string) => v.trim()
+  const out: CaptureRequest = {group: t(f.group), source: f.source as Source, sharedOn: t(f.sharedOn)}
+  const channel = stripChannelMark(f.channel)
+  if (channel) out.channel = channel
+  if (t(f.sharedBy)) out.sharedBy = t(f.sharedBy)
+  if (t(f.url)) out.url = t(f.url)
+  if (t(f.title)) out.title = t(f.title)
+  if (t(f.author)) out.author = t(f.author)
+  if (doc) out.doc = doc
+  return out
+}
+
 export function validateCapture(f: CaptureForm<{size: number}>): CaptureErrors {
   const e: CaptureErrors = {}
+  const req = captureRequest(f)
   if (!f.file) e.file = '請選一個檔案'
   else if (f.file.size === 0) e.file = '檔案是空的'
   else if (f.file.size > maxFileBytes) e.file = `檔案太大，上限 ${maxFileBytes / 1024 / 1024} MiB`
-  if (!f.group) e.group = '請選群組'
+  if (!req.group) e.group = '請選群組'
   if (!f.source) e.source = '請選來源'
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.sharedOn)) e.sharedOn = '請填分享日期'
-  const url = f.url.trim()
-  if (url && !(urlPattern.test(url) && safeHttpUrl(url))) e.url = '原連結要以 http:// 或 https:// 開頭'
-  else if (chars(url) > contract.capture.urlMax) e.url = `原連結最多 ${contract.capture.urlMax} 字`
-  const tooLong = (value: string, max: number, name: string) => (chars(value.trim()) > max ? `${name}最多 ${max} 字` : undefined)
-  const t = tooLong(f.title, contract.capture.titleMax, '標題')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(req.sharedOn)) e.sharedOn = '請填分享日期'
+  if (req.url !== undefined) {
+    if (!(urlPattern.test(req.url) && safeHttpUrl(req.url))) e.url = '原連結要以 http:// 或 https:// 開頭'
+    else if (chars(req.url) > contract.capture.urlMax) e.url = `原連結最多 ${contract.capture.urlMax} 字`
+  }
+  const tooLong = (value: string | undefined, max: number, name: string) => (value !== undefined && chars(value) > max ? `${name}最多 ${max} 字` : undefined)
+  const t = tooLong(req.title, contract.capture.titleMax, '標題')
   if (t) e.title = t
-  const a = tooLong(f.author, contract.capture.authorMax, '文件作者')
+  const a = tooLong(req.author, contract.capture.authorMax, '文件作者')
   if (a) e.author = a
-  const c = tooLong(f.channel, contract.capture.channelMax, '頻道或資料夾')
+  const c = tooLong(req.channel, contract.capture.channelMax, '頻道或資料夾')
   if (c) e.channel = c
-  const w = tooLong(f.sharedBy, contract.capture.sharedByMax, '分享者')
+  const w = tooLong(req.sharedBy, contract.capture.sharedByMax, '分享者')
   if (w) e.sharedBy = w
   return e
 }

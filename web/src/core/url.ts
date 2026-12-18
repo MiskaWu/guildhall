@@ -17,6 +17,10 @@ export function safeSitePath(u: string | null | undefined): string | undefined {
   return s.startsWith('/') && !s.startsWith('//') && !s.includes('\\') ? s : undefined
 }
 
+/**
+ * 標誌只能是本站路徑（契約：pattern ^/[^/\\]，頁面的 CSP 也只允許本站圖片）。
+ * 外部網址、協定相對網址（//host）與反斜線一律不收；不收就不顯示標誌，不會退而顯示外部圖片。
+ */
 export function safeLogoUrl(u: string | null | undefined): string | undefined {
-  return safeSitePath(u) ?? safeHttpUrl(u)
+  return safeSitePath(u)
 }

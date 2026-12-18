@@ -54,6 +54,8 @@ func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, log
 	for _, g := range cfg.Groups {
 		s.names[g.ID] = g.Name
 	}
+	// 管理者群組寫成內容群組時，那個群組的所有成員都會變成管理者；伺服器分不出來，至少讓維運在紀錄裡看得到。
+	logger.Info("管理者群組", "admin_groups", cfg.AdminGroups)
 	s.register()
 	return s
 }
@@ -62,6 +64,9 @@ func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, log
 func (s *Server) register() {
 	s.handle("GET /healthz", Public, s.healthz)
 	s.handle("GET /api/branding", Public, s.branding)
+	if logo := s.cfg.Branding.logo; logo != nil {
+		s.handle("GET "+logo.path, Public, logo.serve) // 固定路徑；登入頁也要用，所以不要求登入
+	}
 	s.handle("GET /api/me", Authenticated, s.me)
 	s.registerKnowledge()
 	// 沒有對應的 /api 路徑回 problem+json 404，不要落到前端頁面。
@@ -118,12 +123,12 @@ func (s *Server) branding(w http.ResponseWriter, _ *http.Request) {
 	b := s.cfg.Branding
 	out := struct {
 		Name     string            `json:"name"`
-		LogoURL  *string           `json:"logoUrl"`
+		LogoURL  *string           `json:"logoUrl"` // 本站上的路徑；沒設標誌是 null
 		Colors   map[string]string `json:"colors"`
 		HomeText string            `json:"homeText"`
 	}{Name: b.Name, Colors: b.Colors.present(), HomeText: b.HomeText}
-	if b.LogoURL != "" {
-		out.LogoURL = &b.LogoURL
+	if b.logo != nil {
+		out.LogoURL = &b.logo.path
 	}
 	writeJSON(w, http.StatusOK, out)
 }

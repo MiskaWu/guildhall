@@ -3,6 +3,7 @@ package server
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -58,15 +60,26 @@ type GroupName struct {
 // Database 是 storage: postgres 時的連線設定。
 type Database struct {
 	URL string `yaml:"url"`
+	// ConnectTimeout 是啟動時連上資料庫並完成遷移的時間上限（例如 30s）；超過就拒絕啟動。沒寫是 30 秒。
+	// 位址連不上或對方不回應時，沒有上限的話伺服器會一直卡住、什麼紀錄都沒有。
+	ConnectTimeout time.Duration `yaml:"connect_timeout"`
 }
+
+// DefaultConnectTimeout 是 database.connect_timeout 沒寫時的上限。
+const DefaultConnectTimeout = 30 * time.Second
 
 // Branding 是品牌設定。顏色只有主色與強調色（契約 Branding.colors），其他顏色（含深色模式）由前端推導並保證對比；
 // 所以設定檔不收別的鍵，也不收別的格式。
 type Branding struct {
-	Name     string      `yaml:"name"`
-	LogoURL  string      `yaml:"logo_url"`
+	Name string `yaml:"name"`
+	// LogoFile 是部署者提供的標誌圖檔（png、svg、webp、jpg），由本站送出；沒設就沒有標誌。
+	LogoFile string `yaml:"logo_file"`
+	// LogoURL 已經移除：只用來認出舊設定、給明確的錯誤。頁面只載入本站的圖片，外部網址會被擋成空白。
+	LogoURL  *string     `yaml:"logo_url"`
 	Colors   BrandColors `yaml:"colors"`
 	HomeText string      `yaml:"home_text"`
+
+	logo *logoAsset // ParseConfig 讀進來、檢查過的 LogoFile
 }
 
 // BrandColors 是 #RRGGBB；沒設的不送出。
@@ -115,7 +128,8 @@ func ParseConfig(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("設定檔格式錯誤: %w", err)
 	}
 	if c.Listen == "" {
-		c.Listen = ":8080"
+		// 和 storage 一樣不給預設：沒寫就聽所有網卡（:8080）太容易在不知情時把服務開到整個網路。
+		return Config{}, errors.New("listen 必須明寫，例如 127.0.0.1:8080（只聽本機）或 :8080（所有網卡）")
 	}
 	if c.WebDir == "" {
 		c.WebDir = "web/dist"
@@ -130,8 +144,24 @@ func ParseConfig(raw []byte) (Config, error) {
 	if err := c.checkStorage(local); err != nil {
 		return Config{}, err
 	}
+	if c.Database.ConnectTimeout < 0 {
+		return Config{}, errors.New("database.connect_timeout 不能是負的")
+	}
+	if c.Database.ConnectTimeout == 0 {
+		c.Database.ConnectTimeout = DefaultConnectTimeout
+	}
 	if err := c.Branding.Colors.check(); err != nil {
 		return Config{}, err
+	}
+	if c.Branding.LogoURL != nil {
+		return Config{}, errors.New("branding.logo_url 已移除：頁面只載入本站的圖片，外部網址會被擋成空白；改用 branding.logo_file 指向圖檔（png、svg、webp、jpg），由本站送出")
+	}
+	if c.Branding.LogoFile != "" {
+		logo, err := loadLogo(c.Branding.LogoFile)
+		if err != nil {
+			return Config{}, err
+		}
+		c.Branding.logo = logo
 	}
 	seen := map[string]bool{}
 	for i, g := range c.Groups {

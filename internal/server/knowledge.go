@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -183,10 +184,18 @@ func (s *Server) openVersion(w http.ResponseWriter, r *http.Request, v knowledge
 	return s.open(w, r, v, n)
 }
 
-// versionParam 讀路徑上的版本號。契約規定 n 是 1 以上的整數；
-// 0 在 Library 裡的意思是「最新版」，所以絕不能讓它從網址滲進去。
+// versionPattern 是契約寫的版本號寫法：沒有前導零、沒有正負號、沒有空白，只有 ASCII 數字。
+var versionPattern = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+// versionParam 讀路徑上的版本號。契約規定只收 ^[1-9][0-9]*$，其他寫法一律 404；
+// strconv.Atoi 會放過 01、+1，0 在 Library 裡的意思又是「最新版」，所以先比對寫法再轉數字。
+// 超過 int 範圍的數字轉不出來，也是 404。
 func versionParam(r *http.Request) (int, error) {
-	n, err := strconv.Atoi(r.PathValue("n"))
+	raw := r.PathValue("n")
+	if !versionPattern.MatchString(raw) {
+		return 0, knowledge.ErrNotFound
+	}
+	n, err := strconv.Atoi(raw)
 	if err != nil || n < 1 {
 		return 0, knowledge.ErrNotFound
 	}

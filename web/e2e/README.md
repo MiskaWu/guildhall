@@ -30,11 +30,76 @@ node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真�
 `run.mjs` 用隨機本機埠，不佔 8000／8080；結束（含失敗、被中斷）都會關掉它起的行程。後面的參數會原樣交給 `playwright test`
 （例如 `node web/e2e/real/run.mjs -g 登出`）。`tools/checks/web.mjs` 的最後一步就是它。
 
-自己起伺服器、自己存登入狀態的做法見 `deploy/dev/README.md`；接上之後設：
+### 真伺服器：自己一步一步來
 
-- `E2E_BASE_URL`：伺服器網址（主機名稱要和設定的 `public_url` 相同）。
-- `E2E_STATE_DIR`：放 `alice.json`、`bob.json`、`dave.json`、`alice-logout.json` 的資料夾（`login.mjs` 產生）。
-- `E2E_IDP_URL`：登入服務的網址（「未登入被帶去登入」與登出的測試用）。
+不想用 `run.mjs`（例如要留著伺服器用瀏覽器看）時，做的事和它一樣。這一節是唯一的說明；`run.mjs` 的內容就是下面這些步驟的程式版。
+
+1. 建置前端與兩個後端程式（在專案根目錄）：
+
+   ```bash
+   corepack pnpm --dir web build
+   go build -o .local/tmp/devidp ./cmd/devidp
+   go build -o .local/tmp/server ./cmd/server
+   ```
+
+2. 起假登入服務 devidp（只給開發與測試，用 `login_hint` 直接選帳號；埠自己挑，`-issuer` 要和它的網址完全一樣）：
+
+   ```bash
+   .local/tmp/devidp -listen 127.0.0.1:9000 -issuer http://127.0.0.1:9000
+   ```
+
+3. 寫伺服器設定（例如存成 `.local/tmp/server.yaml`）。`listen` 必填，`public_url` 要和瀏覽器實際連的網址完全相同（含主機名稱與埠），否則改狀態的請求會因 Origin 不符回 403；`storage` 必須明寫；`seed` 灌入四份合成文件：
+
+   ```yaml
+   listen: 127.0.0.1:8080
+   public_url: http://127.0.0.1:8080
+   web_dir: <專案絕對路徑>/web/dist
+   admin_groups: [dev-org/guildhall-admins]
+   storage: memory
+   groups:
+     - { id: dev-org/everyone, name: 全體 }
+     - { id: dev-org/planning, name: 企劃組 }
+     - { id: dev-org/art, name: 美術組 }
+     - { id: dev-org/guildhall-admins, name: 管理者 }
+   seed: <專案絕對路徑>/deploy/dev/seed/events.json
+   branding:
+     name: 知識入口
+     colors: { accent: "#3b5bdb" }   # 只收 primary、accent，格式 #RRGGBB
+   auth:
+     issuer: http://127.0.0.1:9000   # 同 devidp 的 -issuer
+     client_id: guildhall-dev-client
+     client_secret: dev-only-client-secret-not-a-real-secret
+     groups_claim: groups
+     name_claim: displayName
+     cookie_secure: false
+   ```
+
+   標誌（選用）：部署提供一個檔案，伺服器在 `/branding/logo.<副檔名>` 送出；兩份開發設定與這裡都沒放標誌檔，所以預設沒有標誌。
+
+4. 起伺服器，等 `/healthz` 回 200：
+
+   ```bash
+   .local/tmp/server -config .local/tmp/server.yaml
+   ```
+
+5. 真的登入並存登入狀態（網址的主機名稱要和 `public_url` 相同，cookie 才對得上；檔案權限 600，放在不進版控的 `.local/`）。`alice-logout` 是另一個工作階段，專給登出的測試用：
+
+   ```bash
+   for who in alice bob dave; do node deploy/dev/login.mjs http://127.0.0.1:8080 $who .local/e2e/states/$who.json; done
+   node deploy/dev/login.mjs http://127.0.0.1:8080 alice .local/e2e/states/alice-logout.json
+   ```
+
+6. 設環境變數後跑測試：
+
+   - `E2E_BASE_URL`：伺服器網址（`http://127.0.0.1:8080`）。
+   - `E2E_STATE_DIR`：放 `alice.json`、`bob.json`、`dave.json`、`alice-logout.json` 的資料夾（絕對路徑）。
+   - `E2E_IDP_URL`：devidp 的網址（「未登入被帶去登入」與登出的測試用）。
+
+   ```bash
+   E2E_BASE_URL=http://127.0.0.1:8080 E2E_STATE_DIR="$PWD/.local/e2e/states" E2E_IDP_URL=http://127.0.0.1:9000 corepack pnpm --dir web exec playwright test
+   ```
+
+合成帳號（devidp 不驗密碼）：alice（全體、企劃組）、bob（全體、美術組）、carol（全體、企劃組、美術組）、dave（全體、管理者，`admin: true`）。
 
 `e2e/real/` 會改資料（上傳），所以檔案依名稱前綴（00、10、20、30、90）一個接一個跑，改資料的排最後；
 `alice-logout` 是另一個工作階段，登出它不會影響其他測試。

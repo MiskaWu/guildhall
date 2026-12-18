@@ -46,7 +46,7 @@ export function SearchPage() {
               ))}
             </ol>
             <p className={styles.legend}>
-              狀態：<Badge tone="ok">正常</Badge>
+              狀態：<Badge tone="ok">收錄副本</Badge>
               <Badge tone="bad">來源失效</Badge>
               <Badge tone="warn">已恢復待確認</Badge>
             </p>

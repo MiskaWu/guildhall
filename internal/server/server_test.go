@@ -86,7 +86,10 @@ func (l *injectLib) Raw(ctx context.Context, v knowledge.Viewer, doc string, n i
 	return l.Library.Raw(ctx, v, doc, n)
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { return newFixtureWith(t, nil) }
+
+// newFixtureWith 讓測試在啟動前改設定（例如放一個標誌）。
+func newFixtureWith(t *testing.T, mutate func(*Config)) *fixture {
 	t.Helper()
 	web := t.TempDir()
 	write(t, filepath.Join(web, "index.html"), "<html>spa</html>")
@@ -101,9 +104,12 @@ func newFixture(t *testing.T) *fixture {
 		Listen: ":0", WebDir: web,
 		PublicURL: "http://" + ts.Listener.Addr().String(), AdminGroups: []string{"admins"},
 		Groups:   []GroupName{{"planning", "企劃組"}, {"art", "美術組"}, {"everyone", "全體"}}, // admins 故意不命名，測名稱退回 ID
-		Branding: Branding{Name: "測試名稱", LogoURL: "/logo.svg", Colors: BrandColors{Accent: "#336699"}, HomeText: "歡迎"},
+		Branding: Branding{Name: "測試名稱", Colors: BrandColors{Accent: "#336699"}, HomeText: "歡迎"},
 	}
 	cfg.Auth = auth.Config{Issuer: idp.URL, ClientID: "cid", ClientSecret: "csecret", RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback"}
+	if mutate != nil {
+		mutate(&cfg)
+	}
 	a, err := auth.New(cfg.Auth, store, auth.WithLogger(logger))
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +289,7 @@ func TestHealthzAndBranding(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &b); err != nil || resp.StatusCode != 200 {
 		t.Fatalf("branding %d %q", resp.StatusCode, body)
 	}
-	want := map[string]any{"name": "測試名稱", "logoUrl": "/logo.svg", "colors": map[string]any{"accent": "#336699"}, "homeText": "歡迎"}
+	want := map[string]any{"name": "測試名稱", "logoUrl": nil, "colors": map[string]any{"accent": "#336699"}, "homeText": "歡迎"}
 	if !reflect.DeepEqual(b, want) {
 		t.Fatalf("branding %v，應為 %v", b, want)
 	}
@@ -367,6 +373,7 @@ func TestRequestLogOmitsQueryString(t *testing.T) {
 
 func TestConfigParsing(t *testing.T) {
 	c, err := ParseConfig([]byte(`
+listen: ":8080"
 public_url: http://LocalHost:8080
 storage: memory
 auth:
@@ -396,7 +403,7 @@ branding:
 		t.Fatal("public_url 是 https 卻寫 cookie_secure: false，應拒絕")
 	}
 	for _, bad := range []string{"", "app.test", "ftp://app.test", "http://"} {
-		if _, err := ParseConfig([]byte("storage: memory\npublic_url: " + strconv.Quote(bad) + "\n")); err == nil {
+		if _, err := ParseConfig([]byte("listen: :8080\nstorage: memory\npublic_url: " + strconv.Quote(bad) + "\n")); err == nil {
 			t.Fatalf("public_url=%q 應報錯", bad)
 		}
 	}
@@ -561,7 +568,9 @@ func TestConfigGroupNames(t *testing.T) {
 }
 
 // 設定的最小可用寫法：本機開發（記憶體）與公開網站（資料庫）。其餘規則的反例都從這兩個開始改一處。
-func localYAML(publicURL string) string { return "public_url: " + publicURL + "\nstorage: memory\n" }
+func localYAML(publicURL string) string {
+	return "listen: 127.0.0.1:8080\npublic_url: " + publicURL + "\nstorage: memory\n"
+}
 func publicYAML(publicURL string) string {
-	return "public_url: " + publicURL + "\nstorage: postgres\ndatabase: {url: 'postgres://u@h/db'}\n"
+	return "listen: 127.0.0.1:8080\npublic_url: " + publicURL + "\nstorage: postgres\ndatabase: {url: 'postgres://u@h/db'}\n"
 }

@@ -21,7 +21,13 @@ export function sourceLabel(source: Source): string {
   return sourceLabels[source]
 }
 
+/** 頻道名稱本身不含開頭的 #（畫面顯示時才加）：去掉開頭的空白與全形、半形的 #，舊資料裡的「#玩法設計」也一樣處理。 */
+export function stripChannelMark(channel: string): string {
+  return channel.replace(/^[\s#＃]+/u, '').trim()
+}
+
 /** 「Discord #玩法設計」：來源名稱加頻道或資料夾；沒有頻道就只有來源名稱。 */
 export function placeLabel(source: Source, channel: string): string {
-  return channel ? `${sourceLabels[source]} #${channel}` : sourceLabels[source]
+  const name = stripChannelMark(channel)
+  return name ? `${sourceLabels[source]} #${name}` : sourceLabels[source]
 }

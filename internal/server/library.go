@@ -1,14 +1,17 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"guildhall/internal/knowledge"
@@ -24,9 +27,18 @@ func OpenLibrary(ctx context.Context, cfg Config, logger *slog.Logger) (knowledg
 		if cfg.Database.URL == "" || cfg.Seed != "" {
 			return nil, nil, errors.New("storage: postgres 必須設 database.url，而且不能設 seed")
 		}
-		repo, err := store.Open(ctx, cfg.Database.URL)
+		timeout := cmp.Or(cfg.Database.ConnectTimeout, DefaultConnectTimeout)
+		// 連線之前先寫一行：之後卡住時，紀錄至少說得出卡在連哪一台。只印主機與埠，不印使用者與密碼。
+		logger.Info("連線資料庫並遷移", "host", dbHost(cfg.Database.URL), "timeout", timeout.String())
+		openCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		repo, err := store.Open(openCtx, cfg.Database.URL)
 		if err != nil {
 			// 錯誤訊息不含連線字串，免得密碼進紀錄。
+			if errors.Is(openCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+				return nil, nil, fmt.Errorf("資料庫連不上：%s 內沒有完成連線與遷移（主機 %s）；檢查位址、網路與防火牆，或調整 database.connect_timeout: %w",
+					timeout, dbHost(cfg.Database.URL), err)
+			}
 			return nil, nil, fmt.Errorf("開啟資料庫失敗: %w", err)
 		}
 		logger.Info("儲存：PostgreSQL")
@@ -52,6 +64,15 @@ func OpenLibrary(ctx context.Context, cfg Config, logger *slog.Logger) (knowledg
 
 // SeedRecorder 是 seed 檔所有收錄的收錄者：種子資料不是哪個人收錄的，事後查得到它是種子。
 var SeedRecorder = knowledge.Recorder{Subject: "seed", Name: "種子資料"}
+
+// dbHost 是連線字串裡的「主機:埠」，給紀錄與錯誤訊息用；解析不了就寫「（無法解析）」，不把整串字串帶出去。
+func dbHost(dsn string) string {
+	cfg, err := store.PoolConfig(dsn)
+	if err != nil {
+		return "（無法解析）"
+	}
+	return net.JoinHostPort(cfg.ConnConfig.Host, strconv.Itoa(int(cfg.ConnConfig.Port)))
+}
 
 // seedEvent 是 seed 檔的一行，格式同 testdata/demo.json。File 相對於 seed 檔所在的目錄。
 type seedEvent struct {

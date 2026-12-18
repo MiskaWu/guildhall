@@ -34,7 +34,7 @@ describe('搜尋結果', () => {
     expect(row.textContent).toContain('收錄 2026-11-19')
     expect(row.textContent).toContain('群組 企劃組')
     expect(within(row).getByText('這次分享的是第 1 版，之後有新版（最新是第 2 版）')).toBeTruthy()
-    expect(within(row).getByText('正常')).toBeTruthy()
+    expect(within(row).getByText('收錄副本')).toBeTruthy()
   })
 
   it('收錄者和分享者不同才多一句「（某某 收錄）」；相同就不重複', async () => {
@@ -71,12 +71,12 @@ describe('搜尋結果', () => {
     expect(screen.getByText(/有 2 次分享符合，共 1 份文件/)).toBeTruthy()
   })
 
-  it('來源失效與已恢復待確認分開顯示，沒有旗標才是正常', async () => {
+  it('來源失效與已恢復待確認分開顯示，沒有旗標只有「收錄副本」', async () => {
     renderAt('/search')
     const balance = (await screen.findByRole('link', {name: '平衡數值表'})).closest('li')!
     expect(within(balance).getByText('來源失效')).toBeTruthy()
     expect(within(balance).queryByText('已恢復待確認')).toBeNull()
-    expect(within(balance).queryByText('正常')).toBeNull()
+    expect(within(balance).queryByText('收錄副本')).toBeNull()
     const legacy = screen.getByRole('link', {name: '舊任務表'}).closest('li')!
     expect(within(legacy).getByText('已恢復待確認')).toBeTruthy()
     expect(within(legacy).queryByText('來源失效')).toBeNull()
@@ -256,10 +256,10 @@ describe('文件頁', () => {
     const notes = screen.getByLabelText('文件狀態')
     expect(within(notes).getByText('來源失效')).toBeTruthy()
     expect(within(notes).queryByText('已恢復待確認')).toBeNull()
-    expect(within(notes).queryByText('正常')).toBeNull()
+    expect(within(notes).queryByText('收錄副本')).toBeNull()
   })
 
-  it('已恢復待確認有自己的說明；正常時只有「正常」', async () => {
+  it('已恢復待確認有自己的說明；沒有旗標時只有「收錄副本」', async () => {
     renderAt('/docs/legacy')
     const notes = await screen.findByLabelText('文件狀態')
     expect(within(notes).getByText('已恢復待確認')).toBeTruthy()
@@ -267,7 +267,7 @@ describe('文件頁', () => {
     cleanup()
     renderAt('/docs/hero')
     const ok = await screen.findByLabelText('文件狀態')
-    expect(within(ok).getByText('正常')).toBeTruthy()
+    expect(within(ok).getByText('收錄副本')).toBeTruthy()
     expect(within(ok).getByRole('link', {name: '開啟原連結'}).getAttribute('href')).toMatch(/^https:/)
   })
 
@@ -445,5 +445,22 @@ describe('管理者', () => {
     vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
     fireEvent.click(screen.getByRole('button', {name: '撤下'}))
     await waitFor(() => expect(api.calls.setAccess).toEqual([{id: 'hero', allowed: false}]))
+  })
+})
+
+describe('品牌標誌', () => {
+  const withLogo = (logoUrl: string) => {
+    const api = createFakeApi(0)
+    api.branding = async () => ({name: '知識入口', homeText: '', logoUrl})
+    return api
+  }
+  it('外部網址不顯示：首頁與頁首都沒有圖片', async () => {
+    renderAt('/', withLogo('https://cdn.example/logo.png'))
+    await screen.findByText('你記得什麼？')
+    expect(document.querySelector('img')).toBeNull()
+  })
+  it('本站路徑才顯示，首頁與頁首都用整理過的值', async () => {
+    renderAt('/', withLogo('/brand/logo.svg'))
+    await waitFor(() => expect(document.querySelectorAll('img[src="/brand/logo.svg"]').length).toBe(2))
   })
 })

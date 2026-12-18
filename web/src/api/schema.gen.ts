@@ -245,6 +245,7 @@ export interface components {
         };
         Branding: {
             name: string;
+            /** @description Path on this site where the deployment's logo file is served; null when none is configured. Never an external address: pages only load images from this site (CSP img-src 'self'), so the logo is a file the deployment provides and this server sends. */
             logoUrl?: string | null;
             /** @description Homepage introduction from configuration; empty when not set */
             homeText: string;

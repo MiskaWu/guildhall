@@ -4,8 +4,7 @@ import {useState, type FormEvent} from 'react'
 import {flushSync} from 'react-dom'
 import {ApiError} from '../api/index.ts'
 import type {CaptureResult} from '../api/index.ts'
-import type {Source} from '../core/sources.ts'
-import {blankCapture, isCaptureDirty, validateCapture, type CaptureForm} from '../core/capture.ts'
+import {blankCapture, captureRequest, isCaptureDirty, validateCapture, type CaptureForm} from '../core/capture.ts'
 import {isSource, sourceLabels, sourceList} from '../core/sources.ts'
 import {Button, FileDrop, Form, SelectField, TextField} from '../ui/index.ts'
 import {AccessPanel} from './AccessPanel.tsx'
@@ -37,21 +36,8 @@ export function CapturePage() {
   useUnsavedGuard(isCaptureDirty(form))
 
   const send = useMutation({
-    mutationFn: () => {
-      const f = form
-      return api.capture({
-        file: f.file as File,
-        group: f.group,
-        source: f.source as Source,
-        sharedOn: f.sharedOn,
-        ...(f.channel.trim() ? {channel: f.channel.trim()} : {}),
-        ...(f.sharedBy.trim() ? {sharedBy: f.sharedBy.trim()} : {}),
-        ...(f.url ? {url: f.url} : {}),
-        ...(f.title.trim() ? {title: f.title.trim()} : {}),
-        ...(f.author.trim() ? {author: f.author.trim()} : {}),
-        ...(doc ? {doc} : {}), // 新文件不送 doc，編號由伺服器指定
-      })
-    },
+    // 送出的就是驗證過的那一份（captureRequest），不另外拼一次。
+    mutationFn: () => api.capture({...captureRequest(form, doc), file: form.file as File}),
     onSuccess: (res) => {
       setDone(res)
       setForm(blankCapture<File>())

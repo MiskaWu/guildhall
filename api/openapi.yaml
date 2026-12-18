@@ -322,7 +322,10 @@ components:
       required: [name, homeText]
       properties:
         name: { type: string }
-        logoUrl: { type: [string, "null"] }
+        logoUrl:
+          type: [string, "null"]
+          pattern: "^/[^/\\\\]"
+          description: "Path on this site where the deployment's logo file is served; null when none is configured. Never an external address: pages only load images from this site (CSP img-src 'self'), so the logo is a file the deployment provides and this server sends."
         homeText: { type: string, description: "Homepage introduction from configuration; empty when not set" }
         colors:
           type: object

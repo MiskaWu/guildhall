@@ -81,25 +81,7 @@ go run ./cmd/server -config deploy/dev/server.dev.yaml       # 與用 Casdoor �
 只接受導回本機網址，且**只允許聽本機位址**（`-listen 0.0.0.0:…` 會拒絕啟動）。要確認和真的 Casdoor 相容時仍用 `smoke.sh`。
 `cmd/server` 不連結它，這由 `cmd/server` 的測試檢查依賴樹。
 
-### 前端的 Playwright 對真伺服器跑
-
-`web/playwright.config.ts` 設了 `E2E_BASE_URL` 就不啟動 Vite 假資料，直接打那個網址；要登入時用 `E2E_STORAGE_STATE` 指向事先存好的登入狀態。
-種子資料（見上面「資料從哪來」）每次啟動後端都是同一份乾淨的起點。步驟，從專案根目錄：
-
-```bash
-corepack pnpm --dir web build                                # 後端從 web/dist 提供前端
-go run ./cmd/devidp &                                        # 假登入服務（8000）
-go run ./cmd/server -config deploy/dev/server.dev.yaml &     # 真伺服器（8080，記憶體儲存加種子資料）
-node deploy/dev/login.mjs http://localhost:8080 alice "$PWD/.local/e2e/alice.json"
-E2E_BASE_URL=http://localhost:8080 E2E_STORAGE_STATE="$PWD/.local/e2e/alice.json" corepack pnpm --dir web exec playwright test
-```
-
-- `login.mjs <伺服器網址> <帳號> <輸出檔>` 會走一遍真的登入流程，把工作階段 cookie 存成 Playwright 的 `storageState`（檔案權限 600，放在不進版控的 `.local/`，不要提交）。
-  網址的主機名稱要和設定檔的 `public_url` 相同（`localhost`，不要換成 `127.0.0.1`），cookie 才對得上。
-- 要換身分就再存一份：`alice`（企劃組）、`bob`（美術組）、`carol`（兩組）、`dave`（管理者，可撤下文件）。測「看不到」就用 bob 的狀態檔打 alice 的文件。
-- 後端重啟後工作階段就沒了（放在記憶體），要重新跑 `login.mjs`；資料也回到種子那一份。
-- 接著前端用 Vite（用法 B）時，後端改用 `server.dev-vite.yaml`，`E2E_BASE_URL=http://localhost:5173`，`login.mjs` 的網址也用 `:5173`（Vite 代理 `/auth` 與 `/api`，Origin 照原樣轉給後端）。
-- 在腳本裡要自己登入：`import {Session} from './deploy/dev/login.mjs'`，`await s.login('bob')` 之後 `s.fetch('/api/search?q=…')`；`tools/checks/server.mjs` 就是這樣跑完整故事的。
+前端的 Playwright 對真伺服器跑的做法，只看 `web/e2e/README.md`（那裡是唯一的說明）。
 
 ## 合成資料
 
@@ -133,6 +115,9 @@ Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`�
 - `storage` 不能是 `memory`（重啟資料全沒），要用 `postgres`。
 - `auth.issuer` 不是本機就必須是 https。
 - `auth.login_state_key` 有設的話至少 32 個位元組（例如 `openssl rand -base64 32`）；不設就每次啟動隨機產生。
+- `listen` 必須明寫（例如 `127.0.0.1:8080` 只聽本機、`:8080` 聽所有網卡），沒寫就拒絕啟動，不會默默聽所有網卡。
+- `branding.logo_file` 指向部署者提供的標誌圖檔（png、svg、webp、jpg；上限 1 MiB）。伺服器在固定路徑 `/branding/logo.<副檔名>` 送出它，`/api/branding` 的 `logoUrl` 就是那個路徑，沒設是 `null`。檔案不存在、副檔名不在清單或內容不是那種格式都拒絕啟動。舊的 `logo_url` 已移除（頁面的 CSP 只載入本站的圖片，外部網址會被擋成空白），寫了會拒絕啟動並提示改用 `logo_file`。
+- `database.connect_timeout`（例如 `30s`，預設 30 秒）是啟動時連上資料庫並完成遷移的時間上限；超過就以非 0 結束並說「連不上」。連線之前紀錄會先寫一行正在連哪一台（只有主機與埠，沒有密碼）。啟動紀錄也會列出管理者群組：`admin_groups` 若寫成一般內容群組，那個群組的所有成員都會變成管理者，伺服器分不出來，請在紀錄裡核對。
 - `client_secret` 不准寫在設定檔，也不准用本專案公開的開發用值；改用 `auth.client_secret_env`（環境變數名稱）或 `auth.client_secret_file`（檔案路徑，內容去掉頭尾空白）。三種來源只能設一個。本機開發可以照舊寫在設定檔。
 
 ## 疑難排解

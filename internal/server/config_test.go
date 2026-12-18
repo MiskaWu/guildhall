@@ -38,10 +38,10 @@ func TestConfigRejectsUnsafeSettings(t *testing.T) {
 
 	for name, tc := range map[string]struct{ yaml, wantErr string }{
 		// 儲存
-		"沒寫 storage":                 {"public_url: http://localhost:8080\n", "storage"},
-		"公開網站用記憶體":                   {"public_url: https://wiki.example\nstorage: memory\nauth: {" + okAuth + "}\n", "不能是 memory"},
+		"沒寫 storage":                 {"listen: 127.0.0.1:8080\npublic_url: http://localhost:8080\n", "storage"},
+		"公開網站用記憶體":                   {"listen: :8080\npublic_url: https://wiki.example\nstorage: memory\nauth: {" + okAuth + "}\n", "不能是 memory"},
 		"storage 是 memory 卻設資料庫":     {localYAML("http://localhost:8080") + "database: {url: 'postgres://u@h/db'}\n", "database.url"},
-		"storage 是 postgres 卻沒設資料庫":  {"public_url: https://wiki.example\nstorage: postgres\nauth: {" + okAuth + "}\n", "database.url"},
+		"storage 是 postgres 卻沒設資料庫":  {"listen: :8080\npublic_url: https://wiki.example\nstorage: postgres\nauth: {" + okAuth + "}\n", "database.url"},
 		"storage 是 postgres 卻設 seed": {publicYAML("https://wiki.example") + "seed: x.json\nauth: {" + okAuth + "}\n", "seed"},
 		// public_url
 		"public_url 帶 :443":  {publicYAML("https://wiki.example:443") + "auth: {" + okAuth + "}\n", "預設埠"},

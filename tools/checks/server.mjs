@@ -45,20 +45,24 @@ async function stop(p){
 }
 
 // 寫一份設定並啟動 cmd/server。issuer 不給就指向連不上的位址。
-async function startServer(bin,name,{extra='',issuer,storage='memory',colors='{primary: "#0a1b2c", accent: "#123456"}',expectUp=true}={}){
+// 標誌：一張最小的 PNG（8 位元組簽章加幾個零），內容只要簽章對得上，伺服器就收。
+const logoBytes=Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),Buffer.alloc(24)])
+const logoFile=join(work,'logo.png')
+writeFileSync(logoFile,logoBytes)
+
+async function startServer(bin,name,{extra='',issuer,storage='memory',colors='{primary: "#0a1b2c", accent: "#123456"}',branding,listen=true,expectUp=true}={}){
   const port=await freePort()
   const web=join(work,'web');mkdirSync(web,{recursive:true})
   writeFileSync(join(web,'index.html'),'<!doctype html><title>spa</title>')
   const cfg=join(work,name+'.yaml')
-  writeFileSync(cfg,`listen: 127.0.0.1:${port}
-public_url: http://127.0.0.1:${port}
+  writeFileSync(cfg,`${listen?`listen: 127.0.0.1:${port}\n`:''}public_url: http://127.0.0.1:${port}
 web_dir: ${JSON.stringify(web)}
 admin_groups: [dev-org/guildhall-admins]
 ${storage?`storage: ${storage}\n`:''}groups:
   - {id: dev-org/everyone, name: 全體}
   - {id: dev-org/planning, name: 企劃組}
   - {id: dev-org/art, name: 美術組}
-branding: {name: 檢查用, colors: ${colors}}
+branding: ${branding??`{name: 檢查用, logo_file: ${JSON.stringify(logoFile)}, colors: ${colors}}`}
 auth:
   issuer: ${issuer??`http://127.0.0.1:${await freePort()}`}
   client_id: guildhall-dev-client
@@ -169,6 +173,11 @@ async function story(base,label,{seeded}){
   const bobPage=await json(ok(await alice.fetch(`/api/docs/${bobDoc.doc}`),200,'alice 開 bob 上傳的文件'))
   assert.deepEqual(bobPage.sharings.map(s=>s.recordedBy),[{subject:bobMe.subject,name:bobMe.name}],'文件頁的每筆分享也帶 recordedBy')
 
+  // 一之二、版本號只收 ^[1-9][0-9]*$：01、+1、1e0、空白、超大數字都是 404（開啟與下載原檔一樣）。
+  ok(await alice.fetch(`/api/docs/${doc}/versions/1`),200,'版本 1')
+  for(const bad of ['01','%2B1','1e0','%201','1%20','99999999999999999999'])for(const suffix of ['','/raw'])
+    ok(await alice.fetch(`/api/docs/${doc}/versions/${bad}${suffix}`),404,`版本 ${bad}${suffix}`)
+
   // 二、bob（美術組）搜不到、打不開；看不到的與不存在的 404 一模一樣，不洩漏「它存在」。
   assert.equal((await search(bob,mark)).results.length,0,'bob 不該搜到')
   const hidden=ok(await bob.fetch(`/api/docs/${doc}`),404,'bob 開啟')
@@ -268,7 +277,10 @@ try{
     const base=s.base
     assert.deepEqual(await (await fetch(base+'/healthz')).json(),{status:'ok',version:'check-1.2.3'},'版本應來自 ldflags')
     const branding=await (await fetch(base+'/api/branding')).json()
-    assert.equal(branding.name,'檢查用');assert.deepEqual(branding.colors,{primary:'#0a1b2c',accent:'#123456'},'契約只有 primary 與 accent');assert.equal(branding.logoUrl,null)
+    assert.equal(branding.name,'檢查用');assert.deepEqual(branding.colors,{primary:'#0a1b2c',accent:'#123456'},'契約只有 primary 與 accent');assert.equal(branding.logoUrl,'/branding/logo.png','標誌是本站的固定路徑')
+    const logo=await fetch(base+branding.logoUrl)
+    assert.equal(logo.status,200,'沒登入也拿得到標誌');assert.equal(logo.headers.get('content-type'),'image/png');assert.equal(logo.headers.get('x-content-type-options'),'nosniff')
+    assert.deepEqual(Buffer.from(await logo.arrayBuffer()),logoBytes,'標誌原樣送出')
     const me=await fetch(base+'/api/me')
     assert.equal(me.status,401);assert.equal(me.headers.get('content-type'),'application/problem+json')
     assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403)
@@ -351,6 +363,18 @@ try{
     await refuse('postgres-with-seed',{storage:'postgres',extra:`seed: ${JSON.stringify(seed)}\n${db}`},/seed/)
     await refuse('brand-color-other-key',{colors:'{surface: "#ffffff"}'},/surface/)
     await refuse('brand-color-bad-format',{colors:'{accent: "#fff"}'},/#RRGGBB/)
+    await refuse('old-logo-url',{branding:'{name: X, logo_url: "https://cdn.example/logo.png"}'},/logo_file/)
+    await refuse('logo-file-missing',{branding:`{name: X, logo_file: ${JSON.stringify(join(work,'none.png'))}}`},/logo_file/)
+    await refuse('logo-wrong-type',{branding:`{name: X, logo_file: ${JSON.stringify(join(work,'web','index.html'))}}`},/logo_file/)
+    await refuse('no-listen',{listen:false},/listen/)
+    // 資料庫連得上、卻永遠不回應：要在 connect_timeout 內以非 0 結束，並說「連不上」，不能卡住。
+    const silent=createServer(()=>{});silent.on('connection',c=>c.on('error',()=>{}))
+    await new Promise(r=>silent.listen(0,'127.0.0.1',r))
+    try{
+      const t1=Date.now()
+      await refuse('database-silent',{storage:'postgres',extra:`database: {url: "postgres://u:s3cret-pw@127.0.0.1:${silent.address().port}/db?sslmode=disable", connect_timeout: 1s}\n`},/連不上/)
+      assert.ok(Date.now()-t1<20000,'資料庫不回應時應在上限內結束')
+    }finally{silent.closeAllConnections?.();silent.close()}
     await refuse('no-storage',{storage:'',extra:''},/storage/)
     await refuse('memory-with-database',{extra:db},/database\.url/)
   }

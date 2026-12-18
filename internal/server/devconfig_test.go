@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -199,6 +200,50 @@ func TestDevIdpMatchesCasdoorInitDataAndDevConfig(t *testing.T) {
 		}
 		if cfg.Auth.Issuer != "http://localhost:8000" || devidp.DevListen != "127.0.0.1:8000" {
 			t.Errorf("%s 的 issuer %q 與 devidp 預設（%s）對不上", file, cfg.Auth.Issuer, devidp.DevListen)
+		}
+	}
+}
+
+// 開發文件（README、login.mjs、smoke.sh）裡寫的 E2E_* 環境變數，前端的 e2e 程式真的要讀得到：
+// 文件曾經寫 E2E_STORAGE_STATE，測試卻只認 E2E_STATE_DIR，照做結束碼 1。前端 e2e 的做法只留 web/e2e/README.md 一份，
+// 這裡的文件不重述，只指過去（不能再出現完整的 playwright 指令）。
+func TestDevDocsOnlyNameEnvironmentVariablesTheE2ECodeReads(t *testing.T) {
+	root := filepath.Join("..", "..")
+	read := map[string]bool{} // 前端 e2e 程式實際讀的環境變數
+	reads := regexp.MustCompile(`process\.env\.(E2E_[A-Z_]+)`)
+	for _, pat := range []string{"web/playwright.config.ts", "web/e2e/real/*.ts", "web/e2e/real/*.mjs", "web/e2e/fake/*.ts"} {
+		files, _ := filepath.Glob(filepath.Join(root, pat))
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range reads.FindAllStringSubmatch(string(b), -1) {
+				read[m[1]] = true
+			}
+		}
+	}
+	if !read["E2E_BASE_URL"] || !read["E2E_STATE_DIR"] {
+		t.Fatalf("前端 e2e 讀的環境變數讀不到（%v）：路徑或寫法變了，這個測試要跟著改", read)
+	}
+	named := regexp.MustCompile(`E2E_[A-Z_]+`)
+	for _, name := range []string{"README.md", "login.mjs", "smoke.sh"} {
+		b, err := os.ReadFile(filepath.Join(root, "deploy", "dev", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range named.FindAllString(string(b), -1) {
+			if !read[v] {
+				t.Errorf("deploy/dev/%s 寫了 %s，前端 e2e 沒有讀它（照做會失敗）", name, v)
+			}
+		}
+		if name == "README.md" {
+			if strings.Contains(string(b), "playwright test") {
+				t.Errorf("README 不該重述前端 e2e 的指令，只指向 web/e2e/README.md")
+			}
+			if !strings.Contains(string(b), "web/e2e/README.md") {
+				t.Errorf("README 要指向 web/e2e/README.md")
+			}
 		}
 	}
 }

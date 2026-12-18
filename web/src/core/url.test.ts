@@ -16,7 +16,7 @@ describe('safeSitePath / safeLogoUrl', () => {
     expect(safeSitePath('/brand/logo.svg')).toBe('/brand/logo.svg')
     for (const bad of ['//evil.example/x', '/\\evil.example', 'brand/logo.svg', '']) expect(safeSitePath(bad)).toBeUndefined()
     expect(safeLogoUrl('/brand/logo.svg')).toBe('/brand/logo.svg')
-    expect(safeLogoUrl('https://cdn.example/logo.png')).toBe('https://cdn.example/logo.png')
+    for (const external of ['https://cdn.example/logo.png', 'http://cdn.example/logo.png', '//cdn.example/logo.png', 'data:image/svg+xml,x', '/\\cdn.example/x']) expect(safeLogoUrl(external)).toBeUndefined()
     expect(safeLogoUrl('javascript:alert(1)')).toBeUndefined()
   })
 })
