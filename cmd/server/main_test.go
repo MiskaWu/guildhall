@@ -1,7 +1,10 @@
 package main
 
 import (
+	"os/exec"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -31,5 +34,22 @@ func TestVersionFrom(t *testing.T) {
 				t.Fatalf("得到 %q，應為 %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// 假登入服務不驗密碼，只能出現在開發與測試。正式的伺服器執行檔的依賴樹裡不得有它，也不得有測試用的包裝。
+func TestServerBinaryDoesNotLinkTestOnlyProviders(t *testing.T) {
+	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", ".").Output()
+	if err != nil {
+		t.Fatalf("go list 失敗: %v", err)
+	}
+	deps := strings.Fields(string(out))
+	if !slices.Contains(deps, "guildhall/internal/server") || !slices.Contains(deps, "guildhall/internal/auth") {
+		t.Fatalf("依賴清單不含 server 與 auth，檢查本身沒有作用: %d 項", len(deps))
+	}
+	for _, banned := range []string{"guildhall/internal/auth/devidp", "guildhall/internal/auth/authtest", "net/http/httptest", "testing"} {
+		if slices.Contains(deps, banned) {
+			t.Errorf("cmd/server 連結了 %s", banned)
+		}
 	}
 }

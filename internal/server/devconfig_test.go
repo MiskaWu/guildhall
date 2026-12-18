@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"guildhall/internal/auth/devidp"
 	"guildhall/internal/knowledge"
 )
 
@@ -119,5 +120,53 @@ func TestDevConfigsMatchCasdoorInitData(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 假登入服務（cmd/devidp）要能無縫換掉 Casdoor：帳號、顯示名稱、群組與應用程式的 client 都要和 init_data.json、開發設定一致。
+func TestDevIdpMatchesCasdoorInitDataAndDevConfig(t *testing.T) {
+	dir := filepath.Join("..", "..", "deploy", "dev")
+	raw, err := os.ReadFile(filepath.Join(dir, "init_data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var init struct {
+		Applications []struct{ ClientID, ClientSecret string } `json:"applications"`
+		Users        []struct {
+			Name        string   `json:"name"`
+			DisplayName string   `json:"displayName"`
+			Groups      []string `json:"groups"`
+		} `json:"users"`
+	}
+	if err := json.Unmarshal(raw, &init); err != nil {
+		t.Fatal(err)
+	}
+	if len(init.Users) != len(devidp.Accounts) {
+		t.Fatalf("init_data.json 有 %d 個使用者，devidp 有 %d 個", len(init.Users), len(devidp.Accounts))
+	}
+	for _, u := range init.Users {
+		a, ok := devidp.AccountByName(u.Name)
+		if !ok {
+			t.Errorf("devidp 沒有帳號 %s", u.Name)
+			continue
+		}
+		if a.DisplayName != u.DisplayName || !slices.Equal(a.Groups, u.Groups) {
+			t.Errorf("%s：devidp（%q %v）與 init_data.json（%q %v）不同", u.Name, a.DisplayName, a.Groups, u.DisplayName, u.Groups)
+		}
+	}
+	if len(init.Applications) != 1 || init.Applications[0].ClientID != devidp.DevClientID || init.Applications[0].ClientSecret != devidp.DevClientSecret {
+		t.Errorf("devidp 的預設 client 與 init_data.json 不同")
+	}
+	for _, file := range []string{"server.dev.yaml", "server.dev-vite.yaml"} {
+		cfg, err := LoadConfig(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Auth.ClientID != devidp.DevClientID || cfg.Auth.ClientSecret != devidp.DevClientSecret {
+			t.Errorf("%s 的 client 與 devidp 預設不同", file)
+		}
+		if cfg.Auth.Issuer != "http://localhost:8000" || devidp.DevListen != "127.0.0.1:8000" {
+			t.Errorf("%s 的 issuer %q 與 devidp 預設（%s）對不上", file, cfg.Auth.Issuer, devidp.DevListen)
+		}
 	}
 }

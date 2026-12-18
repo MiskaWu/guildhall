@@ -1,111 +1,317 @@
-// 後端冒煙檢查：實際編出 cmd/server、用設定檔啟動，打幾支不需要外部服務的路由。
-// 提供者故意指向連不上的位址：服務必須照常起來，只有登入回 502。
-// 完整的「登入、上傳、看不到、撤下」故事需要登入，由 Go 測試（internal/server）與 deploy/dev/smoke.sh 跑；
-// 這裡驗的是真的編出來的執行檔：版本、儲存選擇的啟動規則、種子資料、未登入時每條知識庫路由都被擋。
+// 後端檢查：實際編出 cmd/server 與 cmd/devidp（假登入服務），用設定檔啟動真的行程，從 Node 用 HTTP 打。
+//   一、提供者連不上時：服務照常起來，只有登入回 502；版本、品牌、未登入的 401、前端路由。
+//   二、記憶體儲存加種子資料：走完整的故事（見 story）。
+//   三、PostgreSQL：同一個故事，再重啟伺服器確認資料還在。資料庫在伺服器上自己建一個，不和儲存層的測試共用。
+//   四、啟動規則：database.url 與 seed 同時設定拒絕啟動；沒有 ldflags 的建置，版本來自 git。
+// PostgreSQL 來源：設了 GUILDHALL_PG_DSN 就用它（CI 的服務容器）；否則用 podman 起一次性的（隨機本機埠，結束時移除），做法同 store.mjs。
 import {spawn,spawnSync} from 'node:child_process'
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
+import {randomBytes} from 'node:crypto'
 import assert from 'node:assert/strict'
+import {Session} from '../../deploy/dev/login.mjs'
 
+const started=Date.now()
+const since=(t=started)=>((Date.now()-t)/1000).toFixed(1)+'s'
 const work=mkdtempSync(join(resolve(process.env.TMPDIR||tmpdir()),'guildhall-server-check-'))
 const children=new Set()
 const freePort=()=>new Promise((ok,fail)=>{const s=createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>ok(p))});s.on('error',fail)})
 const go=(args)=>{const r=spawnSync('go',args,{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms))
+const today=new Date().toISOString().slice(0,10)
 
-// 寫一份設定並啟動；回傳 {base, child, stderr()}。extra 是要附加的頂層設定行。
-async function start(bin,name,extra='',{expectUp=true}={}){
-  const port=await freePort(),dead=await freePort()
+// ---- 啟動與關閉 ----
+
+function launch(bin,args){
+  const child=spawn(bin,args,{stdio:['ignore','ignore','pipe']})
+  children.add(child)
+  let stderr='';child.stderr.on('data',d=>stderr+=d)
+  const exited=new Promise(r=>child.once('exit',(c,s)=>r(c??s)))
+  return {child,exited,stderr:()=>stderr}
+}
+async function waitUp(url,proc,what){
+  for(let i=0;i<100;i++){
+    try{if((await fetch(url)).ok)return}catch{await sleep(100)}
+  }
+  assert.fail(`${what} 沒有起來\n${proc.stderr()}`)
+}
+async function stop(p){
+  p.child.kill('SIGTERM')
+  const code=await p.exited
+  children.delete(p.child)
+  assert.equal(code,0,'收到 SIGTERM 應正常結束\n'+p.stderr())
+}
+
+// 寫一份設定並啟動 cmd/server。issuer 不給就指向連不上的位址。
+async function startServer(bin,name,{extra='',issuer,expectUp=true}={}){
+  const port=await freePort()
   const web=join(work,'web');mkdirSync(web,{recursive:true})
   writeFileSync(join(web,'index.html'),'<!doctype html><title>spa</title>')
   const cfg=join(work,name+'.yaml')
   writeFileSync(cfg,`listen: 127.0.0.1:${port}
 public_url: http://127.0.0.1:${port}
 web_dir: ${JSON.stringify(web)}
+admin_groups: [dev-org/guildhall-admins]
 branding: {name: 檢查用, colors: {accent: "#123456"}}
 auth:
-  issuer: http://127.0.0.1:${dead}
-  client_id: check
-  client_secret: check-only
+  issuer: ${issuer??`http://127.0.0.1:${await freePort()}`}
+  client_id: guildhall-dev-client
+  client_secret: dev-only-client-secret-not-a-real-secret
+  groups_claim: groups
+  name_claim: displayName
 ${extra}`)
-  const child=spawn(bin,['-config',cfg],{stdio:['ignore','ignore','pipe']})
-  children.add(child)
-  let stderr='';child.stderr.on('data',d=>stderr+=d)
-  const exited=new Promise(r=>child.once('exit',(c,s)=>r(c??s)))
+  const p=launch(bin,['-config',cfg])
   const base=`http://127.0.0.1:${port}`
-  if(!expectUp)return {child,exited,stderr:()=>stderr}
-  let up=false
-  for(let i=0;i<50&&!up;i++){
-    try{up=(await fetch(base+'/healthz')).ok}catch{await new Promise(r=>setTimeout(r,100))}
-  }
-  assert.ok(up,'server 沒有起來\n'+stderr)
-  return {base,child,exited,stderr:()=>stderr}
-}
-async function stop(s){
-  s.child.kill('SIGTERM')
-  const code=await s.exited
-  children.delete(s.child)
-  assert.equal(code,0,'收到 SIGTERM 應正常結束')
+  if(!expectUp)return {...p,base}
+  await waitUp(base+'/healthz',p,'server')
+  return {...p,base}
 }
 
+// ---- PostgreSQL ----
+
+const IMAGE='docker.io/library/postgres:17.12'
+let container=''
+function podman(args){return spawnSync('podman',args,{encoding:'utf8'})}
+function cleanup(){
+  if(!container)return
+  const name=container;container=''
+  podman(['rm','-f','-t','0',name])
+}
+for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.on(sig,()=>{cleanup();process.exit(1)})
+process.on('exit',cleanup)
+
+function startDatabaseServer(){
+  const password=randomBytes(12).toString('hex')
+  const name=`guildhall-server-check-${process.pid}-${randomBytes(3).toString('hex')}`
+  const r=podman(['run','-d','--rm','--name',name,'-e',`POSTGRES_PASSWORD=${password}`,'-p','127.0.0.1::5432','--tmpfs','/var/lib/postgresql/data',
+    IMAGE,'-c','fsync=off','-c','synchronous_commit=off','-c','full_page_writes=off'])
+  assert.equal(r.status,0,`podman run 失敗：\n${r.stderr}`)
+  container=name
+  const deadline=Date.now()+40_000
+  // -h 127.0.0.1：初始化階段的暫時伺服器只聽 unix socket，這樣問到的才是真正的伺服器。
+  while(podman(['exec',name,'pg_isready','-h','127.0.0.1','-U','postgres','-q']).status!==0){
+    assert.ok(Date.now()<deadline,'PostgreSQL 40 秒內沒有就緒')
+    spawnSync('sleep',['0.2'])
+  }
+  const port=podman(['port',name,'5432/tcp']).stdout.trim().split('\n')[0].split(':').pop()
+  assert.match(port,/^\d+$/,'讀不到對外的埠')
+  return `postgres://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=disable`
+}
+
+// ---- 完整的故事 ----
+// 寫成一條會咬人的劇本：每一步都檢查狀態碼，也檢查「看不到」與「不存在」的回應一模一樣。
+// 與 deploy/dev/smoke.sh 的故事相同，另外驗了「開啟舊版本得到分享當時的那一版」。
+
+async function story(base,label,{seeded}){
+  const t0=Date.now()
+  const alice=new Session(base),bob=new Session(base),dave=new Session(base)
+  for(const [s,u] of [[alice,'alice'],[bob,'bob'],[dave,'dave']])await s.login(u)
+  const json=async r=>JSON.parse(await r.text())
+  const ok=(r,status,what)=>{assert.equal(r.status,status,`${label}：${what} 應為 ${status}，實際 ${r.status}`);return r}
+
+  const me=await json(ok(await alice.fetch('/api/me'),200,'alice /api/me'))
+  assert.deepEqual(me.groups.toSorted(),['dev-org/everyone','dev-org/planning'])
+  assert.equal(me.admin,false)
+  assert.equal(me.name,'Alice（企劃）')
+  assert.equal((await json(await dave.fetch('/api/me'))).admin,true,'dave 是管理者')
+  assert.equal((await json(await bob.fetch('/api/me'))).admin,false)
+
+  const mark=`story${Date.now()}x${randomBytes(3).toString('hex')}`
+  const body1=`# 企劃文件\n\n${mark} 初版：升星需要三枚星塵。\n`
+  const body2=`# 企劃文件\n\n${mark} 第二版：升星改成兩枚星塵。\n`
+  const upload=(s,{group,doc,text=body1,name=`${mark}.md`})=>{
+    const f=new FormData()
+    f.append('file',new Blob([text]),name);f.append('group',group);f.append('source','check');f.append('channel','檢查');f.append('sharedOn',today)
+    if(doc)f.append('doc',doc)
+    return s.fetch('/api/captures',{method:'POST',body:f})
+  }
+  const search=async(s,q)=>json(ok(await s.fetch('/api/search?q='+encodeURIComponent(q)),200,`搜尋 ${q}`))
+  const putAccess=(s,doc,allowed)=>s.fetch(`/api/docs/${doc}/access`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({allowed})})
+
+  // 一、alice 上傳企劃文件；預設的分享者是她的顯示名稱。
+  const first=await json(ok(await upload(alice,{group:'dev-org/planning'}),201,'alice 上傳'))
+  assert.equal(first.version,1);assert.equal(first.created,true)
+  const doc=first.doc
+  const found=await search(alice,mark)
+  assert.equal(found.results.length,1,'alice 應搜得到');assert.equal(found.results[0].doc,doc)
+  assert.equal(found.results[0].matches[0].sharing.sharedBy,'Alice（企劃）','分享者預設為上傳者的顯示名稱')
+
+  // 二、bob（美術組）搜不到、打不開；看不到的與不存在的 404 一模一樣，不洩漏「它存在」。
+  assert.equal((await search(bob,mark)).results.length,0,'bob 不該搜到')
+  const hidden=ok(await bob.fetch(`/api/docs/${doc}`),404,'bob 開啟')
+  const hiddenBody=await hidden.text()
+  const missing=ok(await bob.fetch('/api/docs/doc-does-not-exist'),404,'不存在的文件')
+  assert.equal(await missing.text(),hiddenBody,'兩種 404 的本文必須相同')
+  ok(await bob.fetch(`/api/docs/${doc}/versions/1`),404,'bob 開啟版本 1')
+  ok(await bob.fetch(`/api/docs/${doc}/versions/1/raw`),404,'bob 下載')
+
+  // 三、bob 對他看不到的文件補傳 → 404，而且什麼都沒改。
+  ok(await upload(bob,{group:'dev-org/art',doc,text:`# 偷改\n\n${mark} bob 的版本\n`}),404,'bob 對看不到的文件補傳')
+  const afterBob=await json(ok(await alice.fetch(`/api/docs/${doc}`),200,'alice 開啟'))
+  assert.deepEqual(afterBob.versions,[1],'bob 的補傳不該新增版本')
+  assert.equal(afterBob.sharings.length,1,'bob 的補傳不該新增分享')
+  assert.ok(afterBob.version.text.includes('初版'))
+  // bob 也不能把新文件放進他不屬於的群組。
+  ok(await upload(bob,{group:'dev-org/planning'}),403,'bob 上傳到企劃組')
+
+  // 四、重複上傳同樣內容不增加版本；內容變了才有第二版，而且舊版還是分享當時的那一版。
+  const again=await json(ok(await upload(alice,{group:'dev-org/planning',doc}),201,'alice 重傳相同內容'))
+  assert.equal(again.created,false);assert.equal(again.version,1)
+  const second=await json(ok(await upload(alice,{group:'dev-org/planning',doc,text:body2}),201,'alice 上傳第二版'))
+  assert.equal(second.created,true);assert.equal(second.version,2)
+  const latest=await json(ok(await alice.fetch(`/api/docs/${doc}`),200,'開啟最新'))
+  assert.equal(latest.version.n,2);assert.ok(latest.version.text.includes('兩枚'))
+  const v1=await json(ok(await alice.fetch(`/api/docs/${doc}/versions/1`),200,'開啟版本 1'))
+  assert.ok(v1.version.text.includes('三枚')&&!v1.version.text.includes('兩枚'),'版本 1 應是分享當時的那一版')
+  const raw=ok(await alice.fetch(`/api/docs/${doc}/versions/1/raw`),200,'下載版本 1')
+  assert.equal(await raw.text(),body1,'下載的是上傳時的原始位元組')
+  assert.match(raw.headers.get('content-disposition'),/^attachment;/)
+  assert.equal(raw.headers.get('x-content-type-options'),'nosniff')
+  assert.equal(raw.headers.get('cache-control'),'private, no-store')
+  assert.equal(raw.headers.get('content-security-policy'),'sandbox')
+  assert.ok(raw.headers.get('etag'))
+
+  // 五、只有管理者能撤下；撤下後連 alice 也看不到，也不能再補傳；恢復後回來。
+  ok(await putAccess(alice,doc,false),403,'非管理者撤下')
+  ok(await putAccess(dave,doc,false),204,'dave 撤下')
+  assert.equal((await search(alice,mark)).results.length,0,'撤下後 alice 搜不到')
+  ok(await alice.fetch(`/api/docs/${doc}`),404,'撤下後 alice 開啟')
+  ok(await alice.fetch(`/api/docs/${doc}/versions/1/raw`),404,'撤下後 alice 下載')
+  ok(await upload(alice,{group:'dev-org/planning',doc,text:body2+'再改\n'}),404,'撤下後 alice 補傳')
+  ok(await putAccess(dave,doc,true),204,'dave 恢復')
+  assert.equal((await search(alice,mark)).results.length,1,'恢復後 alice 又搜得到')
+  assert.equal((await search(bob,mark)).results.length,0,'bob 仍然看不到')
+
+  // 六、改狀態的請求 Origin 不對 → 403；登出後 → 401。
+  ok(await alice.fetch(`/api/docs/${doc}/access`,{method:'PUT',headers:{'Content-Type':'application/json',Origin:'https://evil.example'},body:'{"allowed":false}'}),403,'跨站撤下')
+  ok(await alice.fetch('/auth/logout',{method:'POST'}),204,'登出')
+  ok(await alice.fetch('/api/search?q=x'),401,'登出後搜尋')
+
+  // 七、種子資料：企劃組看得到升星規則的兩個版本，美術組看不到；全體看得到手冊。
+  if(seeded){
+    const bobSeed=new Session(base);await bobSeed.login('bob')
+    const aliceSeed=new Session(base);await aliceSeed.login('alice')
+    const rules=await search(aliceSeed,'升星')
+    const seededDoc=rules.results.find(r=>r.doc==='seed-upgrade-rules')
+    assert.ok(seededDoc,'alice 應搜得到種子的升星規則');assert.equal(seededDoc.latest,2)
+    assert.ok(!(await search(bobSeed,'升星')).results.some(r=>r.doc==='seed-upgrade-rules'),'bob 不該搜到企劃組的種子文件')
+    assert.ok((await search(bobSeed,'配色')).results.some(r=>r.doc==='seed-palette'))
+    for(const s of [aliceSeed,bobSeed])assert.ok((await search(s,'手冊')).results.some(r=>r.doc==='seed-handbook'),'全體都該看得到手冊')
+    const old=await json(ok(await aliceSeed.fetch('/api/docs/seed-upgrade-rules/versions/1'),200,'種子版本 1'))
+    assert.ok(old.version.text.includes('三枚'))
+  }
+  console.log(`  ${label}：故事通過（${since(t0)}）`)
+  return {mark,doc}
+}
+
+// ---- 主流程 ----
+
+let externalDb=null // {dsn, bin, name}：用了外部伺服器時，結束要把自己建的資料庫刪掉
 try{
-  const bin=join(work,'server')
+  const bin=join(work,'server'),idpBin=join(work,'devidp'),dbBin=join(work,'serverdb')
   go(['build','-ldflags','-X main.version=check-1.2.3','-o',bin,'./cmd/server'])
-
-  // 一、記憶體儲存加 seed（開發用的合成資料）。
+  go(['build','-o',idpBin,'./cmd/devidp'])
+  go(['build','-o',dbBin,'./tools/checks/serverdb'])
   const seed=resolve('deploy/dev/seed/events.json')
-  const s=await start(bin,'seeded',`seed: ${JSON.stringify(seed)}\n`)
-  const base=s.base
-  const health=await (await fetch(base+'/healthz')).json()
-  assert.deepEqual(health,{status:'ok',version:'check-1.2.3'},'版本應來自 ldflags')
-  const branding=await (await fetch(base+'/api/branding')).json()
-  assert.equal(branding.name,'檢查用');assert.equal(branding.colors.accent,'#123456');assert.equal(branding.logoUrl,null)
-  const me=await fetch(base+'/api/me')
-  assert.equal(me.status,401);assert.equal(me.headers.get('content-type'),'application/problem+json')
-  assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403)
-  assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Origin:base}})).status,204)
-  assert.equal((await fetch(base+'/api/anything/else')).status,401)
-  assert.equal((await fetch(base+'/auth/login',{redirect:'manual'})).status,502,'提供者連不上時登入回 502')
-  const spa=await fetch(base+'/some/client/route')
-  assert.equal(spa.status,200);assert.match(await spa.text(),/<title>spa<\/title>/)
-  assert.equal((await fetch(base+'/assets/missing.js')).status,404)
 
-  // 未登入時，知識庫的每一條路由都是 401（改狀態的帶對的 Origin，確認擋的是登入而不是 Origin）。
-  const form=new FormData();form.append('file',new Blob(['x']),'x.md')
-  const guarded=[
-    ['GET','/api/search?q=x'],['GET','/api/docs/seed-handbook'],['GET','/api/docs/seed-handbook/versions/1'],
-    ['GET','/api/docs/seed-handbook/versions/1/raw'],
-    ['PUT','/api/docs/seed-handbook/access',{headers:{'Content-Type':'application/json'},body:'{"allowed":false}'}],
-    ['POST','/api/captures',{body:form}],
-  ]
-  for(const [method,path,init] of guarded){
-    const r=await fetch(base+path,{method,redirect:'manual',...init,headers:{Origin:base,...(init?.headers||{})}})
-    assert.equal(r.status,401,`${method} ${path} 未登入應為 401`)
-    assert.equal(r.headers.get('content-type'),'application/problem+json')
-    assert.ok(!(await r.text()).includes('seed'),`${method} ${path} 的 401 不該帶出文件資訊`)
+  // 一、提供者連不上。
+  {
+    const s=await startServer(bin,'dead-idp')
+    const base=s.base
+    assert.deepEqual(await (await fetch(base+'/healthz')).json(),{status:'ok',version:'check-1.2.3'},'版本應來自 ldflags')
+    const branding=await (await fetch(base+'/api/branding')).json()
+    assert.equal(branding.name,'檢查用');assert.equal(branding.colors.accent,'#123456');assert.equal(branding.logoUrl,null)
+    const me=await fetch(base+'/api/me')
+    assert.equal(me.status,401);assert.equal(me.headers.get('content-type'),'application/problem+json')
+    assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403)
+    assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Origin:base}})).status,204)
+    assert.equal((await fetch(base+'/api/anything/else')).status,401)
+    assert.equal((await fetch(base+'/auth/login',{redirect:'manual'})).status,502,'提供者連不上時登入回 502')
+    const spa=await fetch(base+'/some/client/route')
+    assert.equal(spa.status,200);assert.match(await spa.text(),/<title>spa<\/title>/)
+    assert.equal((await fetch(base+'/assets/missing.js')).status,404)
+    // 未登入時知識庫的每一條路由都是 401（改狀態的帶對的 Origin，確認擋的是登入而不是 Origin）。
+    const form=new FormData();form.append('file',new Blob(['x']),'x.md')
+    for(const [method,path,init] of [
+      ['GET','/api/search?q=x'],['GET','/api/docs/d'],['GET','/api/docs/d/versions/1'],['GET','/api/docs/d/versions/1/raw'],
+      ['PUT','/api/docs/d/access',{headers:{'Content-Type':'application/json'},body:'{"allowed":false}'}],['POST','/api/captures',{body:form}],
+    ]){
+      const r=await fetch(base+path,{method,redirect:'manual',...init,headers:{Origin:base,...(init?.headers||{})}})
+      assert.equal(r.status,401,`${method} ${path} 未登入應為 401`)
+      assert.equal(r.headers.get('content-type'),'application/problem+json')
+    }
+    await stop(s)
+    console.log('  提供者連不上：通過')
   }
-  assert.match(s.stderr(),/seed/i,'啟動紀錄應說明有套用 seed')
-  await stop(s)
 
-  // 二、database.url 與 seed 同時設定：拒絕啟動，錯誤要說清楚。
-  const both=await start(bin,'both',`seed: ${JSON.stringify(seed)}\ndatabase: {url: "postgres://u@127.0.0.1:1/db"}\n`,{expectUp:false})
-  const code=await both.exited
-  children.delete(both.child)
-  assert.notEqual(code,0,'兩者同時設定應拒絕啟動')
-  assert.match(both.stderr(),/database\.url.*seed|seed.*database\.url/)
+  // 二、有登入服務。
+  const idpPort=await freePort()
+  const idpURL=`http://127.0.0.1:${idpPort}`
+  const idp=launch(idpBin,['-listen',`127.0.0.1:${idpPort}`,'-issuer',idpURL])
+  await waitUp(idpURL+'/.well-known/openid-configuration',idp,'devidp')
 
-  // 三、沒有 ldflags 的建置：版本要來自建置資訊（commit），不能是籠統的 dev。
+  {
+    const s=await startServer(bin,'memory',{issuer:idpURL,extra:`seed: ${JSON.stringify(seed)}\n`})
+    assert.match(s.stderr(),/seed/i,'啟動紀錄應說明有套用 seed')
+    await story(s.base,'記憶體加種子資料',{seeded:true})
+    await stop(s)
+  }
+
+  // 三、PostgreSQL。
+  {
+    const t0=Date.now()
+    const given=process.env.GUILDHALL_PG_DSN
+    const serverDsn=given||startDatabaseServer()
+    const dbName='guildhall_server_check'
+    const dbEnv={...process.env,SERVERDB_DSN:serverDsn}
+    const created=spawnSync(dbBin,['create',dbName],{encoding:'utf8',env:dbEnv})
+    assert.equal(created.status,0,`建立檢查用資料庫失敗：${created.stderr}`)
+    if(given)externalDb={env:dbEnv,bin:dbBin,name:dbName}
+    const dsn=created.stdout.trim()
+    console.log(`  PostgreSQL：${given?'用 GUILDHALL_PG_DSN':'一次性容器'}，資料庫 ${dbName} 已建立（${since(t0)}）`)
+    const config=`database: {url: ${JSON.stringify(dsn)}}\n`
+    let s=await startServer(bin,'postgres',{issuer:idpURL,extra:config})
+    const {mark,doc}=await story(s.base,'PostgreSQL',{seeded:false})
+    await stop(s)
+    // 重啟後資料還在：證明資料真的在資料庫裡，不是記憶體。
+    s=await startServer(bin,'postgres-again',{issuer:idpURL,extra:config})
+    const alice=new Session(s.base),bob=new Session(s.base)
+    await alice.login('alice');await bob.login('bob')
+    const search=async(x)=>JSON.parse(await (await x.fetch('/api/search?q='+mark)).text())
+    const after=await search(alice)
+    assert.equal(after.results.length,1,'重啟後 alice 仍應搜得到');assert.equal(after.results[0].doc,doc)
+    assert.equal((await search(bob)).results.length,0,'重啟後 bob 仍看不到')
+    const page=JSON.parse(await (await alice.fetch(`/api/docs/${doc}`)).text())
+    assert.deepEqual(page.versions,[1,2],'兩個版本都還在')
+    await stop(s)
+    console.log(`  PostgreSQL：重啟後資料仍在；這一段共 ${since(t0)}`)
+  }
+
+  await stop(idp)
+
+  // 四、啟動規則。
+  {
+    const both=await startServer(bin,'both',{extra:`seed: ${JSON.stringify(seed)}\ndatabase: {url: "postgres://u@127.0.0.1:1/db"}\n`,expectUp:false})
+    const code=await both.exited
+    children.delete(both.child)
+    assert.notEqual(code,0,'database.url 與 seed 同時設定應拒絕啟動')
+    assert.match(both.stderr(),/database\.url.*seed|seed.*database\.url/)
+  }
+  // 沒有 ldflags 的建置：版本要來自建置資訊（commit），不能是籠統的 dev。
   if(spawnSync('git',['rev-parse','--git-dir'],{encoding:'utf8'}).status===0){
     const plain=join(work,'server-plain')
     go(['build','-o',plain,'./cmd/server'])
-    const p=await start(plain,'plain')
+    const p=await startServer(plain,'plain')
     const v=(await (await fetch(p.base+'/healthz')).json()).version
     assert.match(v,/^(dev-[0-9a-f]{12}(-dirty)?|v[0-9].*)$/,`沒有 ldflags 時版本應來自 git：${v}`)
     await stop(p)
   }
-  console.log('server smoke ok')
+  console.log(`server check ok（${since()}）`)
 }finally{
   for(const c of children)c.kill('SIGKILL')
+  if(externalDb)spawnSync(externalDb.bin,['drop',externalDb.name],{encoding:'utf8',env:externalDb.env})
+  cleanup()
   rmSync(work,{recursive:true,force:true})
 }

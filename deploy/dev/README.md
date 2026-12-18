@@ -3,7 +3,7 @@
 用 rootless podman 跑測試版 Casdoor 當 OIDC 提供者，搭配合成的組織、帳號與群組。
 這裡所有帳密與金鑰都是本機假值，**不要用在任何共用或正式環境**。
 
-需要：`podman`、`curl`、`jq`（`smoke.sh` 用）。映像 `docker.io/casbin/casdoor:2.404.0`，資料用 SQLite，放在具名 volume，不另起資料庫。
+需要：`podman`、`curl`、`jq`（`smoke.sh` 用）。不想裝這些、或在 CI 跑，改用下面的 devidp。映像 `docker.io/casbin/casdoor:2.404.0`，資料用 SQLite，放在具名 volume，不另起資料庫。
 
 ## 起、停
 
@@ -58,6 +58,43 @@ ORIGIN=http://localhost:5173 deploy/dev/smoke.sh bob         # 後端用 server.
    bob 對這份看不到的文件補傳得 404、版本數不變；alice（非管理者）撤下得 403；dave（管理者）撤下後，alice 搜不到、打不開、也不能補傳；dave 恢復後 alice 又看得到、bob 仍看不到。
 
 每次執行用一個新的比對字串，所以重跑、或和種子資料並存都不會互相干擾。
+
+## 不用 Casdoor：假登入服務 devidp
+
+`cmd/devidp` 是只給開發與測試用的假登入服務（OIDC），不需要 podman、不驗密碼，編好就能跑，端對端測試與 CI 用它。
+它的預設值就是上面 Casdoor 的設定：聽 `127.0.0.1:8000`、issuer 是 `http://localhost:8000`、client id／secret 相同、
+帳號與群組同上表（測試會檢查兩邊一致），所以**後端的設定檔不用改**，二選一啟動即可：
+
+```bash
+go run ./cmd/devidp                                          # 取代 deploy/dev/casdoor.sh up，埠 8000
+go run ./cmd/server -config deploy/dev/server.dev.yaml       # 與用 Casdoor 時完全相同
+```
+
+瀏覽器登入時會看到一頁帳號清單，點一個就以他的身分登入。程式（不開瀏覽器）則在登入網址加 `login_hint=<帳號>`，`deploy/dev/login.mjs` 就是這樣做的。
+
+和 Casdoor 的差別：不驗密碼、沒有單一登入的記憶（每次登入都要再選一次）、金鑰每次啟動重新產生（重啟後舊的登入失效）、
+只接受導回本機網址，且**只允許聽本機位址**（`-listen 0.0.0.0:…` 會拒絕啟動）。要確認和真的 Casdoor 相容時仍用 `smoke.sh`。
+`cmd/server` 不連結它，這由 `cmd/server` 的測試檢查依賴樹。
+
+### 前端的 Playwright 對真伺服器跑
+
+`web/playwright.config.ts` 設了 `E2E_BASE_URL` 就不啟動 Vite 假資料，直接打那個網址；要登入時用 `E2E_STORAGE_STATE` 指向事先存好的登入狀態。
+種子資料（見上面「資料從哪來」）每次啟動後端都是同一份乾淨的起點。步驟，從專案根目錄：
+
+```bash
+corepack pnpm --dir web build                                # 後端從 web/dist 提供前端
+go run ./cmd/devidp &                                        # 假登入服務（8000）
+go run ./cmd/server -config deploy/dev/server.dev.yaml &     # 真伺服器（8080，記憶體儲存加種子資料）
+node deploy/dev/login.mjs http://localhost:8080 alice "$PWD/.local/e2e/alice.json"
+E2E_BASE_URL=http://localhost:8080 E2E_STORAGE_STATE="$PWD/.local/e2e/alice.json" corepack pnpm --dir web exec playwright test
+```
+
+- `login.mjs <伺服器網址> <帳號> <輸出檔>` 會走一遍真的登入流程，把工作階段 cookie 存成 Playwright 的 `storageState`（檔案權限 600，放在不進版控的 `.local/`，不要提交）。
+  網址的主機名稱要和設定檔的 `public_url` 相同（`localhost`，不要換成 `127.0.0.1`），cookie 才對得上。
+- 要換身分就再存一份：`alice`（企劃組）、`bob`（美術組）、`carol`（兩組）、`dave`（管理者，可撤下文件）。測「看不到」就用 bob 的狀態檔打 alice 的文件。
+- 後端重啟後工作階段就沒了（放在記憶體），要重新跑 `login.mjs`；資料也回到種子那一份。
+- 接著前端用 Vite（用法 B）時，後端改用 `server.dev-vite.yaml`，`E2E_BASE_URL=http://localhost:5173`，`login.mjs` 的網址也用 `:5173`（Vite 代理 `/auth` 與 `/api`，Origin 照原樣轉給後端）。
+- 在腳本裡要自己登入：`import {Session} from './deploy/dev/login.mjs'`，`await s.login('bob')` 之後 `s.fetch('/api/search?q=…')`；`tools/checks/server.mjs` 就是這樣跑完整故事的。
 
 ## 合成資料
 
