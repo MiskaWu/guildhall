@@ -4,13 +4,15 @@
 
 ## 現況
 
-- M1 骨架已併進 main，各自能跑、還沒接在一起：
-  - 領域規則：`internal/knowledge` 照 `port.go` 實作，獨立預期模型 `knowledgetest` 列舉 137,256 條歷史全過，六個故意錯誤都抓得到；命令列改用新介面。
-  - 儲存：`internal/store` 的 PostgreSQL 版 Repository 與 `migrations/`；同一套預期模型在 PostgreSQL 上跑長度 3（399 條歷史）。
-  - 服務與登入：`cmd/server`、`internal/server`、`internal/auth`，本機 Casdoor 在 `deploy/dev/`；知識路由還沒掛上（登入後回 404）。
-  - 前端：`web/`，型別由 `api/openapi.yaml` 產生，只用假資料測過。
-- 驗收 `node tools/verify.mjs` 約 3 到 4 分鐘（本機在高負載下實測 208 與 241 秒；最慢的是 PostgreSQL 上的預期模型，約 40 到 90 秒）。CI 用 PostgreSQL 服務容器。
-- 下一步：程式碼與架構審查（進行中）、畫面方向等負責人挑、接著整合（把 Library 與 PostgreSQL 掛進服務、前端接真後端、Playwright 端到端）。
+- M1 骨架已併進 main，並依第一次程式碼審查改過（介面第二版）；服務已掛上知識路由，前端還只對假資料跑過：
+  - 領域規則：`internal/knowledge` 照 `port.go` 實作。登入者走 `Upload`（帶觀看者），來源走 `Apply`；搜尋上限 100 份、候選依編號分批；讀取不帶全文。獨立預期模型 `knowledgetest`（字母表 GRABCMLTSU）在記憶體版跑 111,110 條歷史，十種故意錯誤都抓得到。
+  - 儲存：`internal/store` 的 PostgreSQL 版 Repository 與 `migrations/`，查詢逾時預設 5 秒；同一套預期模型在 PostgreSQL 上跑長度 2（110 條）。
+  - 服務與登入：`cmd/server`、`internal/server`、`internal/auth`，本機 Casdoor 在 `deploy/dev/`。群組變動 10 分鐘內生效（refresh token），登入中的狀態放在加密 cookie。知識路由已掛上：錯誤對照表只有一張，每個請求與回應都對照 `api/openapi.yaml` 驗；記憶體儲存可載入 `deploy/dev/seed/` 的合成資料。
+  - 前端：`web/`，型別由 `api/openapi.yaml` 產生；假資料只是固定回應，不實作規則。Playwright（只用 Chromium）在假資料模式跑 16 條，含組字中的 Enter 與 Escape；Windows 微軟注音與 macOS 中文輸入法上線前要人工各複測一次。
+- 驗收 `node tools/verify.mjs` 約 2 到 4 分鐘（本機實測 110 到 235 秒，看機器忙不忙）。CI 用 PostgreSQL 服務容器，瀏覽器在 CI 連系統函式庫一起裝。
+- 進行中：服務實連 PostgreSQL 跑完整情境、讓 Playwright 能對真服務跑（需要不上線的測試用登入提供者）。
+- 等負責人：畫面方向（設計稿三版）。
+- 已知取捨：身分提供者連續 10 分鐘以上連不到時，所有人會被登出（安全優先）。版本號整份文件共用，看得出別組有版本。
 
 ## 已定案
 
