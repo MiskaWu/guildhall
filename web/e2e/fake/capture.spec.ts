@@ -34,13 +34,13 @@ test.describe('收錄頁', () => {
     await pick(page, '來源', upload.source)
     await page.getByLabel(/頻道或資料夾/).fill(upload.channel)
     await page.getByRole('button', {name: '送出收錄'}).click()
-    const done = page.getByRole('status').filter({hasText: /已收錄為第 \d+ 版|沒有新增版本/})
+    // 假資料對新文件固定回 doc-100 的第 1 版：只接受這一種結果，兩句成功訊息都收的寬鬆寫法會讓錯的行為也過。
+    const done = page.getByRole('status').filter({hasText: '已收錄為第 1 版'})
     await expect(done).toBeVisible()
-    const href = await done.getByRole('link', {name: '開啟這一版'}).getAttribute('href')
-    expect(href).toMatch(/^\/docs\/[^/?]+\?v=\d+$/)
+    await expect(done.getByRole('link', {name: '開啟這一版'})).toHaveAttribute('href', '/docs/doc-100?v=1')
     await done.getByRole('link', {name: '開啟這一版'}).click()
-    await expect(page).toHaveURL(new RegExp(href!.replace('?', '\\?') + '$'))
-    await expect(page.getByLabel('固定連結')).toHaveValue(new RegExp(href!.replace('?', '\\?') + '$'))
+    await expect(page).toHaveURL(/\/docs\/doc-100\?v=1$/)
+    await expect(page.getByLabel('固定連結')).toHaveValue(/\/docs\/doc-100\?v=1$/)
   })
 
   test('下拉可以用鍵盤操作', async ({page}) => {

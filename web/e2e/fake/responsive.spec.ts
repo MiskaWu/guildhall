@@ -72,3 +72,39 @@ test('頁首最多兩行：品牌、收錄與帳號選單一行，搜尋列另�
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', {name: '登出'})).toBeHidden()
 })
+
+// 點擊範圍：不挑清單，掃頁面上所有看得到、按得下去的元素，每一個都要夠大。
+// 例外只有一種：隱藏的檔案輸入（Ark 的 HiddenInput，視覺上由 dropzone 代替）。
+async function tooSmall(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const sel = 'a[href], button, summary, input:not([type=hidden]), select, textarea, [role=button], [role=combobox], [role=option], [role=tab]'
+    const bad: string[] = []
+    for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+      const r = el.getBoundingClientRect()
+      const style = getComputedStyle(el)
+      if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.display === 'none') continue
+      if (el.closest('.sr-only') || el.matches('input[type=file]') || el.matches('select[aria-hidden=true], select[hidden]')) continue
+      if (r.height <= 1 && el.tagName === 'SELECT') continue // Ark 的原生 select 只是表單資料的影子，使用者點的是旁邊的下拉
+      if (r.height < 40 - 0.5) bad.push(`${el.tagName.toLowerCase()}「${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 20)}」高 ${Math.round(r.height)}px`)
+    }
+    return bad
+  })
+}
+
+// 第三欄是「內容載入完成」的標記：沒等到它就掃，掃到的是載入中的空殼。
+const pages: [string, string, RegExp][] = [
+  ['首頁', '/', /你記得什麼/],
+  ['搜尋頁', `/search?q=${encodeURIComponent(seed.keyword)}`, /次分享符合/],
+  ['文件頁（最新）', `/docs/${seed.doc.id}`, /這份文件被分享過的地方/],
+  ['文件頁（舊版）', `/docs/${seed.doc.id}?v=1`, /這不是最新版/],
+  ['找不到', '/docs/not-exist', /找不到，或你沒有權限查看/],
+  ['收錄頁', '/capture', /收錄一次分享/],
+  ['從文件頁來的收錄頁', `/capture?doc=${seed.doc.id}`, /上傳新版/],
+]
+for (const [name, url, ready] of pages) {
+  test(`${name}：所有可點的元素高度至少 40px`, async ({page}) => {
+    await page.goto(url)
+    await expect(page.getByText(ready).first()).toBeVisible()
+    expect(await tooSmall(page)).toEqual([])
+  })
+}

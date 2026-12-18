@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url'
 import {defineConfig} from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
@@ -12,6 +13,8 @@ export default defineConfig(({command}) => {
   return {
     plugins: [react()],
     define: {__API_MODE__: JSON.stringify(apiMode)},
+    // 假資料只在 fake 模式存在：真 API 模式把 '#fake-api' 換成空殼，打包時假資料檔根本不會被讀進來。
+    resolve: {alias: {'#fake-api': fileURLToPath(new URL(apiMode === 'fake' ? './src/api/fake.ts' : './src/api/fake.stub.ts', import.meta.url))}},
     server: {proxy: {'/api': backend, '/auth': backend}},
     test: {
       environment: 'jsdom',

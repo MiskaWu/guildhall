@@ -1,5 +1,5 @@
 import {useState, type FormEvent} from 'react'
-import {compactSearch, dateRangeError, type SearchQuery} from '../../core/search.ts'
+import {compactSearch, dateRangeError, queryError, type SearchQuery} from '../../core/search.ts'
 import {isSource, sourceLabels, sourceList} from '../../core/sources.ts'
 import {Button, Form, SelectField, TextField} from '../../ui/index.ts'
 import styles from '../features.module.css'
@@ -21,17 +21,18 @@ export function SearchForm({initial, onSubmit, variant}: Props) {
   const [moreOpen, setMoreOpen] = useState(!!initial.channel)
   const set = (key: keyof SearchQuery) => (value: string) => setQ((prev) => ({...prev, [key]: value}))
   const rangeError = dateRangeError(q)
+  const qError = queryError(q)
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (rangeError) return
+    if (rangeError || qError) return
     onSubmit(compactSearch(q))
   }
 
   if (variant === 'bar') {
     return (
       <Form className={styles.barForm} role="search" onSubmit={submit}>
-        <TextField label="關鍵字" type="search" value={q.q} onChange={set('q')} placeholder="搜尋文件" autoComplete="off" inline />
+        <TextField label="關鍵字" type="search" value={q.q} onChange={set('q')} placeholder="搜尋文件" autoComplete="off" error={qError} inline />
         <Button type="submit">搜尋</Button>
       </Form>
     )
@@ -65,7 +66,7 @@ export function SearchForm({initial, onSubmit, variant}: Props) {
         </p>
       ) : null}
       <div className={styles.keywordRow}>
-        <TextField label="關鍵字" type="search" value={q.q} onChange={set('q')} placeholder="內容裡的字，例如：升星 碎片" autoComplete="off" inline />
+        <TextField label="關鍵字" type="search" value={q.q} onChange={set('q')} placeholder="內容裡的字，例如：升星 碎片" autoComplete="off" error={qError} inline />
         <Button type="submit" variant="primary" disabled={!!rangeError}>
           找
         </Button>

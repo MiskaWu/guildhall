@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {compactSearch, dateRangeError, emptySearch, parseSearch, searchToParams, splitHighlight} from './search.ts'
+import {compactSearch, dateRangeError, emptySearch, parseSearch, queryError, searchToParams, splitHighlight} from './search.ts'
 
 describe('parseSearch', () => {
   it('drops empty values and invalid dates, accepts numbers from the router', () => {
@@ -47,5 +47,12 @@ describe('splitHighlight', () => {
       {text: ') c', hit: false},
     ])
     expect(splitHighlight('x', '')).toEqual([{text: 'x', hit: false}])
+  })
+})
+
+describe('關鍵字長度（契約 q 的 maxLength 是 200）', () => {
+  it('200 字可以，201 字擋下', () => {
+    expect(queryError({q: '字'.repeat(200)})).toBeNull()
+    expect(queryError({q: '字'.repeat(201)})).toMatch('200')
   })
 })

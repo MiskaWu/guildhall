@@ -28,7 +28,7 @@ export function StatusBanners({status, originalUrl}: {status: Status; originalUr
           <Badge tone={tone[n.kind]}>{n.label}</Badge>
           <p>{n.detail}</p>
           {n.kind === 'ok' && originalUrl ? (
-            <a href={originalUrl} target="_blank" rel="noreferrer noopener" className={styles.small}>
+            <a href={originalUrl} target="_blank" rel="noreferrer noopener" className={`${styles.small} ${styles.tap}`}>
               開啟原連結
             </a>
           ) : null}

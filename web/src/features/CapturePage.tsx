@@ -82,7 +82,9 @@ export function CapturePage() {
       {doc ? (
         <p className={styles.success}>
           這次是替「{target.data?.version.title ?? doc}」上傳新版。舊的分享仍然指向它們當時那一版。{' '}
-          <Link to="/capture">改成收錄新文件</Link>
+          <Link to="/capture" className={styles.tap}>
+            改成收錄新文件
+          </Link>
         </p>
       ) : null}
       <Form key={formKey} className={styles.capture} onSubmit={submit} noValidate>
@@ -90,10 +92,10 @@ export function CapturePage() {
         <div className={`${styles.card} ${styles.sentenceCard}`}>
           <div className={styles.sentence}>
             <span>這是</span>
-            <TextField label="分享者（選填）" value={form.sharedBy} onChange={set('sharedBy')} placeholder="分享者（不填用你的名字）" size={14} inline />
+            <TextField label="分享者（選填）" value={form.sharedBy} onChange={set('sharedBy')} error={err('sharedBy')} placeholder="分享者（不填用你的名字）" size={14} inline />
             <span>在</span>
             <SelectField label="來源" options={sourceOptions} value={form.source} onChange={(v) => set('source')(isSource(v) ? v : '')} error={err('source')} required inline />
-            <TextField label="頻道或資料夾（選填）" value={form.channel} onChange={set('channel')} placeholder="頻道或資料夾" size={12} inline />
+            <TextField label="頻道或資料夾（選填）" value={form.channel} onChange={set('channel')} error={err('channel')} placeholder="頻道或資料夾" size={12} inline />
             <span>於</span>
             <TextField label="分享日期" type="date" value={form.sharedOn} onChange={set('sharedOn')} error={err('sharedOn')} required inline />
             <span>分享的</span>
@@ -106,8 +108,8 @@ export function CapturePage() {
         </div>
         <div className={`${styles.card} ${styles.optional}`}>
           <h2>補充資料（選填）</h2>
-          <TextField label="標題" value={form.title} onChange={set('title')} hint="不填就用檔名" />
-          <TextField label="文件作者" value={form.author} onChange={set('author')} />
+          <TextField label="標題" value={form.title} onChange={set('title')} error={err('title')} hint="不填就用檔名" />
+          <TextField label="文件作者" value={form.author} onChange={set('author')} error={err('author')} />
         </div>
         {send.error ? (
           <p className={styles.alert} role="alert">

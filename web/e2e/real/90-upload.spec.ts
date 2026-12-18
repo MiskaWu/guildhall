@@ -32,7 +32,11 @@ test('從文件頁上傳新版，落在新的第 3 版，舊版不受影響', as
 
   const done = page.getByRole('status').filter({hasText: /已收錄為第 3 版/})
   await expect(done).toBeVisible()
-  await done.getByRole('link', {name: '開啟這一版'}).click()
+  // 不重新載入頁面、用上一頁回到剛才看過的文件頁（沒有 v）：快取裡那份「最新是第 2 版」必須已經作廢。
+  await page.goBack()
+  await expect(page).toHaveURL(new RegExp(`/docs/${seed.rules.id}$`))
+  await expect(page.getByRole('link', {name: '第 3 版（最新）'})).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('link', {name: '第 3 版（最新）'}).click()
   await expect(page).toHaveURL(new RegExp(`/docs/${seed.rules.id}\\?v=3$`))
   await expect(page.getByLabel('文件內容')).toContainText(upload.marker)
   await expect(page.getByRole('link', {name: '第 3 版（最新）'})).toHaveAttribute('aria-current', 'page')

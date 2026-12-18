@@ -1,8 +1,13 @@
 // 收錄表單的規則：欄位驗證與預設日期。頁面只負責呈現。
+import {contract} from './contract.gen.ts'
 import type {Source} from './sources.ts'
 import {safeHttpUrl} from './url.ts'
 
-export const maxFileBytes = 8 * 1024 * 1024
+// 限制全部來自契約（contract.gen.ts 由 api/openapi.yaml 產生），不在這裡手抄。
+export const maxFileBytes = contract.fileMaxBytes
+const urlPattern = new RegExp(contract.capture.urlPattern)
+/** 字元數（一個中文字、一個 emoji 都算一個），和後端以字元計長度的做法一致。 */
+const chars = (s: string) => [...s].length
 
 export type CaptureForm<F extends {size: number}> = {
   file: F | null
@@ -33,11 +38,22 @@ export function validateCapture(f: CaptureForm<{size: number}>): CaptureErrors {
   const e: CaptureErrors = {}
   if (!f.file) e.file = '請選一個檔案'
   else if (f.file.size === 0) e.file = '檔案是空的'
-  else if (f.file.size > maxFileBytes) e.file = '檔案太大，上限 8 MiB'
+  else if (f.file.size > maxFileBytes) e.file = `檔案太大，上限 ${maxFileBytes / 1024 / 1024} MiB`
   if (!f.group) e.group = '請選群組'
   if (!f.source) e.source = '請選來源'
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.sharedOn)) e.sharedOn = '請填分享日期'
-  if (f.url && !safeHttpUrl(f.url)) e.url = '原連結要以 http:// 或 https:// 開頭'
+  const url = f.url.trim()
+  if (url && !(urlPattern.test(url) && safeHttpUrl(url))) e.url = '原連結要以 http:// 或 https:// 開頭'
+  else if (chars(url) > contract.capture.urlMax) e.url = `原連結最多 ${contract.capture.urlMax} 字`
+  const tooLong = (value: string, max: number, name: string) => (chars(value.trim()) > max ? `${name}最多 ${max} 字` : undefined)
+  const t = tooLong(f.title, contract.capture.titleMax, '標題')
+  if (t) e.title = t
+  const a = tooLong(f.author, contract.capture.authorMax, '文件作者')
+  if (a) e.author = a
+  const c = tooLong(f.channel, contract.capture.channelMax, '頻道或資料夾')
+  if (c) e.channel = c
+  const w = tooLong(f.sharedBy, contract.capture.sharedByMax, '分享者')
+  if (w) e.sharedBy = w
   return e
 }
 

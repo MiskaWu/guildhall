@@ -18,6 +18,11 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "noEmit": true,
+    "paths": {
+      "#fake-api": [
+        "./src/api/fake.ts"
+      ]
+    },
     "skipLibCheck": true,
     "types": [
       "vite/client",

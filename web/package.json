@@ -13,7 +13,7 @@
     "lint": "eslint --cache --cache-strategy content --cache-location ../.local/eslintcache .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.gen.ts",
+    "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.gen.ts && node scripts/gen-contract.mjs",
     "e2e": "playwright test",
     "e2e:install": "node e2e/install.mjs"
   },
@@ -41,6 +41,7 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.76.0",
     "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
   }
 }

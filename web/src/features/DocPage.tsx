@@ -84,7 +84,7 @@ function DocContent() {
         <Link
           to="/search"
           search={lastSearch()}
-          className={styles.lnk}
+          className={`${styles.lnk} ${styles.tap}`}
           onClick={(e) => {
             if (!router.history.canGoBack()) return
             e.preventDefault()
@@ -141,7 +141,9 @@ function DocContent() {
           {hasNewerVersion(current, latest) && !showCompare ? (
             <p className={`${styles.card} ${styles.hint}`}>
               這不是最新版：之後還有 {newerOpenableCount(p.versions, current)} 版可以看，最新是第 {latest} 版。{' '}
-              <DocLink to={{documentId: p.doc, versionId: String(latest)}}>看最新版</DocLink>
+              <DocLink to={{documentId: p.doc, versionId: String(latest)}} className={styles.tap}>
+                看最新版
+              </DocLink>
             </p>
           ) : null}
 
@@ -168,10 +170,10 @@ function DocContent() {
             </>
           )}
           <div className={styles.row}>
-            <a href={api.rawUrl(p.doc, current)} download={p.version.name}>
+            <a href={api.rawUrl(p.doc, current)} download={p.version.name} className={styles.tap}>
               下載原檔
             </a>
-            <Link to="/capture" search={{doc: p.doc}}>
+            <Link to="/capture" search={{doc: p.doc}} className={styles.tap}>
               上傳新版
             </Link>
           </div>

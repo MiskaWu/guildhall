@@ -28,6 +28,8 @@
 .card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); }
 .row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .lnk { font-weight: 700; }
+/* 文字連結的點擊範圍：視覺上還是一行字，但高度達到觸控下限。頁面上的文字連結都套這個。 */
+.tap { display: inline-flex; align-items: center; min-height: var(--control-height); }
 
 /* 首頁 */
 .hero { max-width: 760px; width: 100%; margin: 0 auto; padding-top: var(--space-6); display: flex; flex-direction: column; gap: var(--space-6); }
@@ -84,7 +86,7 @@
 .sideLink:hover { color: var(--color-text); }
 .sideLink[aria-current='page'] { border-color: var(--color-primary); background: var(--color-tint); }
 .sideText { display: flex; flex-direction: column; min-width: 0; }
-.sideOriginal { padding: 0 12px; font-size: .85rem; }
+.sideOriginal { padding: 0 12px; font-size: .85rem; display: inline-flex; align-items: center; min-height: var(--control-height); }
 
 /* 收錄頁 */
 .capture { display: flex; flex-direction: column; gap: var(--space-4); max-width: 720px; }

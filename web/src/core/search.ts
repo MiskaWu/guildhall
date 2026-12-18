@@ -1,4 +1,5 @@
 // 搜尋條件：URL 與表單共用的純函式。
+import {contract} from './contract.gen.ts'
 import {isSource, type Source} from './sources.ts'
 
 export type SearchQuery = {
@@ -69,4 +70,9 @@ export function splitHighlight(text: string, q: string): Segment[] {
     .split(re)
     .map((s, i) => ({text: s, hit: i % 2 === 1}))
     .filter((seg) => seg.text !== '')
+}
+
+/** 關鍵字超過契約的上限（後端會回 400）就在送出前擋下。 */
+export function queryError(q: Pick<SearchQuery, 'q'>): string | null {
+  return [...q.q.trim()].length > contract.searchQueryMax ? `關鍵字最多 ${contract.searchQueryMax} 字` : null
 }

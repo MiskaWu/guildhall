@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it} from 'vitest'
+import {contract} from './contract.gen.ts'
 import {blankCapture, isCaptureDirty, localToday, maxFileBytes, validateCapture} from './capture.ts'
 
 const ok = {...blankCapture<{size: number}>(new Date(2026, 11, 18)), file: {size: 10}, group: 'planning', source: 'nas' as const}
@@ -47,5 +48,32 @@ describe('isCaptureDirty', () => {
     expect(isCaptureDirty({...blankCapture(), channel: '  '})).toBe(false)
     expect(isCaptureDirty({...blankCapture(), channel: 'x'})).toBe(true)
     expect(isCaptureDirty({...blankCapture(), file: {size: 1}})).toBe(true)
+  })
+})
+
+describe('契約的限制（從 openapi.yaml 產生，前端不另外手抄）', () => {
+  const ok = {...blankCapture<{size: number}>(new Date(2026, 11, 18)), file: {size: 10}, group: 'planning', source: 'discord' as const}
+  it('https:foo 這種「看起來像網址」的字串，前端也要擋（契約的 pattern 是 ^https?://）', () => {
+    expect(validateCapture({...ok, url: 'https:foo'}).url).toBeTruthy()
+    expect(validateCapture({...ok, url: 'https://example.invalid/a'}).url).toBeUndefined()
+  })
+  it('各文字欄位的長度上限與契約一致：剛好是上限可以，多一個字就擋', () => {
+    const cases = [
+      ['title', contract.capture.titleMax],
+      ['author', contract.capture.authorMax],
+      ['channel', contract.capture.channelMax],
+      ['sharedBy', contract.capture.sharedByMax],
+    ] as const
+    for (const [key, max] of cases) {
+      expect(validateCapture({...ok, [key]: '字'.repeat(max)})[key]).toBeUndefined()
+      expect(validateCapture({...ok, [key]: '字'.repeat(max + 1)})[key]).toMatch(String(max))
+    }
+    const base = 'https://x.invalid/'
+    expect(validateCapture({...ok, url: base + 'a'.repeat(contract.capture.urlMax - base.length)}).url).toBeUndefined()
+    expect(validateCapture({...ok, url: base + 'a'.repeat(contract.capture.urlMax - base.length + 1)}).url).toMatch(String(contract.capture.urlMax))
+  })
+  it('檔案上限就是契約的 8 MiB，訊息也從它算出來', () => {
+    expect(contract.fileMaxBytes).toBe(8 * 1024 * 1024)
+    expect(validateCapture({...ok, file: {size: contract.fileMaxBytes + 1}}).file).toContain('8 MiB')
   })
 })
