@@ -15,8 +15,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -33,15 +35,25 @@ type IDP struct {
 	Tweak func(claims map[string]any)
 	// WrongKey 為真時用另一把金鑰簽章，驗證簽章檢查。
 	WrongKey bool
-	// TokenStatus 非 0 時，token 端點直接回這個狀態碼。
+	// TokenStatus 非 0 時，授權碼換 token 直接回這個狀態碼。
 	TokenStatus int
+	// NoRefreshToken 為真時，授權碼換 token 不發 refresh token。
+	NoRefreshToken bool
+	// RefreshOmitsIDToken 為真時，refresh 的回應不帶 id_token。
+	RefreshOmitsIDToken bool
 
 	srv      *httptest.Server
 	key      *rsa.PrivateKey
 	otherKey *rsa.PrivateKey
 
-	mu    sync.Mutex
-	codes map[string]grant
+	mu       sync.Mutex
+	codes    map[string]grant
+	users    map[string]map[string]any // sub → 目前的 claims（提供者端的使用者資料）
+	refresh  map[string]string         // 目前有效的 refresh token → sub；用過就換新，舊的失效（和 Casdoor 相同）
+	disabled map[string]bool           // 被停權的 sub：refresh 一律 invalid_grant
+	issued   int
+
+	refreshCalls atomic.Int64
 }
 
 type grant struct {
@@ -54,7 +66,10 @@ type grant struct {
 func New(t testing.TB, clientID, clientSecret string) *IDP {
 	t.Helper()
 	key, other := testKeys(t)
-	i := &IDP{ClientID: clientID, ClientSecret: clientSecret, key: key, otherKey: other, codes: map[string]grant{}}
+	i := &IDP{
+		ClientID: clientID, ClientSecret: clientSecret, key: key, otherKey: other,
+		codes: map[string]grant{}, users: map[string]map[string]any{}, refresh: map[string]string{}, disabled: map[string]bool{},
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", i.discovery)
 	mux.HandleFunc("GET /keys", i.jwks)
@@ -102,16 +117,15 @@ func (i *IDP) Approve(t testing.TB, location string, user map[string]any) url.Va
 	}
 	code := "code-" + q.Get("state")[:8]
 	i.mu.Lock()
+	if sub, _ := user["sub"].(string); sub != "" {
+		i.users[sub] = cloneClaims(user)
+	}
 	i.codes[code] = grant{claims: user, nonce: q.Get("nonce"), challenge: q.Get("code_challenge"), redirect: q.Get("redirect_uri")}
 	i.mu.Unlock()
 	return url.Values{"code": {code}, "state": {q.Get("state")}}
 }
 
 func (i *IDP) token(w http.ResponseWriter, r *http.Request) {
-	if i.TokenStatus != 0 {
-		http.Error(w, `{"error":"server_error"}`, i.TokenStatus)
-		return
-	}
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
@@ -124,31 +138,113 @@ func (i *IDP) token(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 		return
 	}
+	switch r.PostForm.Get("grant_type") {
+	case "authorization_code":
+		i.codeGrant(w, r)
+	case "refresh_token":
+		i.refreshGrant(w, r)
+	default:
+		http.Error(w, `{"error":"unsupported_grant_type"}`, http.StatusBadRequest)
+	}
+}
+
+func (i *IDP) codeGrant(w http.ResponseWriter, r *http.Request) {
+	if i.TokenStatus != 0 {
+		http.Error(w, `{"error":"server_error"}`, i.TokenStatus)
+		return
+	}
 	i.mu.Lock()
 	g, found := i.codes[r.PostForm.Get("code")]
 	delete(i.codes, r.PostForm.Get("code")) // 授權碼只能用一次
 	i.mu.Unlock()
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
-	if !found || r.PostForm.Get("grant_type") != "authorization_code" ||
-		r.PostForm.Get("redirect_uri") != g.redirect || b64(sum[:]) != g.challenge {
+	if !found || r.PostForm.Get("redirect_uri") != g.redirect || b64(sum[:]) != g.challenge {
 		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
 		return
 	}
-	now := time.Now()
-	claims := map[string]any{
-		"iss": i.URL, "aud": i.ClientID, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
-		"nonce": g.nonce,
-	}
-	for k, v := range g.claims {
-		claims[k] = v
-	}
+	claims := i.baseClaims(g.claims)
+	claims["nonce"] = g.nonce
 	if i.Tweak != nil {
 		i.Tweak(claims)
 	}
-	writeJSON(w, map[string]any{
+	resp := map[string]any{
 		"access_token": "access-" + g.nonce[:8], "token_type": "Bearer", "expires_in": 3600,
 		"id_token": i.sign(claims),
-	})
+	}
+	if !i.NoRefreshToken {
+		sub, _ := g.claims["sub"].(string)
+		resp["refresh_token"] = i.newRefreshToken(sub)
+	}
+	writeJSON(w, resp)
+}
+
+func (i *IDP) refreshGrant(w http.ResponseWriter, r *http.Request) {
+	i.refreshCalls.Add(1)
+	i.mu.Lock()
+	sub, found := i.refresh[r.PostForm.Get("refresh_token")]
+	delete(i.refresh, r.PostForm.Get("refresh_token")) // 輪替：舊的立刻失效
+	disabled := i.disabled[sub]
+	current := cloneClaims(i.users[sub])
+	i.mu.Unlock()
+	if !found || disabled {
+		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+		return
+	}
+	claims := i.baseClaims(current) // 提供者端「現在」的使用者資料，不是登入當時的
+	if i.Tweak != nil {
+		i.Tweak(claims)
+	}
+	resp := map[string]any{"access_token": "access-refreshed", "token_type": "Bearer", "expires_in": 3600, "refresh_token": i.newRefreshToken(sub)}
+	if !i.RefreshOmitsIDToken {
+		resp["id_token"] = i.sign(claims)
+	}
+	writeJSON(w, resp)
+}
+
+func (i *IDP) baseClaims(user map[string]any) map[string]any {
+	now := time.Now()
+	claims := map[string]any{"iss": i.URL, "aud": i.ClientID, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
+	for k, v := range user {
+		claims[k] = v
+	}
+	return claims
+}
+
+func (i *IDP) newRefreshToken(sub string) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.issued++
+	t := "refresh-" + strconv.Itoa(i.issued) + "-" + b64([]byte(sub))
+	i.refresh[t] = sub
+	return t
+}
+
+// UpdateUser 改提供者端的使用者資料（例如被移出群組），下一次 refresh 的 ID token 會反映。
+func (i *IDP) UpdateUser(sub string, change func(claims map[string]any)) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.users[sub] == nil {
+		i.users[sub] = map[string]any{"sub": sub}
+	}
+	change(i.users[sub])
+}
+
+// Disable 把使用者停權：之後的 refresh 一律被拒。
+func (i *IDP) Disable(sub string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.disabled[sub] = true
+}
+
+// RefreshCalls 是提供者收過的 refresh 請求次數。
+func (i *IDP) RefreshCalls() int { return int(i.refreshCalls.Load()) }
+
+func cloneClaims(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 func (i *IDP) sign(claims map[string]any) string {
@@ -194,3 +290,6 @@ func testKeys(t testing.TB) (*rsa.PrivateKey, *rsa.PrivateKey) {
 	}
 	return sharedKey, other
 }
+
+// Close 關掉假提供者，模擬它連不上。
+func (i *IDP) Close() { i.srv.Close() }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -17,67 +18,17 @@ import (
 	"guildhall/internal/server/problem"
 )
 
-// Config 是 OIDC 登入的設定，對應設定檔的 auth 區塊。
-type Config struct {
-	Issuer       string        `yaml:"issuer"`
-	ClientID     string        `yaml:"client_id"`
-	ClientSecret string        `yaml:"client_secret"`
-	RedirectURL  string        `yaml:"redirect_url"`
-	Scopes       []string      `yaml:"scopes"`
-	GroupsClaim  string        `yaml:"groups_claim"`
-	NameClaim    string        `yaml:"name_claim"`
-	CookieName   string        `yaml:"cookie_name"`
-	CookieSecure bool          `yaml:"cookie_secure"`
-	SessionTTL   time.Duration `yaml:"session_ttl"`
-}
-
-// WithDefaults 補上沒填的欄位。
-func (c Config) WithDefaults() Config {
-	if len(c.Scopes) == 0 {
-		c.Scopes = []string{oidc.ScopeOpenID, "profile", "email"}
-	}
-	if c.GroupsClaim == "" {
-		c.GroupsClaim = "groups"
-	}
-	if c.NameClaim == "" {
-		c.NameClaim = "name"
-	}
-	if c.CookieName == "" {
-		c.CookieName = "guildhall_session"
-	}
-	if c.SessionTTL <= 0 {
-		c.SessionTTL = 8 * time.Hour
-	}
-	return c
-}
-
-// Validate 檢查必填欄位。
-func (c Config) Validate() error {
-	for name, v := range map[string]string{
-		"auth.issuer":        c.Issuer,
-		"auth.client_id":     c.ClientID,
-		"auth.client_secret": c.ClientSecret,
-		"auth.redirect_url":  c.RedirectURL,
-	} {
-		if strings.TrimSpace(v) == "" {
-			return fmt.Errorf("設定缺少 %s", name)
-		}
-	}
-	return nil
-}
-
-const loginTTL = 10 * time.Minute
-
 // Service 實作授權碼流程加 PKCE，並管理工作階段。
 type Service struct {
 	cfg    Config
 	store  SessionStore
 	client *http.Client
 	logger *slog.Logger
+	now    func() time.Time
+	login  *sealer
+	flight flights
 
-	pending *pendingStore
-
-	mu       sync.Mutex // 保護下面三個欄位；探索（discovery）失敗時下次登入再試
+	mu       sync.Mutex // 保護下面兩個欄位；探索（discovery）失敗時下次再試
 	oauth    *oauth2.Config
 	verifier *oidc.IDTokenVerifier
 }
@@ -91,12 +42,19 @@ func WithHTTPClient(c *http.Client) Option { return func(s *Service) { s.client 
 // WithLogger 指定紀錄器。
 func WithLogger(l *slog.Logger) Option { return func(s *Service) { s.logger = l } }
 
+// WithClock 指定時鐘（測試用），工作階段的過期與 claims 重新確認都看它。
+func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
 func New(cfg Config, store SessionStore, opts ...Option) (*Service, error) {
 	cfg = cfg.WithDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	s := &Service{cfg: cfg, store: store, logger: slog.Default(), pending: newPendingStore()}
+	sealer, err := newSealer(cfg.LoginStateKey)
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{cfg: cfg, store: store, logger: slog.Default(), now: time.Now, login: sealer}
 	for _, o := range opts {
 		o(s)
 	}
@@ -135,7 +93,12 @@ func clientOrDefault(c *http.Client) *http.Client {
 	return &http.Client{Timeout: 10 * time.Second}
 }
 
-// Login 導向提供者的登入頁。
+// withClient 讓 oauth2 與 go-oidc 用指定的 HTTP 客戶端連提供者。
+func (s *Service) withClient(ctx context.Context) context.Context {
+	return oidc.ClientContext(ctx, clientOrDefault(s.client))
+}
+
+// Login 導向提供者的登入頁。等待完成的登入不存在伺服器上，整份加密放進瀏覽器的 cookie。
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	oc, _, err := s.ready()
 	if err != nil {
@@ -145,27 +108,23 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err1 := randomToken(32)
 	nonce, err2 := randomToken(32)
-	if err := errors.Join(err1, err2); err != nil {
+	verifier := oauth2.GenerateVerifier()
+	sealed, err3 := s.login.seal(loginState{
+		State: state, Nonce: nonce, Verifier: verifier,
+		Next:    safeNext(r.URL.Query().Get("next")),
+		Expires: s.now().Add(loginTTL).Unix(),
+	})
+	if err := errors.Join(err1, err2, err3); err != nil {
+		s.logger.Error("無法產生登入狀態", "err", err)
 		problem.Write(w, http.StatusInternalServerError, "")
 		return
 	}
-	verifier := oauth2.GenerateVerifier()
-	s.pending.put(state, pendingLogin{
-		nonce:    nonce,
-		verifier: verifier,
-		next:     safeNext(r.URL.Query().Get("next")),
-		expires:  time.Now().Add(loginTTL),
-	})
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
 	// 換身分用：提供者的單一登入還在時，帶 prompt=login 強迫重新輸入帳密。
-	switch p := r.URL.Query().Get("prompt"); p {
-	case "login", "select_account":
-		opts = append(opts, oauth2.SetAuthURLParam("prompt", p))
+	if r.URL.Query().Get("prompt") == "login" {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: s.loginCookie(), Value: state, Path: "/auth", MaxAge: int(loginTTL.Seconds()),
-		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode,
-	})
+	http.SetCookie(w, s.cookie(s.cfg.loginCookieName(), sealed, int(loginTTL.Seconds())))
 	http.Redirect(w, r, oc.AuthCodeURL(state, opts...), http.StatusFound)
 }
 
@@ -177,27 +136,23 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		problem.Write(w, http.StatusBadGateway, "login service unavailable")
 		return
 	}
-	fail := func(status int, msg string, err error) {
-		s.logger.Warn("登入失敗", "reason", msg, "err", err)
+	fail := func(status int, reason string, err error) {
+		s.logger.Warn("登入失敗", "reason", reason, "err", err)
 		problem.Write(w, status, "login failed; start again from the login page")
 	}
 	// 登入用的 cookie 一次有效，不論成敗都清掉。
-	c, cerr := r.Cookie(s.loginCookie())
-	http.SetCookie(w, &http.Cookie{
-		Name: s.loginCookie(), Path: "/auth", MaxAge: -1,
-		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode,
-	})
+	c, cerr := r.Cookie(s.cfg.loginCookieName())
+	http.SetCookie(w, s.cookie(s.cfg.loginCookieName(), "", -1))
 
 	q := r.URL.Query()
-	state := q.Get("state")
-	// state 同時要和瀏覽器的 cookie、伺服器記下的登入紀錄對得上，防登入偽造（login CSRF）。
-	if cerr != nil || state == "" || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
-		fail(http.StatusBadRequest, "state 與 cookie 不符", cerr)
+	if cerr != nil {
+		fail(http.StatusBadRequest, "沒有登入用的 cookie（不是從這個瀏覽器開始的，或已用過）", nil)
 		return
 	}
-	login, ok := s.pending.take(state)
-	if !ok {
-		fail(http.StatusBadRequest, "state 不存在或已過期", nil)
+	login, ok := s.login.open(c.Value, s.now())
+	// state 要和瀏覽器 cookie 裡加密的那份一致，防登入偽造（login CSRF）。
+	if !ok || q.Get("state") == "" || subtle.ConstantTimeCompare([]byte(login.State), []byte(q.Get("state"))) != 1 {
+		fail(http.StatusBadRequest, "登入用的 cookie 無效、已過期，或 state 不符", nil)
 		return
 	}
 	if e := q.Get("error"); e != "" {
@@ -210,13 +165,15 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	if s.client != nil {
-		ctx = oidc.ClientContext(ctx, s.client)
-	}
-	tok, err := oc.Exchange(ctx, code, oauth2.VerifierOption(login.verifier))
+	ctx := s.withClient(r.Context())
+	tok, err := oc.Exchange(ctx, code, oauth2.VerifierOption(login.Verifier))
 	if err != nil {
 		fail(http.StatusBadGateway, "授權碼換 token 失敗", err)
+		return
+	}
+	if tok.RefreshToken == "" {
+		// 沒有 refresh token 就無法在群組變動後重新確認身分；寧可不讓登入。
+		fail(http.StatusBadGateway, "提供者沒有發 refresh token（scope 要含 offline_access？）", nil)
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
@@ -229,19 +186,18 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnauthorized, "id_token 驗證失敗", err)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(login.nonce)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(login.Nonce)) != 1 {
 		fail(http.StatusUnauthorized, "nonce 不符", nil)
 		return
 	}
-	var claims map[string]any
-	if err := idt.Claims(&claims); err != nil {
+	viewer, err := s.viewerFromToken(idt)
+	if err != nil {
 		fail(http.StatusBadGateway, "無法解析 claims", err)
 		return
 	}
-	viewer := s.viewerFromClaims(idt.Subject, claims)
 
 	// 換身分：這個瀏覽器原本若有登入，舊的工作階段先作廢再發新的。
-	if old, err := r.Cookie(s.cfg.CookieName); err == nil {
+	if old, err := r.Cookie(s.cfg.sessionCookieName()); err == nil {
 		_ = s.store.Delete(r.Context(), old.Value)
 	}
 	id, err := randomToken(32)
@@ -249,34 +205,38 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		problem.Write(w, http.StatusInternalServerError, "")
 		return
 	}
-	exp := time.Now().Add(s.cfg.SessionTTL)
-	if err := s.store.Create(r.Context(), Session{ID: id, Viewer: viewer, ExpiresAt: exp}); err != nil {
+	now := s.now()
+	sess := Session{ID: id, Viewer: viewer, ExpiresAt: now.Add(s.cfg.SessionTTL), RefreshToken: tok.RefreshToken, ClaimsAt: now}
+	if err := s.store.Create(r.Context(), sess); err != nil {
 		fail(http.StatusInternalServerError, "無法建立工作階段", err)
 		return
 	}
-	http.SetCookie(w, s.sessionCookie(id, int(s.cfg.SessionTTL.Seconds())))
-	http.Redirect(w, r, login.next, http.StatusFound)
+	http.SetCookie(w, s.cookie(s.cfg.sessionCookieName(), id, int(s.cfg.SessionTTL.Seconds())))
+	http.Redirect(w, r, login.Next, http.StatusFound)
 }
 
 // Logout 讓目前的工作階段失效並清掉 cookie。沒登入也回 204。
 func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(s.cfg.CookieName); err == nil {
+	if c, err := r.Cookie(s.cfg.sessionCookieName()); err == nil {
 		if err := s.store.Delete(r.Context(), c.Value); err != nil {
 			s.logger.Error("登出時刪除工作階段失敗", "err", err)
 		}
 	}
-	http.SetCookie(w, s.sessionCookie("", -1))
+	http.SetCookie(w, s.cookie(s.cfg.sessionCookieName(), "", -1))
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// RevokeSubject 強制某個人登出：刪掉他所有的工作階段，回傳刪了幾個。
+func (s *Service) RevokeSubject(ctx context.Context, subject string) (int, error) {
+	return s.store.DeleteBySubject(ctx, subject)
+}
+
 // Identify 若請求帶著有效的工作階段，就把觀看者放進 context。
+// 身分資料超過 ClaimsMaxAge 沒向提供者確認時，先重新取得；失敗就視為沒登入。
 func (s *Service) Identify(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie(s.cfg.CookieName); err == nil && c.Value != "" {
-			sess, ok, err := s.store.Get(r.Context(), c.Value)
-			if err != nil {
-				s.logger.Error("讀取工作階段失敗", "err", err)
-			} else if ok {
+		if c, err := r.Cookie(s.cfg.sessionCookieName()); err == nil && c.Value != "" {
+			if sess, ok := s.session(r.Context(), c.Value); ok {
 				r = r.WithContext(WithViewer(r.Context(), sess.Viewer))
 			}
 		}
@@ -284,15 +244,91 @@ func (s *Service) Identify(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Service) viewerFromClaims(subject string, claims map[string]any) Viewer {
+func (s *Service) session(ctx context.Context, id string) (Session, bool) {
+	sess, ok, err := s.store.Get(ctx, id)
+	if err != nil {
+		s.logger.Error("讀取工作階段失敗", "err", err)
+		return Session{}, false
+	}
+	if !ok {
+		return Session{}, false
+	}
+	now := s.now()
+	if !now.Before(sess.ExpiresAt) {
+		_ = s.store.Delete(ctx, id)
+		return Session{}, false
+	}
+	if now.Sub(sess.ClaimsAt) < s.cfg.ClaimsMaxAge {
+		return sess, true
+	}
+	return s.flight.do(id, func() (Session, bool) { return s.refresh(ctx, id) })
+}
+
+// refresh 用 refresh token 向提供者重新取得身分資料。任何失敗都讓工作階段失效：
+// 被停權、被撤銷、提供者連不上時，寧可請使用者重新登入，也不繼續信任過期的群組。
+func (s *Service) refresh(ctx context.Context, id string) (Session, bool) {
+	// 不跟著觸發的那個請求一起被取消；它斷線不該害同時在等的其他請求失敗。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	fail := func(reason string, err error) (Session, bool) {
+		s.logger.Warn("重新確認身分失敗，工作階段作廢", "reason", reason, "err", err)
+		_ = s.store.Delete(ctx, id)
+		return Session{}, false
+	}
+	sess, ok, err := s.store.Get(ctx, id)
+	if err != nil || !ok {
+		return Session{}, false
+	}
+	if s.now().Sub(sess.ClaimsAt) < s.cfg.ClaimsMaxAge { // 排隊時別人剛做完
+		return sess, true
+	}
+	oc, verifier, err := s.ready()
+	if err != nil {
+		return fail("無法連上提供者", err)
+	}
+	tok, err := oc.TokenSource(s.withClient(ctx), &oauth2.Token{RefreshToken: sess.RefreshToken}).Token()
+	if err != nil {
+		return fail("向提供者 refresh 失敗（被拒絕、停權或連不上）", err)
+	}
+	raw, _ := tok.Extra("id_token").(string)
+	if raw == "" {
+		return fail("refresh 的回應沒有 id_token", nil)
+	}
+	idt, err := verifier.Verify(s.withClient(ctx), raw)
+	if err != nil {
+		return fail("refresh 的 id_token 驗證失敗", err)
+	}
+	if idt.Subject != sess.Viewer.Subject {
+		return fail("refresh 回來的是另一個人", fmt.Errorf("%q → %q", sess.Viewer.Subject, idt.Subject))
+	}
+	viewer, err := s.viewerFromToken(idt)
+	if err != nil {
+		return fail("無法解析 claims", err)
+	}
+	sess.Viewer = viewer
+	sess.ClaimsAt = s.now() // 絕對上限 ExpiresAt 不動
+	if tok.RefreshToken != "" {
+		sess.RefreshToken = tok.RefreshToken // 提供者輪替 refresh token 時，舊的已經作廢
+	}
+	if ok, err := s.store.Update(ctx, sess); err != nil || !ok {
+		return Session{}, false // 處理中被登出或強制登出了
+	}
+	return sess, true
+}
+
+func (s *Service) viewerFromToken(idt *oidc.IDToken) (Viewer, error) {
+	var claims map[string]any
+	if err := idt.Claims(&claims); err != nil {
+		return Viewer{}, err
+	}
 	name := stringClaim(claims, s.cfg.NameClaim)
 	if name == "" {
 		name = stringClaim(claims, "preferred_username")
 	}
 	if name == "" {
-		name = subject
+		name = idt.Subject
 	}
-	return Viewer{Subject: subject, Name: name, Groups: groupsClaim(claims, s.cfg.GroupsClaim)}
+	return Viewer{Subject: idt.Subject, Name: name, Groups: groupsClaim(claims, s.cfg.GroupsClaim)}, nil
 }
 
 func stringClaim(claims map[string]any, key string) string {
@@ -318,55 +354,44 @@ func groupsClaim(claims map[string]any, key string) []string {
 	return out
 }
 
-// safeNext 只允許站內的相對路徑，避免登入後被導去別的網站。
+// maxNextLen 限制 next 的長度，登入用的 cookie 要放得下。
+const maxNextLen = 1024
+
+// safeNext 只放行站內路徑，其餘一律退回 "/"。用允許清單判斷，不靠擋特定字元：
+// 瀏覽器處理 Location 時會刪掉 tab、換行，也會把反斜線當成斜線，
+// 所以 "/\t/evil.example" 在瀏覽器眼中是 "//evil.example"（跨站）。
 func safeNext(p string) string {
-	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, "\\\r\n") {
+	if p == "" || len(p) > maxNextLen || p[0] != '/' {
+		return "/"
+	}
+	if hasUnsafeByte(p) {
+		return "/"
+	}
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
+	// 解碼後的路徑也要檢查：%09、%5c、%2f 解碼後同樣會變成上述的跨站寫法。
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || hasUnsafeByte(u.Path) {
 		return "/"
 	}
 	return p
 }
 
-func (s *Service) loginCookie() string { return s.cfg.CookieName + "_login" }
-
-func (s *Service) sessionCookie(value string, maxAge int) *http.Cookie {
-	return &http.Cookie{
-		Name: s.cfg.CookieName, Value: value, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode,
-	}
-}
-
-type pendingLogin struct {
-	nonce, verifier, next string
-	expires               time.Time
-}
-
-type pendingStore struct {
-	mu sync.Mutex
-	m  map[string]pendingLogin
-}
-
-func newPendingStore() *pendingStore { return &pendingStore{m: map[string]pendingLogin{}} }
-
-func (p *pendingStore) put(state string, l pendingLogin) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	now := time.Now()
-	for k, v := range p.m {
-		if now.After(v.expires) {
-			delete(p.m, k)
+// hasUnsafeByte 為真表示含有控制字元（小於 0x20 或 0x7f）或反斜線。
+func hasUnsafeByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c == 0x7f || c == '\\' {
+			return true
 		}
 	}
-	p.m[state] = l
+	return false
 }
 
-// take 取出並刪除；每個 state 只能用一次。
-func (p *pendingStore) take(state string) (pendingLogin, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	l, ok := p.m[state]
-	delete(p.m, state)
-	if !ok || time.Now().After(l.expires) {
-		return pendingLogin{}, false
+// cookie 的 Path 一律是 /：__Host- 前綴要求如此，登入用的 cookie 用完即清，不差這一點。
+func (s *Service) cookie(name, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name: name, Value: value, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: s.cfg.Secure, SameSite: http.SameSiteLaxMode,
 	}
-	return l, true
 }

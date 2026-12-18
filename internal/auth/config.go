@@ -1,0 +1,90 @@
+package auth
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+)
+
+// Config 是 OIDC 登入的設定，對應設定檔的 auth 區塊。
+type Config struct {
+	Issuer       string   `yaml:"issuer"`
+	ClientID     string   `yaml:"client_id"`
+	ClientSecret string   `yaml:"client_secret"`
+	RedirectURL  string   `yaml:"redirect_url"`
+	Scopes       []string `yaml:"scopes"`
+	GroupsClaim  string   `yaml:"groups_claim"`
+	NameClaim    string   `yaml:"name_claim"`
+	CookieName   string   `yaml:"cookie_name"`
+
+	// CookieSecure 是設定檔裡的 cookie_secure。沒寫時由 public_url 的 scheme 決定；
+	// 網站是 https 卻寫 false 會被 server 設定檢查拒絕。
+	CookieSecure *bool `yaml:"cookie_secure"`
+	// Secure 是最後生效的值（server 解析設定時填入），為真時 cookie 帶 Secure 並改用 __Host- 前綴。
+	Secure bool `yaml:"-"`
+
+	// SessionTTL 是工作階段的絕對上限。
+	SessionTTL time.Duration `yaml:"session_ttl"`
+	// ClaimsMaxAge 是群組等身分資料最久多久向提供者確認一次；
+	// 被移出群組或停權的人，最遲這麼久之後就看不到東西了。
+	ClaimsMaxAge time.Duration `yaml:"claims_max_age"`
+	// LoginStateKey 用來加密「等待完成的登入」cookie。沒設就在啟動時隨機產生
+	// （重啟時進行中的登入會作廢；多個實例要共用同一個值）。
+	LoginStateKey string `yaml:"login_state_key"`
+}
+
+// WithDefaults 補上沒填的欄位。
+func (c Config) WithDefaults() Config {
+	if len(c.Scopes) == 0 {
+		// offline_access 讓標準提供者（例如 Entra）發 refresh token。
+		c.Scopes = []string{oidc.ScopeOpenID, "profile", "email", oidc.ScopeOfflineAccess}
+	}
+	if c.GroupsClaim == "" {
+		c.GroupsClaim = "groups"
+	}
+	if c.NameClaim == "" {
+		c.NameClaim = "name"
+	}
+	if c.CookieName == "" {
+		c.CookieName = "guildhall_session"
+	}
+	if c.SessionTTL <= 0 {
+		c.SessionTTL = 8 * time.Hour
+	}
+	if c.ClaimsMaxAge <= 0 {
+		c.ClaimsMaxAge = 10 * time.Minute
+	}
+	return c
+}
+
+// Validate 檢查必填欄位與數值關係。
+func (c Config) Validate() error {
+	for name, v := range map[string]string{
+		"auth.issuer":        c.Issuer,
+		"auth.client_id":     c.ClientID,
+		"auth.client_secret": c.ClientSecret,
+		"auth.redirect_url":  c.RedirectURL,
+	} {
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("設定缺少 %s", name)
+		}
+	}
+	if c.ClaimsMaxAge > c.SessionTTL {
+		return fmt.Errorf("auth.claims_max_age (%s) 不能大於 auth.session_ttl (%s)", c.ClaimsMaxAge, c.SessionTTL)
+	}
+	return nil
+}
+
+// cookieName 在 Secure 時加上 __Host- 前綴：瀏覽器因此保證這個 cookie 只能由 https 的本站設定，
+// 且不能帶 Domain、路徑必須是 /。
+func (c Config) cookieName(name string) string {
+	if c.Secure && !strings.HasPrefix(name, "__Host-") {
+		return "__Host-" + name
+	}
+	return name
+}
+
+func (c Config) sessionCookieName() string { return c.cookieName(c.CookieName) }
+func (c Config) loginCookieName() string   { return c.cookieName(c.CookieName + "_login") }
