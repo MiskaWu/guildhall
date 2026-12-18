@@ -1,18 +1,19 @@
 import {getRouteApi, Link} from '@tanstack/react-router'
 import {useState} from 'react'
-import type {Page, Sharing} from '../api/index.ts'
+import {ApiError, type Page, type Sharing} from '../api/index.ts'
 import {isDocId} from '../core/docId.ts'
-import {pinnedTarget} from '../core/docQuery.ts'
+import {pinnedTarget, pinnedVersion} from '../core/docQuery.ts'
 import {initialOf} from '../core/people.ts'
 import {placeLabel} from '../core/sources.ts'
 import {formatCapturedAt} from '../core/time.ts'
 import {documentLink} from '../core/target.mts'
 import {safeHttpUrl} from '../core/url.ts'
-import {hasNewerVersion} from '../core/version.ts'
+import {comparePair, hasNewerVersion, newerOpenableCount} from '../core/version.ts'
 import {Avatar, Button} from '../ui/index.ts'
 import {DocumentViewer} from '../viewers/DocumentViewer.tsx'
 import {useApi} from './apiContext.tsx'
 import {DocLink} from './DocLink.tsx'
+import {DocUnavailable} from './DocUnavailable.tsx'
 import styles from './features.module.css'
 import {usePage} from './queries.ts'
 import {StatusBanners} from './StatusNotes.tsx'
@@ -25,21 +26,24 @@ export function DocPage() {
   const api = useApi()
   const {id} = route.useParams()
   const query = route.useSearch()
-  const page = usePage(id, query.v ? Number(query.v) : null)
+  // v 有給卻不合法：不發請求，和「找不到」同一個畫面（見 core/docQuery.ts）。
+  const pin = pinnedVersion(query)
+  const page = usePage(id, typeof pin === 'number' ? pin : null, pin !== 'invalid')
   const [copied, setCopied] = useState(false)
   const [compare, setCompare] = useState(false)
 
   const p = page.data
   const latest = p ? Math.max(...p.versions) : 0
-  // 並排：左邊是目前這一版（已是最新版就換成上一版），右邊是最新版。
-  const left = p ? (p.version.n < latest ? p.version.n : latest - 1) : 0
-  const canCompare = !!p && p.versions.length > 1
-  const showCompare = compare && canCompare
-  const leftPage = usePage(id, left || null, showCompare)
-  const rightPage = usePage(id, latest || null, showCompare)
+  // 並排看哪兩版只用可開版本清單算，不假設版本號連續（中間版本可能分享給了別組）。
+  const pair = p ? comparePair(p.versions, p.version.n) : null
+  const showCompare = compare && !!pair
+  const leftPage = usePage(id, pair?.[0] ?? null, showCompare)
+  const rightPage = usePage(id, pair?.[1] ?? null, showCompare)
 
   if (!isDocId(id)) return <p className={`${styles.state} ${styles.stateError}`} role="alert">文件編號的格式不對。</p>
+  if (pin === 'invalid') return <DocUnavailable />
   if (page.isPending) return <p className={styles.state}>載入中…</p>
+  if (page.error instanceof ApiError && page.error.status === 404) return <DocUnavailable />
   if (page.error || !p)
     return (
       <div className={`${styles.state} ${styles.stateError}`} role="alert">
@@ -106,7 +110,7 @@ export function DocPage() {
                 第 {n} 版{n === latest ? '（最新）' : ''}
               </DocLink>
             ))}
-            {canCompare ? (
+            {pair ? (
               <Button aria-pressed={showCompare} className={showCompare ? styles.linkButtonOn : ''} onClick={() => setCompare((c) => !c)}>
                 兩版並排
               </Button>
@@ -117,7 +121,7 @@ export function DocPage() {
 
           {hasNewerVersion(current, latest) && !showCompare ? (
             <p className={`${styles.card} ${styles.hint}`}>
-              這不是最新版，最新是第 {latest} 版。{' '}
+              這不是最新版：之後還有 {newerOpenableCount(p.versions, current)} 版可以看，最新是第 {latest} 版。{' '}
               <DocLink to={{documentId: p.doc, versionId: String(latest)}}>看最新版</DocLink>
             </p>
           ) : null}

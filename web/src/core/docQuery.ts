@@ -2,17 +2,28 @@ import {documentLink, type DocumentTarget} from './target.mts'
 import {asText} from './search.ts'
 
 // 文件頁的查詢參數：v、page、sheet、cell（與 target.mts 的連結格式一致）。
+// v 是「釘住版本」：有給卻不合法（?v=01、?v=1.0、?v=、?v=one）時不能當成沒給而默默開最新版。
+// 所以 v 原樣留在值裡（網址不會被改寫），由 pinnedVersion 判斷：沒給、合法、或不合法。
 export type DocQuery = {v?: string; page?: string; sheet?: string; cell?: string}
 
 const positiveInt = /^[1-9][0-9]*$/
 const a1 = /^[A-Z]+[1-9][0-9]*$/i
 
+/** 網址上的 v：沒給是 null（開最新版）、合法是版本號、有給卻不合法是 'invalid'（照「找不到」處理）。 */
+export function pinnedVersion(q: Pick<DocQuery, 'v'>): number | null | 'invalid' {
+  if (q.v === undefined) return null
+  if (!positiveInt.test(q.v)) return 'invalid'
+  const n = Number(q.v)
+  return Number.isSafeInteger(n) ? n : 'invalid'
+}
+
 export function parseDocQuery(raw: Record<string, unknown>): DocQuery {
   const out: DocQuery = {}
-  const v = asText(raw.v)
-  if (positiveInt.test(v)) out.v = v
+  if (raw.v === undefined) return out
+  // 不修剪空白：' 1' 不是版本號；不是字串也不是整數的值當成空字串（一樣不合法）。
+  out.v = typeof raw.v === 'string' ? raw.v : typeof raw.v === 'number' && Number.isInteger(raw.v) ? String(raw.v) : ''
+  if (pinnedVersion(out) === 'invalid') return out
   // 定位一定要配固定版本，否則會悄悄指到最新版。
-  if (!out.v) return out
   const page = asText(raw.page)
   const sheet = asText(raw.sheet)
   const cell = asText(raw.cell)

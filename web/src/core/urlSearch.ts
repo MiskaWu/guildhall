@@ -11,23 +11,28 @@ export function parseCaptureQuery(raw: Record<string, unknown>): {doc?: string} 
 }
 
 /**
- * 網址參數的唯一關口：只留下各頁認得而且合法的值，其餘（未知參數、不合法的來源或日期、沒有 v 的定位）一律丟掉。
- * 路由器把這個當整體的 parseSearch，所以每個頁面讀到的 Route.useSearch() 都已經乾淨；
- * 路由器會把驗證前的原始參數合併進頁面的值，不經過這裡就會漏進來（當初 e2e 偶爾紅就是這樣）。
- * 新增頁面參數時，在這裡加一行。
+ * 網址參數的規則：一頁一張表，各頁只看自己的參數，不互相套用（例如搜尋頁之後要分頁，page 不會被文件頁的規則丟掉）。
+ * 新增頁面或參數時，在這裡加一張表或一行；頁面讀 Route.useSearch()，拿到的就是這張表整理過的值。
  */
-export function cleanSearch(raw: Record<string, unknown>): Record<string, string> {
-  return {...parseSearch(raw), ...parseDocQuery(raw), ...parseCaptureQuery(raw)} as Record<string, string>
+export const searchRules = {search: parseSearch, doc: parseDocQuery, capture: parseCaptureQuery} as const
+
+/**
+ * 把整理規則包成路由的 validateSearch。路由器會把驗證前的原始參數合併進頁面的值（當初 e2e 偶爾紅就是這樣漏進來的），
+ * 所以規則沒收下的參數要明確蓋成 undefined：頁面讀到的值裡，只有規則收下的才有內容。
+ */
+export function strictly<T extends object>(parse: (raw: Record<string, unknown>) => T): (raw: Record<string, unknown>) => T {
+  return (raw) => ({...Object.fromEntries(Object.keys(raw).map((k) => [k, undefined])), ...parse(raw)}) as T
 }
 
+/** 只把查詢字串拆成純字串；要不要收由各頁的規則決定。 */
 export function parseSearchString(search: string): Record<string, string> {
-  return cleanSearch(Object.fromEntries(new URLSearchParams(search)))
+  return Object.fromEntries(new URLSearchParams(search))
 }
 
 export function stringifySearchObject(search: Record<string, unknown>): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(search)) {
-    if (value === undefined || value === null || value === '') continue
+    if (value === undefined || value === null) continue // 空字串要留：?v= 是「有給卻不合法」，不能悄悄變成沒給
     params.set(key, String(value))
   }
   const s = params.toString()

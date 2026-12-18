@@ -82,13 +82,12 @@ export function CapturePage() {
   }
   const err = (k: keyof CaptureForm<File>) => (showErrors ? (errors[k] ?? null) : null)
 
-  const latest = target.data ? Math.max(...target.data.versions) : null
   return (
     <>
       <h1 className={styles.captureTitle}>收錄一次分享</h1>
       {doc ? (
         <p className={styles.success}>
-          這次是替「{target.data?.version.title ?? doc}」上傳新版{latest ? `，收錄後成為第 ${latest + 1} 版` : ''}。舊的分享仍然指向它們當時那一版。{' '}
+          這次是替「{target.data?.version.title ?? doc}」上傳新版。舊的分享仍然指向它們當時那一版。{' '}
           <Link to="/capture">改成收錄新文件</Link>
         </p>
       ) : null}

@@ -23,7 +23,7 @@ test('搜尋找得到企劃組的文件，一次分享一列，分清每次分�
   await expect(page.getByText(/有 2 次分享符合，共 1 份文件/)).toBeVisible()
   const rows = page.getByRole('listitem').filter({has: page.getByRole('link', {name: seed.rules.title})})
   await expect(rows).toHaveCount(2)
-  await expect(rows.filter({hasText: seed.rules.v1.sharedBy})).toContainText('這次分享的是第 1 版，之後還有 1 版')
+  await expect(rows.filter({hasText: seed.rules.v1.sharedBy})).toContainText('這次分享的是第 1 版，之後有新版（最新是第 2 版）')
   await expect(rows.filter({hasText: seed.rules.v2.sharedBy})).toContainText('這次分享的是第 2 版，目前最新')
   await expect(rows.first()).toContainText(seed.rules.group) // 群組顯示名稱
 })
@@ -53,7 +53,7 @@ test('舊版：搜到第一版的字，點進去開的是分享當時的那一�
   await expect(page.getByLabel('文件內容')).toContainText(seed.rules.v1.text)
   await expect(page.getByLabel('文件內容')).not.toContainText(seed.rules.v2.text)
   await expect(page.getByRole('link', {name: '第 1 版', exact: true})).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByText(/這不是最新版，最新是第 2 版/)).toBeVisible()
+  await expect(page.getByText(/這不是最新版：之後還有 1 版可以看，最新是第 2 版/)).toBeVisible()
   await expect(page.getByText(/這一版是/)).toContainText(seed.rules.v1.sharedBy)
 })
 

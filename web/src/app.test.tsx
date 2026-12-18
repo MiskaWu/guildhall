@@ -30,7 +30,7 @@ describe('搜尋結果', () => {
     expect(within(row).getByText(/作者 企劃甲/)).toBeTruthy()
     expect(row.textContent).toContain('收錄 2026-11-19')
     expect(row.textContent).toContain('群組 企劃組')
-    expect(within(row).getByText('這次分享的是第 1 版，之後還有 1 版')).toBeTruthy()
+    expect(within(row).getByText('這次分享的是第 1 版，之後有新版（最新是第 2 版）')).toBeTruthy()
     expect(within(row).getByText('正常')).toBeTruthy()
   })
 
@@ -86,7 +86,8 @@ describe('搜尋結果', () => {
     await screen.findAllByRole('link', {name: '角色升星設計'}) // 沒有帶 source 的那一份回應
     expect(screen.getByRole('combobox', {name: '在哪裡'}).textContent).toContain('任何地方')
     // 頁面讀到的值（Route.useSearch 用的就是這份）沒有 source=chat，也沒有未知參數
-    expect(router.state.matches.at(-1)?.search).toEqual({q: '升星'})
+    const seen = Object.entries(router.state.matches.at(-1)?.search ?? {}).filter(([, v]) => v !== undefined)
+    expect(Object.fromEntries(seen)).toEqual({q: '升星'})
   })
 
   it('沒有結果與超過上限都會說明', async () => {
@@ -157,7 +158,7 @@ describe('文件頁', () => {
 
   it('釘在舊版時提醒這不是最新版，並給看最新版的連結', async () => {
     renderAt('/docs/hero?v=1')
-    expect(await screen.findByText(/這不是最新版，最新是第 2 版/)).toBeTruthy()
+    expect(await screen.findByText(/這不是最新版：之後還有 1 版可以看，最新是第 2 版/)).toBeTruthy()
     expect(screen.getByRole('link', {name: '看最新版'}).getAttribute('href')).toBe('/docs/hero?v=2')
   })
 
@@ -171,6 +172,28 @@ describe('文件頁', () => {
     expect(docLinks).toEqual(['/docs/hero?v=1', '/docs/hero?v=2'])
     expect(within(aside).getByText(/小芳/)).toBeTruthy()
     expect(within(aside).getByText(/NAS #企劃目錄/)).toBeTruthy()
+  })
+
+  it.each(['1)', '01', '1.0', '', 'one'])('版本參數 v=%j 不合法：和「找不到」同一句話，不會默默開最新版', async (v) => {
+    renderAt('/docs/hero?v=' + encodeURIComponent(v))
+    expect((await screen.findByRole('alert')).textContent).toBe('找不到，或你沒有權限查看')
+    expect(screen.queryByLabelText('文件內容')).toBeNull()
+    expect(screen.queryByLabelText('固定連結')).toBeNull()
+    expect(screen.queryByRole('button', {name: /申請/})).toBeNull()
+  })
+
+  it('可開版本有空號 [1, 3]：在第 3 版按兩版並排，比的是第 1 版與第 3 版，不會去要看不到的第 2 版', async () => {
+    renderAt('/docs/gap?v=3')
+    fireEvent.click(await screen.findByRole('button', {name: '兩版並排'}))
+    const early = await screen.findByRole('region', {name: '較早 · 第 1 版'})
+    expect(early.textContent).toContain('缺號示範的第一版')
+    expect(screen.getByRole('region', {name: '最新 · 第 3 版'}).textContent).toContain('第三版')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('之後還有幾版只算看得到的：[1, 3] 的第 1 版是「之後還有 1 版」，不是 2 版', async () => {
+    renderAt('/docs/gap?v=1')
+    expect(await screen.findByText(/之後還有 1 版可以看，最新是第 3 版/)).toBeTruthy()
   })
 
   it('沒有固定版本的定位參數不會出現在頁面上', async () => {
@@ -261,6 +284,7 @@ describe('收錄頁', () => {
     cleanup()
     renderAt('/capture?doc=hero')
     expect(await screen.findByText(/替「角色升星設計」上傳新版/)).toBeTruthy()
+    expect(screen.queryByText(/收錄後成為第/)).toBeNull() // 不預告版本號，以回應為準
   })
 
   it('離開前提示：有填過東西就登記為未送出', async () => {

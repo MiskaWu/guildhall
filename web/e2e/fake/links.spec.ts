@@ -58,7 +58,7 @@ test.describe('版本切換與設計稿 C 的文件頁', () => {
   test('用「第 1 版／第 2 版」切換，網址跟著變成固定連結，說明這一版是誰分享的', async ({page}) => {
     await page.goto(`/docs/${seed.doc.id}?v=1`)
     await expect(page.getByText(/這一版是/)).toContainText(seed.v1.sharedBy)
-    await expect(page.getByText(/這不是最新版，最新是第 2 版/)).toBeVisible()
+    await expect(page.getByText(/這不是最新版：之後還有 1 版可以看，最新是第 2 版/)).toBeVisible()
     await page.getByRole('link', {name: '第 2 版（最新）'}).click()
     await expect(page).toHaveURL(new RegExp(`/docs/${seed.doc.id}\\?v=2$`))
     await expect(page.getByLabel('文件內容')).toContainText(seed.v2.text)
@@ -77,5 +77,25 @@ test.describe('版本切換與設計稿 C 的文件頁', () => {
     await page.goto('/docs/no-such-doc?v=1')
     await expect(page.getByRole('alert')).toContainText('找不到，或你沒有權限查看')
     await expect(page.getByText(/申請/)).toHaveCount(0)
+  })
+})
+
+test.describe('版本參數不合法', () => {
+  for (const v of ['1)', '01', '1.0', '', 'one']) {
+    test(`?v=${v} 顯示和找不到同一句話，網址列原樣保留，不會默默開最新版`, async ({page}) => {
+      await page.goto(`/docs/${seed.doc.id}?v=${encodeURIComponent(v)}`)
+      await expect(page.getByRole('alert')).toHaveText('找不到，或你沒有權限查看')
+      await expect(page.getByLabel('文件內容')).toHaveCount(0)
+      await expect(page.getByLabel('固定連結')).toHaveCount(0)
+      expect(new URL(page.url()).search).toBe(`?v=${encodeURIComponent(v)}`)
+    })
+  }
+
+  test('可開版本有空號 [1, 3]：兩版並排比的是第 1 版與第 3 版', async ({page}) => {
+    await page.goto('/docs/gap?v=3')
+    await page.getByRole('button', {name: '兩版並排'}).click()
+    await expect(page.getByRole('region', {name: '較早 · 第 1 版'})).toContainText('缺號示範的第一版')
+    await expect(page.getByRole('region', {name: '最新 · 第 3 版'})).toContainText('缺號示範的第三版')
+    await expect(page.getByRole('alert')).toHaveCount(0)
   })
 })

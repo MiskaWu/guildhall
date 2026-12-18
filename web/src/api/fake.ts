@@ -22,6 +22,12 @@ const heroV1: Version = {n: 1, digest: digest('a'), title: '角色升星設計',
 const heroV2: Version = {n: 2, digest: digest('b'), title: '角色升星設計', author: '企劃甲', name: 'hero.md', text: V2, captured: '2026-12-03T01:20:00Z'}
 const balanceV1: Version = {n: 1, digest: digest('c'), title: '平衡數值表', author: '企劃乙', name: 'balance.xlsx', text: '等級 碎片 1 12', captured: '2026-12-06T03:00:00Z'}
 const legacyV1: Version = {n: 1, digest: digest('d'), title: '舊任務表', author: '企劃丙', name: 'quests.md', text: '# 舊任務表\n\n已停用的任務清單。\n', captured: '2026-11-26T05:00:00Z'}
+// 中間版本（第 2 版）分享給了別的群組：這位觀看者能開的版本是 [1, 3]，版本號有空號。
+const gapSharing1: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-08', url: '', version: 1, recorded: '2026-12-09T03:00:00Z'}
+const gapSharing3: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-12-12', url: '', version: 3, recorded: '2026-12-13T03:00:00Z'}
+const gapV1: Version = {n: 1, digest: digest('f'), title: '缺號示範', author: '企劃丁', name: 'gap.md', text: '# 缺號 v1\n\n缺號示範的第一版。\n', captured: '2026-12-09T03:00:00Z'}
+const gapV3: Version = {n: 3, digest: digest('g'), title: '缺號示範', author: '企劃丁', name: 'gap.md', text: '# 缺號 v3\n\n缺號示範的第三版。\n', captured: '2026-12-13T03:00:00Z'}
+
 const newV1: Version = {n: 1, digest: digest('e'), title: '新收錄的文件', author: '', name: 'new.md', text: '# 新收錄的文件\n', captured: '2026-12-18T01:00:00Z'}
 
 const ok = {missing: false, restored: false}
@@ -32,10 +38,13 @@ const pages: Record<string, Page> = {
   'hero@2': heroPage(heroV2),
   'balance@latest': {doc: 'balance', version: balanceV1, versions: [1], sharings: [balanceSharing], missing: true, restored: false, checked: '2026-12-08T00:00:00Z'},
   'legacy@latest': {doc: 'legacy', version: legacyV1, versions: [1], sharings: [legacySharing], missing: false, restored: true, checked: null},
+  'gap@latest': {doc: 'gap', version: gapV3, versions: [1, 3], sharings: [gapSharing1, gapSharing3], ...ok, checked: '2026-12-13T03:00:00Z'},
   'doc-100@latest': {doc: 'doc-100', version: newV1, versions: [1], sharings: [], ...ok, checked: '2026-12-18T01:00:00Z'},
 }
 pages['balance@1'] = pages['balance@latest']!
 pages['legacy@1'] = pages['legacy@latest']!
+pages['gap@3'] = pages['gap@latest']!
+pages['gap@1'] = {...pages['gap@latest']!, version: gapV1}
 pages['doc-100@1'] = pages['doc-100@latest']!
 
 const heroMatch = (sharing: Sharing, v: Version) => ({sharing, title: v.title, author: v.author, snippet: v.text.replace(/^#.*\n+/, '').trim()})
@@ -43,10 +52,13 @@ const heroResult = (...matches: ReturnType<typeof heroMatch>[]): Result => ({doc
 const balanceResult: Result = {doc: 'balance', latest: 1, missing: true, restored: false, checked: '2026-12-08T00:00:00Z', matches: [heroMatch(balanceSharing, balanceV1)]}
 const legacyResult: Result = {doc: 'legacy', latest: 1, missing: false, restored: true, checked: null, matches: [heroMatch(legacySharing, legacyV1)]}
 
+const gapResult: Result = {doc: 'gap', latest: 3, ...ok, checked: '2026-12-13T03:00:00Z', matches: [heroMatch(gapSharing3, gapV3), heroMatch(gapSharing1, gapV1)]}
+
 const key = (q: Partial<SearchQuery>) => searchToParams(withDefaults(q)).toString()
 const searches = new Map<string, SearchResult>([
   [key({}), {results: [balanceResult, heroResult(heroMatch(xiaofang, heroV2), heroMatch(xiaoming, heroV1)), legacyResult], truncated: false}],
   [key({q: '升星'}), {results: [heroResult(heroMatch(xiaofang, heroV2), heroMatch(xiaoming, heroV1))], truncated: false}],
+  [key({q: '缺號'}), {results: [gapResult], truncated: false}],
   [key({q: '8 枚'}), {results: [heroResult(heroMatch(xiaoming, heroV1))], truncated: false}],
   [key({q: '12 枚'}), {results: [heroResult(heroMatch(xiaofang, heroV2))], truncated: false}],
 ])
@@ -91,7 +103,8 @@ export function createFakeApi(delayMs = 120): FakeApi {
     async capture(input, signal) {
       await wait(delayMs, signal)
       calls.capture.push(input)
-      return input.doc ? {doc: input.doc, version: 2, created: true} : {doc: 'doc-100', version: 1, created: true}
+      // hero 已有第 1、2 版，再上傳新內容就是第 3 版（回應不可能是已存在的第 2 版）。
+      return input.doc ? {doc: input.doc, version: 3, created: true} : {doc: 'doc-100', version: 1, created: true}
     },
     async setAccess(id, allowed, signal) {
       await wait(delayMs, signal)

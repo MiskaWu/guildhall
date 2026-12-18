@@ -63,7 +63,7 @@ describe('送出收錄', () => {
     await fill()
     fireEvent.click(screen.getByRole('button', {name: '送出收錄'}))
     await waitFor(() => expect(api.calls.capture[0]?.doc).toBe('hero'))
-    expect((await screen.findByText(/已收錄為第 2 版/)).closest('p')!.querySelector('a')!.getAttribute('href')).toBe('/docs/hero?v=2')
+    expect((await screen.findByText(/已收錄為第 3 版/)).closest('p')!.querySelector('a')!.getAttribute('href')).toBe('/docs/hero?v=3')
   })
 
   it('伺服器拒絕時說明原因，內容留著', async () => {
