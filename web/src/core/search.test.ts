@@ -9,6 +9,10 @@ describe('parseSearch', () => {
       to: '2026-12-31',
     })
   })
+  it('keeps only sources from the contract enum', () => {
+    expect(parseSearch({source: 'nas'})).toEqual({source: 'nas'})
+    expect(parseSearch({source: 'chat'})).toEqual({})
+  })
   it('ignores non-text junk', () => {
     expect(parseSearch({q: {a: 1}, source: ['x'], to: null})).toEqual({})
   })

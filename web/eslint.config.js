@@ -18,6 +18,8 @@ const frameworks = {group: ['react', 'react/*', 'react-dom', 'react-dom/*', 'vue
 const libraries = {group: ['@ark-ui/*', '@tanstack/*'], message: '這一層不得依賴元件庫、路由器或查詢庫。'}
 const noArk = {group: ['@ark-ui/*'], message: 'Ark UI 只能在 src/ui 匯入；請在 ui 層包成產品元件。'}
 const above = (names, why) => ({group: names.flatMap((n) => upper[n]), message: why})
+// core 只准用 api 層「產生出來的型別」（schema.gen.ts 只有型別，沒有執行期程式）；api 的其他檔案一律不行。
+const apiExceptTypes = {regex: '(^|/)api(/(?!schema\\.gen\\.ts$).*)?$', message: 'core 只能 import type 契約產生的 schema.gen.ts，不得依賴 api 層的其他檔案。'}
 
 const restrict = (...patterns) => ({'no-restricted-imports': ['error', {patterns}]})
 
@@ -37,7 +39,7 @@ export default tseslint.config(
   // core：純 TypeScript，不依賴任何其他層、框架或元件庫。
   {
     files: ['src/core/**'],
-    rules: restrict(frameworks, libraries, above(['features', 'viewers', 'ui', 'api', 'router'], 'core 是最底層，不得依賴其他層。')),
+    rules: restrict(frameworks, libraries, above(['features', 'viewers', 'ui', 'router'], 'core 是最底層，不得依賴其他層。'), apiExceptTypes),
   },
   // api：只依賴 core。
   {

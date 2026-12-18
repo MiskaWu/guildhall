@@ -44,3 +44,8 @@ node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真�
 - CDP 的 `Input.imeSetComposition` 能做出真的組字事件（compositionstart/update、`isComposing`），
   但按鍵是一般的 Escape／Enter，不是真輸入法送出的 keyCode 229。真實的 Windows 微軟注音與 macOS 中文輸入法，
   在上線前還是要各用一次。
+
+## 畫面截圖與手機寬度
+
+- `e2e/fake/responsive.spec.ts`：380px 寬度下，首頁、搜尋頁、文件頁、收錄頁都不橫向捲動，主要控制項高度至少 40px。
+- `e2e/fake/screenshots.spec.ts`：桌面（1280）與手機（380）各截一張搜尋頁、一張文件頁，存到 `.local/screenshots/`（不進版控）。每次跑假資料 e2e 都會重截。

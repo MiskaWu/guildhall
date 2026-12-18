@@ -1,12 +1,14 @@
 // 收錄表單的規則：欄位驗證與預設日期。頁面只負責呈現。
+import type {Source} from './sources.ts'
 import {safeHttpUrl} from './url.ts'
 
 export const maxFileBytes = 8 * 1024 * 1024
 
 export type CaptureForm<F extends {size: number}> = {
   file: F | null
+  /** 群組的 id（畫面顯示名稱，送出的是 id）。 */
   group: string
-  source: string
+  source: Source | ''
   channel: string
   sharedBy: string
   sharedOn: string

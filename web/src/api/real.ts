@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch'
 import {call} from './client.ts'
-import type {paths} from './schema.gen.ts'
+import type {operations, paths} from './schema.gen.ts'
 import type {Api, CaptureInput, SearchParams} from './types.ts'
 
 const enc = encodeURIComponent
@@ -15,8 +15,18 @@ export function captureForm(meta: CaptureMeta, file: File): FormData {
   return form
 }
 
-function nonEmpty(q: SearchParams): Partial<SearchParams> {
-  return Object.fromEntries(Object.entries(q).filter(([, v]) => v !== '')) as Partial<SearchParams>
+type SearchQueryParams = NonNullable<operations['search']['parameters']['query']>
+
+/** 空字串的條件不送。 */
+function nonEmpty(q: SearchParams): SearchQueryParams {
+  const out: SearchQueryParams = {}
+  if (q.q) out.q = q.q
+  if (q.source) out.source = q.source
+  if (q.channel) out.channel = q.channel
+  if (q.sharedBy) out.sharedBy = q.sharedBy
+  if (q.from) out.from = q.from
+  if (q.to) out.to = q.to
+  return out
 }
 
 export function makeRealApi(fetchImpl?: typeof fetch): Api {

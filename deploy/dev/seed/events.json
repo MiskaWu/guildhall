@@ -3,7 +3,7 @@
   {
     "ID": "seed-upgrade-rules", "Action": "capture", "Epoch": 1,
     "Title": "角色升星規則（合成範例）", "Author": "企劃範例",
-    "Group": "dev-org/planning", "Source": "chat", "SharedBy": "示範使用者甲", "Channel": "玩法設計",
+    "Group": "dev-org/planning", "Source": "discord", "SharedBy": "示範使用者甲", "Channel": "玩法設計",
     "Date": "2026-11-18", "File": "upgrade-rules-v1.md"
   },
   {
@@ -16,7 +16,7 @@
   {
     "ID": "seed-palette", "Action": "capture", "Epoch": 1,
     "Title": "角色配色參考（合成範例）", "Author": "美術範例",
-    "Group": "dev-org/art", "Source": "chat", "SharedBy": "示範使用者丙", "Channel": "美術討論",
+    "Group": "dev-org/art", "Source": "discord", "SharedBy": "示範使用者丙", "Channel": "美術討論",
     "Date": "2026-11-25", "File": "palette.md"
   },
   { "ID": "seed-handbook", "Action": "grant" },

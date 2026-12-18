@@ -37,7 +37,7 @@ async function fill() {
   const form = (await screen.findByRole('button', {name: '送出收錄'})).closest('form')!
   const file = new File(['hello'], 'new.md', {type: 'text/markdown'})
   fireEvent.change(form.querySelector('input[type=file]')!, {target: {files: [file]}})
-  fireEvent.change(screen.getByLabelText('群組'), {target: {value: '企劃組'}})
+  fireEvent.change(screen.getByLabelText('誰看得到（群組）'), {target: {value: 'planning'}})
   fireEvent.change(screen.getByLabelText('來源'), {target: {value: 'nas'}})
   fireEvent.change(screen.getByLabelText(/頻道或資料夾/), {target: {value: ' 企劃目錄 '}})
   fireEvent.change(screen.getByLabelText(/分享日期/), {target: {value: '2026-12-18'}})
@@ -52,7 +52,7 @@ describe('送出收錄', () => {
     fireEvent.click(screen.getByRole('button', {name: '送出收錄'}))
     await waitFor(() => expect(api.calls.capture).toHaveLength(1))
     const sent = api.calls.capture[0]!
-    expect(sent).toEqual({file, group: '企劃組', source: 'nas', sharedOn: '2026-12-18', channel: '企劃目錄'})
+    expect(sent).toEqual({file, group: 'planning', source: 'nas', sharedOn: '2026-12-18', channel: '企劃目錄'})
     expect('doc' in sent).toBe(false)
     expect((await screen.findByText(/已收錄為第 1 版/)).closest('p')!.querySelector('a')!.getAttribute('href')).toBe('/docs/doc-100?v=1')
   })

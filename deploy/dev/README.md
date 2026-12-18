@@ -43,6 +43,9 @@ Casdoor 只綁 `127.0.0.1:8000`（要換埠：`CASDOOR_PORT=8001`，並把 `serv
 - 要接真的資料庫：設 `database.url`（PostgreSQL），啟動時會自動建表。**`database.url` 與 `seed` 不能同時設，同時設會拒絕啟動**；種子資料只給開發與端對端測試用。
 - 想換成自己的資料：複製 `deploy/dev/seed/` 改檔案，格式與 `testdata/demo.json` 相同（先 `grant`，再一筆一筆 `capture`；群組要寫成 Casdoor 發出的值，例如 `dev-org/planning`）。
 - 上傳、撤下都在記憶體裡，重啟後消失。
+- **來源只收固定清單** `discord`、`nas`、`drive`、`other`（契約的 `Source`）：上傳不在清單裡回 422，搜尋時回 400；seed 檔裡的來源也要在清單內（測試會檢查）。
+- **群組的顯示名稱由部署決定**：設定檔的 `groups: [{id, name}]`（兩份開發設定都已照 `init_data.json` 的群組顯示名稱寫好，管理群組也命名）。
+  `/api/me` 的群組與每筆分享的群組都以 `{id, name}` 送出；設定沒命名的群組，名稱就等於 ID。上傳與篩選仍然只認 ID，顯示名稱不能當群組用。
 
 ## 不開瀏覽器，走一遍完整的故事
 

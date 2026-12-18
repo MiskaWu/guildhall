@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -166,6 +167,18 @@ func TestContractRoutesMatchSpec(t *testing.T) {
 	}
 }
 
+// 契約的來源清單與伺服器擋的清單必須逐項相同：只改其中一邊，這裡就紅。
+func TestSourceListMatchesContract(t *testing.T) {
+	c := loadContract(t)
+	var spec []string
+	for _, v := range c.doc.Components.Schemas["Source"].Value.Enum {
+		spec = append(spec, v.(string))
+	}
+	if !slices.Equal(spec, sources) {
+		t.Fatalf("契約的來源清單 %v 與伺服器的 %v 不同", spec, sources)
+	}
+}
+
 // TestContractConformance 走過契約裡每一個操作的每一個狀態碼，並要求全部走到。
 func TestContractConformance(t *testing.T) {
 	c := loadContract(t)
@@ -211,7 +224,7 @@ func TestContractConformance(t *testing.T) {
 	// 同一份文件第二版，才有多個版本與多筆分享可驗。
 	f.upload(t, alice, append(validFields("everyone"), formField{"doc", rec.Doc}), "升星.md", "升星規格內容第二版")
 
-	f.get(t, alice, "GET", "/api/search?q=%E5%8D%87%E6%98%9F&sharedBy=Alice&from=2026-01-01&to=2026-12-31&source=upload")
+	f.get(t, alice, "GET", "/api/search?q=%E5%8D%87%E6%98%9F&sharedBy=Alice&from=2026-01-01&to=2026-12-31&source=other")
 	f.get(t, alice, "GET", "/api/docs/"+rec.Doc)
 	f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1")
 	f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/2/raw")

@@ -25,6 +25,8 @@ describe('層的依賴方向（反例必須被擋下）', () => {
     ['src/core/a.ts', '../ui'],
     ['src/core/a.ts', '../viewers/DocumentViewer.tsx'],
     ['src/core/a.ts', '../api/index.ts'],
+    ['src/core/a.ts', '../api/real.ts'],
+    ['src/core/a.ts', '../api'],
     ['src/core/a.ts', '../router.tsx'],
     ['src/core/a.ts', 'react'],
     ['src/core/a.ts', '@ark-ui/react/field'],
@@ -46,6 +48,7 @@ describe('層的依賴方向（反例必須被擋下）', () => {
   const good: [string, string][] = [
     ['src/core/a.ts', './search.ts'],
     ['src/core/a.ts', './target.mts'],
+    ['src/core/a.ts', '../api/schema.gen.ts'],
     ['src/api/a.ts', '../core/search.ts'],
     ['src/api/a.ts', 'openapi-fetch'],
     ['src/ui/a.tsx', '@ark-ui/react/field'],

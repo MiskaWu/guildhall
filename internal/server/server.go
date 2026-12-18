@@ -34,6 +34,7 @@ type Server struct {
 	logger  *slog.Logger
 	origin  string // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
 	admins  map[string]bool
+	names   map[string]string // 群組 ID → 顯示名稱，來自設定
 	mux     *http.ServeMux
 	routes  []Route
 }
@@ -42,10 +43,13 @@ func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, log
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{cfg: cfg, auth: a, lib: lib, version: version, logger: logger, mux: http.NewServeMux(), admins: map[string]bool{}}
+	s := &Server{cfg: cfg, auth: a, lib: lib, version: version, logger: logger, mux: http.NewServeMux(), admins: map[string]bool{}, names: map[string]string{}}
 	s.origin, _ = OriginOf(cfg.PublicURL)
 	for _, g := range cfg.AdminGroups {
 		s.admins[g] = true
+	}
+	for _, g := range cfg.Groups {
+		s.names[g.ID] = g.Name
 	}
 	s.register()
 	return s
@@ -140,6 +144,28 @@ func (s *Server) viewerOf(r *http.Request) (knowledge.Viewer, bool) {
 	return out, true
 }
 
+// groupJSON 是線上格式的群組：ID 是領域與身分提供者用的值，name 給人看。
+type groupJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// group 把群組 ID 配上顯示名稱；設定沒命名的群組，名稱就是 ID。這是群組 ID 變成畫面文字的唯一一處。
+func (s *Server) group(id string) groupJSON {
+	if name, ok := s.names[id]; ok {
+		return groupJSON{id, name}
+	}
+	return groupJSON{id, id}
+}
+
+func (s *Server) groupsJSON(ids []string) []groupJSON {
+	out := make([]groupJSON, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, s.group(id))
+	}
+	return out
+}
+
 // displayNameOf 是登入者的顯示名稱，只用來當預設值（例如上傳的分享者），不參與任何權限判斷。
 func displayNameOf(r *http.Request) string {
 	if v, ok := auth.ViewerFrom(r.Context()); ok {
@@ -155,11 +181,11 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		name = av.Name
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Subject string   `json:"subject"`
-		Name    string   `json:"name"`
-		Groups  []string `json:"groups"`
-		Admin   bool     `json:"admin"`
-	}{v.Subject, name, v.Groups, v.Admin})
+		Subject string      `json:"subject"`
+		Name    string      `json:"name"`
+		Groups  []groupJSON `json:"groups"`
+		Admin   bool        `json:"admin"`
+	}{v.Subject, name, s.groupsJSON(v.Groups), v.Admin})
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) {

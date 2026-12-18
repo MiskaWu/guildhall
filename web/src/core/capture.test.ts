@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it} from 'vitest'
 import {blankCapture, isCaptureDirty, localToday, maxFileBytes, validateCapture} from './capture.ts'
 
-const ok = {...blankCapture<{size: number}>(new Date(2026, 11, 18)), file: {size: 10}, group: '企劃組', source: 'nas'}
+const ok = {...blankCapture<{size: number}>(new Date(2026, 11, 18)), file: {size: 10}, group: 'planning', source: 'nas' as const}
 
 describe('localToday', () => {
   const tz = process.env.TZ

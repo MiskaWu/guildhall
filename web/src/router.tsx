@@ -1,8 +1,7 @@
 import {createMemoryHistory, createRootRoute, createRoute, createRouter, type RouterHistory} from '@tanstack/react-router'
-import {isDocId} from './core/docId.ts'
 import {parseDocQuery} from './core/docQuery.ts'
-import {asText, parseSearch} from './core/search.ts'
-import {parseSearchString, stringifySearchObject} from './core/urlSearch.ts'
+import {parseSearch} from './core/search.ts'
+import {parseCaptureQuery, parseSearchString, stringifySearchObject} from './core/urlSearch.ts'
 import {CapturePage} from './features/CapturePage.tsx'
 import {DocPage} from './features/DocPage.tsx'
 import {HomePage} from './features/HomePage.tsx'
@@ -13,21 +12,13 @@ const rootRoute = createRootRoute({component: Layout, notFoundComponent: () => <
 const homeRoute = createRoute({getParentRoute: () => rootRoute, path: '/', component: HomePage})
 const searchRoute = createRoute({getParentRoute: () => rootRoute, path: '/search', validateSearch: parseSearch, component: SearchPage})
 const docRoute = createRoute({getParentRoute: () => rootRoute, path: '/docs/$id', validateSearch: parseDocQuery, component: DocPage})
-const captureRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/capture',
-  // ?doc=<編號>：替既有文件上傳新版；沒有就是收錄新文件。
-  validateSearch: (raw: Record<string, unknown>): {doc?: string} => {
-    const doc = asText(raw.doc)
-    return isDocId(doc) ? {doc} : {}
-  },
-  component: CapturePage,
-})
+const captureRoute = createRoute({getParentRoute: () => rootRoute, path: '/capture', validateSearch: parseCaptureQuery, component: CapturePage})
 
 const routeTree = rootRoute.addChildren([homeRoute, searchRoute, docRoute, captureRoute])
 
 export function makeRouter(history?: RouterHistory) {
-  // 查詢字串用純 URLSearchParams（?v=1），不用預設的 JSON（?v=%221%22）。
+  // 查詢字串用純 URLSearchParams（?v=1），不用預設的 JSON（?v=%221%22）；parseSearchString 同時是網址參數的唯一關口。
+  // 各頁的 validateSearch 只負責型別，頁面直接讀 Route.useSearch()，不必再整理一次。
   return createRouter({routeTree, history, parseSearch: parseSearchString, stringifySearch: stringifySearchObject})
 }
 

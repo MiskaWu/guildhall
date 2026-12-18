@@ -18,7 +18,7 @@ test.describe('搜尋框的中文輸入法', () => {
     await ime.commit(seed.keyword)
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/\/search\?q=/)
-    await expect(page.getByRole('heading', {name: seed.doc.title})).toBeVisible()
+    await expect(page.getByRole('heading', {name: seed.doc.title}).first()).toBeVisible()
   })
 
   test('輸入法吃掉的按鍵（keyCode 229，Safari 的組字結束）不送出', async ({page}) => {
@@ -56,6 +56,6 @@ test.describe('搜尋框的中文輸入法', () => {
     await page.getByRole('searchbox', {name: /關鍵字/}).fill(seed.v1.query)
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/\/search\?q=/)
-    await expect(page.getByText(`分享者：${seed.v1.sharedBy}`)).toBeVisible()
+    await expect(page.getByText(seed.v1.sharedBy, {exact: true})).toBeVisible()
   })
 })

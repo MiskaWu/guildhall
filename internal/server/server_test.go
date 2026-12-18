@@ -100,6 +100,7 @@ func newFixture(t *testing.T) *fixture {
 	cfg := Config{
 		Listen: ":0", WebDir: web,
 		PublicURL: "http://" + ts.Listener.Addr().String(), AdminGroups: []string{"admins"},
+		Groups:   []GroupName{{"planning", "企劃組"}, {"art", "美術組"}, {"everyone", "全體"}}, // admins 故意不命名，測名稱退回 ID
 		Branding: Branding{Name: "測試名稱", LogoURL: "/logo.svg", Colors: map[string]string{"accent": "#336699"}, HomeText: "歡迎"},
 	}
 	cfg.Auth = auth.Config{Issuer: idp.URL, ClientID: "cid", ClientSecret: "csecret", RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback"}
@@ -249,13 +250,16 @@ func TestOnlyHandleRegistersRoutes(t *testing.T) {
 
 func TestLoginFlowEndToEnd(t *testing.T) {
 	f := newFixture(t)
-	c := f.loggedIn(t, map[string]any{"sub": "u-alice", "name": "Alice", "groups": []string{"企劃組", "全體"}})
+	c := f.loggedIn(t, map[string]any{"sub": "u-alice", "name": "Alice", "groups": []string{"planning", "everyone", "unlisted"}})
 	resp, body := f.get(t, c, "GET", "/api/me")
 	var v map[string]any
 	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &v) != nil {
 		t.Fatalf("/api/me %d %q", resp.StatusCode, body)
 	}
-	want := map[string]any{"subject": "u-alice", "name": "Alice", "groups": []any{"企劃組", "全體"}, "admin": false}
+	want := map[string]any{"subject": "u-alice", "name": "Alice", "groups": []any{
+		map[string]any{"id": "planning", "name": "企劃組"}, map[string]any{"id": "everyone", "name": "全體"},
+		map[string]any{"id": "unlisted", "name": "unlisted"}, // 設定沒命名的群組，名稱就是 ID
+	}, "admin": false}
 	if !reflect.DeepEqual(v, want) {
 		t.Fatalf("/api/me %v，應為 %v", v, want)
 	}
@@ -533,6 +537,23 @@ func TestCookieSecureFollowsPublicURL(t *testing.T) {
 		c, err := ParseConfig([]byte(tc.yaml))
 		if err != nil || c.Auth.Secure != tc.secure {
 			t.Errorf("%q → Secure=%v（%v），應為 %v", tc.yaml, c.Auth.Secure, err, tc.secure)
+		}
+	}
+}
+
+func TestConfigGroupNames(t *testing.T) {
+	c, err := ParseConfig([]byte("public_url: http://x\ngroups:\n  - {id: dev/a, name: 甲組}\n  - {id: dev/b, name: 乙組}\n"))
+	if err != nil || !reflect.DeepEqual(c.Groups, []GroupName{{"dev/a", "甲組"}, {"dev/b", "乙組"}}) {
+		t.Fatalf("groups 解析: %+v %v", c.Groups, err)
+	}
+	for name, yaml := range map[string]string{
+		"缺 name": "groups: [{id: a}]",
+		"缺 id":   "groups: [{name: 甲}]",
+		"id 重複":  "groups: [{id: a, name: 甲}, {id: a, name: 乙}]",
+		"打錯欄位":   "groups: [{id: a, nmae: 甲}]",
+	} {
+		if _, err := ParseConfig([]byte("public_url: http://x\n" + yaml + "\n")); err == nil {
+			t.Errorf("%s：應報錯", name)
 		}
 	}
 }

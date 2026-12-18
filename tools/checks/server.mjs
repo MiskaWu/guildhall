@@ -54,6 +54,10 @@ async function startServer(bin,name,{extra='',issuer,expectUp=true}={}){
 public_url: http://127.0.0.1:${port}
 web_dir: ${JSON.stringify(web)}
 admin_groups: [dev-org/guildhall-admins]
+groups:
+  - {id: dev-org/everyone, name: 全體}
+  - {id: dev-org/planning, name: 企劃組}
+  - {id: dev-org/art, name: 美術組}
 branding: {name: 檢查用, colors: {accent: "#123456"}}
 auth:
   issuer: ${issuer??`http://127.0.0.1:${await freePort()}`}
@@ -112,18 +116,21 @@ async function story(base,label,{seeded}){
   const ok=(r,status,what)=>{assert.equal(r.status,status,`${label}：${what} 應為 ${status}，實際 ${r.status}`);return r}
 
   const me=await json(ok(await alice.fetch('/api/me'),200,'alice /api/me'))
-  assert.deepEqual(me.groups.toSorted(),['dev-org/everyone','dev-org/planning'])
+  // 群組帶顯示名稱，名稱由設定決定；設定沒命名的群組，名稱就是 ID（管理群組在這份設定裡故意不命名）。
+  assert.deepEqual(me.groups.toSorted((a,b)=>a.id<b.id?-1:1),[{id:'dev-org/everyone',name:'全體'},{id:'dev-org/planning',name:'企劃組'}])
   assert.equal(me.admin,false)
   assert.equal(me.name,'Alice（企劃）')
-  assert.equal((await json(await dave.fetch('/api/me'))).admin,true,'dave 是管理者')
+  const daveMe=await json(await dave.fetch('/api/me'))
+  assert.equal(daveMe.admin,true,'dave 是管理者')
+  assert.ok(daveMe.groups.some(g=>g.id==='dev-org/guildhall-admins'&&g.name==='dev-org/guildhall-admins'),'沒命名的群組名稱等於 ID')
   assert.equal((await json(await bob.fetch('/api/me'))).admin,false)
 
   const mark=`story${Date.now()}x${randomBytes(3).toString('hex')}`
   const body1=`# 企劃文件\n\n${mark} 初版：升星需要三枚星塵。\n`
   const body2=`# 企劃文件\n\n${mark} 第二版：升星改成兩枚星塵。\n`
-  const upload=(s,{group,doc,text=body1,name=`${mark}.md`})=>{
+  const upload=(s,{group,doc,text=body1,name=`${mark}.md`,source='other'})=>{
     const f=new FormData()
-    f.append('file',new Blob([text]),name);f.append('group',group);f.append('source','check');f.append('channel','檢查');f.append('sharedOn',today)
+    f.append('file',new Blob([text]),name);f.append('group',group);f.append('source',source);f.append('channel','檢查');f.append('sharedOn',today)
     if(doc)f.append('doc',doc)
     return s.fetch('/api/captures',{method:'POST',body:f})
   }
@@ -137,6 +144,11 @@ async function story(base,label,{seeded}){
   const found=await search(alice,mark)
   assert.equal(found.results.length,1,'alice 應搜得到');assert.equal(found.results[0].doc,doc)
   assert.equal(found.results[0].matches[0].sharing.sharedBy,'Alice（企劃）','分享者預設為上傳者的顯示名稱')
+  assert.deepEqual(found.results[0].matches[0].sharing.group,{id:'dev-org/planning',name:'企劃組'},'分享所屬群組帶顯示名稱')
+  // 來源只收固定清單：上傳不在清單裡 422，搜尋 400；顯示名稱不能當群組 ID 用。
+  ok(await upload(alice,{group:'dev-org/planning',source:'chat'}),422,'上傳來源 chat')
+  ok(await alice.fetch('/api/search?source=chat'),400,'搜尋來源 chat')
+  ok(await upload(alice,{group:'企劃組'}),403,'用顯示名稱當群組')
 
   // 二、bob（美術組）搜不到、打不開；看不到的與不存在的 404 一模一樣，不洩漏「它存在」。
   assert.equal((await search(bob,mark)).results.length,0,'bob 不該搜到')

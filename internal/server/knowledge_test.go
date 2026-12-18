@@ -49,7 +49,7 @@ func multipartBody(t *testing.T, fields []formField, filename, content string) (
 }
 
 func validFields(group string) []formField {
-	return []formField{{"group", group}, {"source", "upload"}, {"sharedOn", "2026-12-18"}}
+	return []formField{{"group", group}, {"source", "other"}, {"sharedOn", "2026-12-18"}}
 }
 
 func (f *fixture) upload(t *testing.T, c *http.Client, fields []formField, filename, content string) (*http.Response, string) {
@@ -87,8 +87,9 @@ type searchResp struct {
 		Latest  int    `json:"latest"`
 		Matches []struct {
 			Sharing struct {
-				Group, SharedBy, Source string
-				Version                 int
+				Group            groupJSON
+				SharedBy, Source string
+				Version          int
 			}
 			Title, Snippet string
 		}
@@ -139,7 +140,7 @@ func TestKnowledgeStory(t *testing.T) {
 		t.Fatalf("alice 應搜得到: %+v", got)
 	}
 	m := got.Results[0].Matches[0]
-	if m.Title != "升星規格.md" || m.Sharing.SharedBy != "Alice" || m.Sharing.Group != "planning" || m.Sharing.Source != "upload" {
+	if m.Title != "升星規格.md" || m.Sharing.SharedBy != "Alice" || m.Sharing.Group != (groupJSON{"planning", "企劃組"}) || m.Sharing.Source != "other" {
 		t.Fatalf("預設值不對（title 預設檔名、sharedBy 預設上傳者）: %+v", m)
 	}
 
@@ -166,7 +167,7 @@ func TestKnowledgeStory(t *testing.T) {
 	resp, body = f.get(t, alice, "GET", "/api/docs/"+rec.Doc)
 	var page struct {
 		Versions []int
-		Sharings []struct{ Group string }
+		Sharings []struct{ Group groupJSON }
 	}
 	decode(t, body, &page)
 	if resp.StatusCode != 200 || len(page.Versions) != 1 || len(page.Sharings) != 1 {
@@ -333,8 +334,19 @@ func TestSearchParameters(t *testing.T) {
 	f := newFixture(t)
 	alice := f.loggedIn(t, aliceClaims)
 	f.upload(t, alice, append(validFields("planning"), formField{"channel", "玩法設計"}, formField{"sharedBy", "小明"}), "a.md", "角色升星")
-	if r := f.search(t, alice, "sharedBy="+url.QueryEscape("小明")+"&channel="+url.QueryEscape("玩法設計")+"&source=upload&from=2026-12-01&to=2026-12-31"); len(r.Results) != 1 {
+	if r := f.search(t, alice, "sharedBy="+url.QueryEscape("小明")+"&channel="+url.QueryEscape("玩法設計")+"&source=other&from=2026-12-01&to=2026-12-31"); len(r.Results) != 1 {
 		t.Fatalf("條件合併篩選應命中: %+v", r)
+	}
+	// 來源只收固定清單：搜尋時不在清單裡是 400（請求本身有錯），不是「沒結果」。
+	for _, bad := range []string{"chat", "Discord", "other%20", "%25"} {
+		if resp, body := f.get(t, alice, "GET", "/api/search?source="+bad); resp.StatusCode != 400 {
+			t.Errorf("source=%s 應回 400，實際 %d %s", bad, resp.StatusCode, body)
+		}
+	}
+	for _, good := range sources {
+		if resp, body := f.get(t, alice, "GET", "/api/search?source="+good); resp.StatusCode != 200 {
+			t.Errorf("source=%s 應可搜尋，實際 %d %s", good, resp.StatusCode, body)
+		}
 	}
 	if r := f.search(t, alice, "to=2026-12-01"); len(r.Results) != 0 {
 		t.Fatalf("日期區間外不該命中: %+v", r)
@@ -396,7 +408,9 @@ func TestCaptureRejections(t *testing.T) {
 		"日期不合法":                 {with(formField{"sharedOn", "2026-02-30"}), "a.md", "x", 422},
 		"title 太長":              {with(formField{"title", strings.Repeat("字", 201)}), "a.md", "x", 422},
 		"author 太長":             {with(formField{"author", strings.Repeat("a", 201)}), "a.md", "x", 422},
-		"source 超過 64":          {append(without("source"), formField{"source", strings.Repeat("a", 65)}), "a.md", "x", 422},
+		"source 不在清單（chat）":     {append(without("source"), formField{"source", "chat"}), "a.md", "x", 422},
+		"source 大小寫不同":          {append(without("source"), formField{"source", "Discord"}), "a.md", "x", 422},
+		"source 是空字串":           {append(without("source"), formField{"source", ""}), "a.md", "x", 422},
 		"url 不是 http(s)":        {with(formField{"url", "javascript:alert(1)"}), "a.md", "x", 422},
 		"url 不是絕對網址":            {with(formField{"url", "/relative"}), "a.md", "x", 422},
 		"欄位重複":                  {with(formField{"title", "a"}, formField{"title", "b"}), "a.md", "x", 422},
@@ -598,5 +612,33 @@ func TestErrorTableCoversEveryRouteAndErrorType(t *testing.T) {
 	}
 	if !strings.Contains(f.logbuf.String(), "db-secret-host") {
 		t.Error("500 的原始錯誤應寫進紀錄")
+	}
+}
+
+// 群組在線上格式是 {id, name}：名稱由設定決定，沒命名的群組名稱就是 ID；上傳與篩選仍然只認 ID。
+func TestGroupNamesComeFromConfigAndFallBackToID(t *testing.T) {
+	f := newFixture(t)
+	alice, dave := f.loggedIn(t, aliceClaims), f.loggedIn(t, daveClaims)
+	if resp, body := f.upload(t, alice, validFields("planning"), "a.md", "企劃內容"); resp.StatusCode != 201 {
+		t.Fatalf("上傳 %d %s", resp.StatusCode, body)
+	}
+	// 管理者可以把文件放進任何群組；這個群組設定沒命名。
+	if resp, body := f.upload(t, dave, validFields("unnamed-group"), "b.md", "企劃內容"); resp.StatusCode != 201 {
+		t.Fatalf("管理者上傳 %d %s", resp.StatusCode, body)
+	}
+	got := map[groupJSON]bool{}
+	for _, r := range f.search(t, dave, "q="+url.QueryEscape("企劃內容")).Results {
+		for _, m := range r.Matches {
+			got[m.Sharing.Group] = true
+		}
+	}
+	for _, want := range []groupJSON{{"planning", "企劃組"}, {"unnamed-group", "unnamed-group"}} {
+		if !got[want] {
+			t.Errorf("搜尋結果缺少群組 %+v，實際 %v", want, got)
+		}
+	}
+	// 顯示名稱不是 ID：拿名稱當群組上傳，等於「不屬於這個群組」。
+	if resp, _ := f.upload(t, alice, validFields("企劃組"), "c.md", "x"); resp.StatusCode != 403 {
+		t.Errorf("用顯示名稱上傳應被擋（403），實際 %d", resp.StatusCode)
 	}
 }

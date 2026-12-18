@@ -5,6 +5,7 @@ import type {components, operations} from './schema.gen.ts'
 type S = components['schemas']
 export type Branding = S['Branding']
 export type Me = S['Me']
+export type Group = S['Group']
 export type Sharing = S['Sharing']
 export type Result = S['Result']
 export type Version = S['Version']

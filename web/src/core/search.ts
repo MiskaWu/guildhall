@@ -1,8 +1,10 @@
 // 搜尋條件：URL 與表單共用的純函式。
+import {isSource, type Source} from './sources.ts'
+
 export type SearchQuery = {
   q: string
   sharedBy: string
-  source: string
+  source: Source | ''
   channel: string
   from: string
   to: string
@@ -26,6 +28,10 @@ export function parseSearch(raw: Record<string, unknown>): Partial<SearchQuery> 
     const value = asText(raw[key])
     if (!value) continue
     if ((key === 'from' || key === 'to') && !dateOnly.test(value)) continue
+    if (key === 'source') {
+      if (isSource(value)) out.source = value // 不在契約列舉裡的來源丟掉，網址才乾淨
+      continue
+    }
     out[key] = value
   }
   return out

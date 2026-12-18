@@ -254,12 +254,23 @@ export interface components {
         Me: {
             subject: string;
             name: string;
-            groups: string[];
+            groups: components["schemas"]["Group"][];
             admin: boolean;
         };
+        Group: {
+            /** @description Group ID from the identity provider */
+            id: string;
+            /** @description Display name from the deployment config; the ID itself when the config does not name the group */
+            name: string;
+        };
+        /**
+         * @description Where the document was shared: Discord, a NAS folder, a cloud drive, or other for places Guildhall does not capture from. Display labels belong to the client.
+         * @enum {string}
+         */
+        Source: "discord" | "nas" | "drive" | "other";
         Sharing: {
-            group: string;
-            source: string;
+            group: components["schemas"]["Group"];
+            source: components["schemas"]["Source"];
             channel: string;
             sharedBy: string;
             /** Format: date */
@@ -509,7 +520,7 @@ export interface operations {
             query?: {
                 /** @description Whitespace-separated terms, all required, case-insensitive */
                 q?: string;
-                source?: string;
+                source?: components["schemas"]["Source"];
                 channel?: string;
                 sharedBy?: string;
                 from?: string;
@@ -650,8 +661,9 @@ export interface operations {
                     /** @description Defaults to the file name */
                     title?: string;
                     author?: string;
+                    /** @description Group ID (Group.id) the sharing belongs to */
                     group: string;
-                    source: string;
+                    source: components["schemas"]["Source"];
                     channel?: string;
                     /** @description Defaults to the uploader's name */
                     sharedBy?: string;

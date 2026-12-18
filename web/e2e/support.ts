@@ -41,3 +41,8 @@ export async function dropFileOnto(page: Page, selector: string, filePath: strin
   const data = {items: [], files: [filePath], dragOperationsMask: 1}
   for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', {type, x, y, data})
 }
+
+/** 頁首的帳號選單（群組、換帳號、登出都在裡面）要先點開。 */
+export async function openAccountMenu(page: Page) {
+  await page.getByLabel(/^帳號選單/).click()
+}

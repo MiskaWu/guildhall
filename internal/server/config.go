@@ -21,13 +21,22 @@ type Config struct {
 	PublicURL string `yaml:"public_url"`
 	WebDir    string `yaml:"web_dir"`
 	// AdminGroups 列出管理者群組；觀看者屬於其中任一個，GET /api/me 的 admin 就是 true。
-	AdminGroups []string    `yaml:"admin_groups"`
-	Branding    Branding    `yaml:"branding"`
-	Auth        auth.Config `yaml:"auth"`
-	Database    Database    `yaml:"database"`
+	AdminGroups []string `yaml:"admin_groups"`
+	// Groups 由部署決定群組的顯示名稱；沒列在這裡的群組，畫面上的名稱就是它的 ID。
+	// 對照只在伺服器這一層做，領域層與上傳、篩選一律只用 ID。
+	Groups   []GroupName `yaml:"groups"`
+	Branding Branding    `yaml:"branding"`
+	Auth     auth.Config `yaml:"auth"`
+	Database Database    `yaml:"database"`
 	// Seed 是一個來源事件的 JSON 檔（格式同 testdata/demo.json），啟動時用 Apply 套用到記憶體儲存。
 	// 只給開發與端對端測試用；與 database.url 同時設定會拒絕啟動。
 	Seed string `yaml:"seed"`
+}
+
+// GroupName 是一個群組的 ID（身分提供者發的值）與給人看的名稱。
+type GroupName struct {
+	ID   string `yaml:"id"`
+	Name string `yaml:"name"`
 }
 
 // Database 設定儲存。沒有 url 時用記憶體儲存，重啟後資料全部消失。
@@ -70,6 +79,16 @@ func ParseConfig(raw []byte) (Config, error) {
 	}
 	if c.Database.URL != "" && c.Seed != "" {
 		return Config{}, fmt.Errorf("database.url 與 seed 不能同時設定：seed 只給記憶體儲存的開發與測試用，絕不能灌進正式資料庫")
+	}
+	seen := map[string]bool{}
+	for i, g := range c.Groups {
+		switch {
+		case g.ID == "" || g.Name == "":
+			return Config{}, fmt.Errorf("groups[%d]：id 與 name 都要填", i)
+		case seen[g.ID]:
+			return Config{}, fmt.Errorf("groups：id %q 重複", g.ID)
+		}
+		seen[g.ID] = true
 	}
 	origin, err := OriginOf(c.PublicURL)
 	if err != nil {

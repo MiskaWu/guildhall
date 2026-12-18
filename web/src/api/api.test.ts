@@ -30,7 +30,7 @@ describe('real api against the contract paths', () => {
 
   it('turns problem details into a Chinese ApiError and keeps the 404 body private', async () => {
     const real = makeRealApi(vi.fn().mockResolvedValue(json({title: 'Forbidden', status: 403, detail: 'not in group'}, 403, 'application/problem+json')))
-    await expect(real.capture({file: new File(['x'], 'a.md'), group: 'g', source: 's', sharedOn: '2026-12-01'})).rejects.toMatchObject({
+    await expect(real.capture({file: new File(['x'], 'a.md'), group: 'g', source: 'other', sharedOn: '2026-12-01'})).rejects.toMatchObject({
       status: 403,
       message: '沒有權限做這件事（not in group）',
     })

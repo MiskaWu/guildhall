@@ -15,11 +15,13 @@ type Props = {
   placeholder?: string
   error?: string | null
   required?: boolean
+  /** 放在一句話裡的欄位：標籤只給輔助工具讀，寬度自己決定。 */
+  inline?: boolean
 }
 
 const EMPTY = '__empty__'
 
-export function SelectField({label, options, value, onChange, emptyLabel, placeholder, error, required}: Props) {
+export function SelectField({label, options, value, onChange, emptyLabel, placeholder, error, required, inline}: Props) {
   const collection = useMemo(() => {
     const items = emptyLabel ? [{value: EMPTY, label: emptyLabel}, ...options] : [...options]
     return createListCollection({items})
@@ -27,7 +29,7 @@ export function SelectField({label, options, value, onChange, emptyLabel, placeh
   const current = value === '' && emptyLabel ? EMPTY : value
   return (
     <Select.Root
-      className={styles.field}
+      className={inline ? `${styles.field} ${styles.inline}` : styles.field}
       collection={collection}
       value={current ? [current] : []}
       onValueChange={(d) => {
@@ -37,10 +39,11 @@ export function SelectField({label, options, value, onChange, emptyLabel, placeh
       invalid={!!error}
       required={required}
     >
-      <Select.Label className={styles.label}>{label}</Select.Label>
+      <Select.Label className={inline ? 'sr-only' : styles.label}>{label}</Select.Label>
       <Select.Control>
         <Select.Trigger className={styles.trigger}>
           <Select.ValueText placeholder={placeholder ?? '請選擇'} />
+          <span aria-hidden="true">▾</span>
         </Select.Trigger>
       </Select.Control>
       <Portal>

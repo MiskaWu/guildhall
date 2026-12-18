@@ -1,14 +1,18 @@
 import {useMutation, useQueryClient} from '@tanstack/react-query'
-import {Link, Outlet, useRouterState} from '@tanstack/react-router'
+import {Link, Outlet, useNavigate, useRouterState} from '@tanstack/react-router'
 import {Fragment, useEffect, useState} from 'react'
 import {brandingCssVars, defaultBranding} from '../core/branding.ts'
+import {emptySearch} from '../core/search.ts'
 import {loginUrl} from '../core/auth.ts'
+import {initialOf} from '../core/people.ts'
 import {Button} from '../ui/index.ts'
+import {AccountMenu} from './AccountMenu.tsx'
 import {useApi} from './apiContext.tsx'
 import {onUnauthenticated} from './authEvents.ts'
 import styles from './features.module.css'
 import {navigateTo} from './navigation.ts'
 import {useBranding, useMe} from './queries.ts'
+import {SearchForm} from './search/SearchForm.tsx'
 import {SessionContext} from './session.tsx'
 import {hasUnsaved} from './unsaved.ts'
 
@@ -18,6 +22,10 @@ export function Layout() {
   const me = useMe()
   const brandingQuery = useBranding()
   const href = useRouterState({select: (s) => s.location.href})
+  const pathname = useRouterState({select: (s) => s.location.pathname})
+  const navigate = useNavigate()
+  // 首頁與搜尋頁自己有搜尋表單；其他頁面在標頭放一列關鍵字。
+  const headerSearch = !!me.data && pathname !== '/' && pathname !== '/search'
   const [expired, setExpired] = useState(false)
   // 品牌讀不到時用中性預設，不擋住整個畫面。
   const branding = brandingQuery.data ?? defaultBranding
@@ -80,26 +88,25 @@ export function Layout() {
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
-        <Link to="/" className={styles.brand}>
-          {branding.logoUrl ? <img src={branding.logoUrl} alt="" className={styles.logo} /> : null}
-          <span>{branding.name}</span>
-        </Link>
-        <nav className={styles.nav} aria-label="主選單">
-          <Link to="/search">搜尋</Link>
-          <Link to="/capture">收錄</Link>
-        </nav>
-        {me.data ? (
-          <div className={styles.user}>
-            <span>
-              {me.data.name}
-              {me.data.admin ? '（管理者）' : ''}
-            </span>{' '}
-            <a href={loginUrl({next: href, prompt: 'login'})}>換帳號</a>{' '}
-            <Button onClick={() => logout.mutate()} disabled={logout.isPending}>
-              登出
-            </Button>
-          </div>
-        ) : null}
+        <div className={styles.bar}>
+          <Link to="/" className={styles.brand}>
+            {branding.logoUrl ? <img src={branding.logoUrl} alt="" className={styles.logo} /> : <span className={styles.mark} aria-hidden="true">{initialOf(branding.name)}</span>}
+            <span>{branding.name}</span>
+          </Link>
+          {headerSearch ? (
+            <div className={styles.headerSearch}>
+              <SearchForm initial={emptySearch} variant="bar" onSubmit={(search) => void navigate({to: '/search', search})} />
+            </div>
+          ) : null}
+          {me.data ? (
+            <div className={styles.actions}>
+              <Link to="/capture" className={`${styles.linkButton} ${pathname === '/capture' ? styles.linkButtonOn : ''}`}>
+                收錄
+              </Link>
+              <AccountMenu me={me.data} switchHref={loginUrl({next: href, prompt: 'login'})} onLogout={() => logout.mutate()} loggingOut={logout.isPending} />
+            </div>
+          ) : null}
+        </div>
       </header>
       <main className={styles.main}>
         {logout.error ? (

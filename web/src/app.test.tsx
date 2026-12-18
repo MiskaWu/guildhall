@@ -21,50 +21,72 @@ const SEARCH_HREF = '/search?q=%E5%8D%87%E6%98%9F'
 const hrefs = () => screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '')
 
 describe('搜尋結果', () => {
-  it('分清分享者與作者、分享日期與收錄時間，標出分享的是第幾版', async () => {
+  it('一次分享一列：誰、在哪、什麼時候，標出分享的是第幾版，作者與收錄時間分開寫', async () => {
     renderAt('/search?q=8+枚')
-    const card = (await screen.findByRole('heading', {name: '角色升星設計'})).closest('li')!
-    expect(within(card).getByText(/分享者：小明（Discord #玩法設計）/)).toBeTruthy()
-    expect(within(card).getByText(/分享日期：2026-11-18/)).toBeTruthy()
-    expect(within(card).getByText(/文件作者：企劃甲/)).toBeTruthy()
-    expect(within(card).getByText(/收錄時間：2026-11-19/)).toBeTruthy()
-    expect(within(card).getByText('這次分享的是第 1 版')).toBeTruthy()
-    expect(within(card).getByText(/之後有新版（目前最新是第 2 版）/)).toBeTruthy()
+    const row = (await screen.findByRole('link', {name: '角色升星設計'})).closest('li')!
+    expect(within(row).getByText('小明')).toBeTruthy()
+    expect(within(row).getByText(/分享到 Discord #玩法設計/)).toBeTruthy()
+    expect(within(row).getByText('2026-11-18')).toBeTruthy()
+    expect(within(row).getByText(/作者 企劃甲/)).toBeTruthy()
+    expect(row.textContent).toContain('收錄 2026-11-19')
+    expect(row.textContent).toContain('群組 企劃組')
+    expect(within(row).getByText('這次分享的是第 1 版，之後還有 1 版')).toBeTruthy()
+    expect(within(row).getByText('正常')).toBeTruthy()
   })
 
-  it('每個連結都指向那次分享釘住的版本，而且網址長得和「複製固定連結」一樣', async () => {
+  it('每個文件連結都指向那次分享釘住的版本，而且網址長得和「複製固定連結」一樣', async () => {
     renderAt('/search?q=8+枚')
-    await screen.findByRole('heading', {name: '角色升星設計'})
+    await screen.findByRole('link', {name: '角色升星設計'})
     const docLinks = hrefs().filter((h) => h.startsWith('/docs/'))
-    expect(docLinks.length).toBeGreaterThanOrEqual(2) // 標題與「開啟第 1 版」
-    for (const h of docLinks) expect(h).toBe('/docs/hero?v=1')
+    expect(docLinks).toEqual(['/docs/hero?v=1'])
   })
 
   it('點標題打開的是第 1 版，不是最新版', async () => {
     renderAt('/search?q=8+枚')
     fireEvent.click(await screen.findByRole('link', {name: '角色升星設計'}))
     expect((await screen.findByLabelText('文件內容')).textContent).toContain('8 枚碎片')
-    expect(screen.getByText('固定在第 1 版')).toBeTruthy()
+    expect(screen.getByRole('link', {name: '第 1 版'}).getAttribute('aria-current')).toBe('page')
     expect((screen.getByLabelText('固定連結') as HTMLInputElement).value).toMatch(/\/docs\/hero\?v=1$/)
   })
 
-  it('一份文件有兩次分享時，各自帶自己的版本', async () => {
+  it('一份文件有兩次分享時分成兩列，各自帶自己的版本', async () => {
     renderAt('/search?q=升星')
-    await screen.findByRole('heading', {name: '角色升星設計'})
-    const versions = hrefs().filter((h) => h.startsWith('/docs/'))
-    expect(versions).toContain('/docs/hero?v=1')
-    expect(versions).toContain('/docs/hero?v=2')
-    expect(screen.getByText('就是最新版')).toBeTruthy()
+    await screen.findAllByRole('link', {name: '角色升星設計'})
+    expect(hrefs().filter((h) => h.startsWith('/docs/'))).toEqual(['/docs/hero?v=2', '/docs/hero?v=1'])
+    expect(screen.getByText('這次分享的是第 2 版，目前最新')).toBeTruthy()
+    expect(screen.getByText(/有 2 次分享符合，共 1 份文件/)).toBeTruthy()
   })
 
-  it('來源失效與已恢復待確認分開顯示', async () => {
+  it('來源失效與已恢復待確認分開顯示，沒有旗標才是正常', async () => {
     renderAt('/search')
-    const balance = (await screen.findByRole('heading', {name: '平衡數值表'})).closest('li')!
-    expect(within(balance).getByText('來源已失效')).toBeTruthy()
-    expect(within(balance).queryByText('授權已恢復，待重新確認')).toBeNull()
-    const legacy = screen.getByRole('heading', {name: '舊任務表'}).closest('li')!
-    expect(within(legacy).getByText('授權已恢復，待重新確認')).toBeTruthy()
-    expect(within(legacy).queryByText('來源已失效')).toBeNull()
+    const balance = (await screen.findByRole('link', {name: '平衡數值表'})).closest('li')!
+    expect(within(balance).getByText('來源失效')).toBeTruthy()
+    expect(within(balance).queryByText('已恢復待確認')).toBeNull()
+    expect(within(balance).queryByText('正常')).toBeNull()
+    const legacy = screen.getByRole('link', {name: '舊任務表'}).closest('li')!
+    expect(within(legacy).getByText('已恢復待確認')).toBeTruthy()
+    expect(within(legacy).queryByText('來源失效')).toBeNull()
+  })
+
+  it('搜尋條件一句話：誰、在哪、從到；更多篩選才有頻道，網址上有頻道時自動展開', async () => {
+    const {router} = renderAt('/search?sharedBy=小明&source=nas')
+    expect(((await screen.findByLabelText('誰分享的')) as HTMLInputElement).value).toBe('小明')
+    expect(screen.getByRole('combobox', {name: '在哪裡'}).textContent).toContain('NAS')
+    expect(screen.queryByLabelText('頻道或資料夾')).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name: '更多篩選'}))
+    expect(screen.getByLabelText('頻道或資料夾')).toBeTruthy()
+    expect(router.state.location.search).toEqual({sharedBy: '小明', source: 'nas'})
+    cleanup()
+    renderAt('/search?channel=玩法設計')
+    expect(((await screen.findByLabelText('頻道或資料夾')) as HTMLInputElement).value).toBe('玩法設計')
+  })
+
+  it('不在契約列舉裡的來源會被丟掉，不會變成搜尋條件', async () => {
+    const {router} = renderAt('/search?source=chat&foo=1&q=升星')
+    await screen.findAllByRole('link', {name: '角色升星設計'}) // 沒有帶 source 的那一份回應
+    expect(screen.getByRole('combobox', {name: '在哪裡'}).textContent).toContain('任何地方')
+    // 頁面讀到的值（Route.useSearch 用的就是這份）沒有 source=chat，也沒有未知參數
+    expect(router.state.matches.at(-1)?.search).toEqual({q: '升星'})
   })
 
   it('沒有結果與超過上限都會說明', async () => {
@@ -81,7 +103,7 @@ describe('搜尋結果', () => {
   it('日期區間顛倒時擋住送出並說明', async () => {
     renderAt('/search?from=2026-12-02&to=2026-11-18')
     expect((await screen.findByRole('alert')).textContent).toContain('起始日不能晚於結束日')
-    expect((screen.getByRole('button', {name: '搜尋'}) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', {name: '找'}) as HTMLButtonElement).disabled).toBe(true)
   })
 })
 
@@ -114,26 +136,79 @@ describe('中文輸入法', () => {
 })
 
 describe('文件頁', () => {
-  it('沒有 v 時顯示最新版並明講；固定連結帶明確版本', async () => {
+  it('沒有 v 時開最新版；固定連結帶明確版本；版本用按鈕式的連結切換', async () => {
     renderAt('/docs/hero')
-    expect(await screen.findByText('目前最新版（第 2 版）')).toBeTruthy()
     expect((await screen.findByLabelText('文件內容')).textContent).toContain('12 枚碎片')
+    expect(screen.getByRole('link', {name: '第 2 版（最新）'}).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('link', {name: '第 1 版'}).getAttribute('aria-current')).toBeNull()
     expect((screen.getByLabelText('固定連結') as HTMLInputElement).value).toMatch(/\/docs\/hero\?v=2$/)
+    expect(screen.getByText('固定連結永遠打開第 2 版，之後改版也不會變。')).toBeTruthy()
     expect(hrefs()).toContain('/capture?doc=hero')
   })
 
-  it('釘在舊版時提醒之後有新版', async () => {
+  it('說明這一版是誰在哪裡、什麼時候分享的', async () => {
     renderAt('/docs/hero?v=1')
-    expect(await screen.findByText(/之後有新版（最新是第 2 版）/)).toBeTruthy()
+    const ctx = (await screen.findByText(/這一版是/)).closest('div')!
+    expect(within(ctx).getByText('小明')).toBeTruthy()
+    expect(ctx.textContent).toContain('Discord #玩法設計')
+    expect(ctx.textContent).toContain('2026-11-18')
+    expect(screen.getByText(/群組 企劃組/)).toBeTruthy()
   })
 
-  it('Office 檔提供下載原檔，來源失效單獨標出', async () => {
+  it('釘在舊版時提醒這不是最新版，並給看最新版的連結', async () => {
+    renderAt('/docs/hero?v=1')
+    expect(await screen.findByText(/這不是最新版，最新是第 2 版/)).toBeTruthy()
+    expect(screen.getByRole('link', {name: '看最新版'}).getAttribute('href')).toBe('/docs/hero?v=2')
+  })
+
+  it('旁邊列出這份文件被分享過的地方，每一筆連到它那一版', async () => {
+    renderAt('/docs/hero?v=1')
+    const aside = (await screen.findByRole('heading', {name: '這份文件被分享過的地方'})).closest('aside')!
+    const docLinks = within(aside)
+      .getAllByRole('link')
+      .map((a) => a.getAttribute('href') ?? '')
+      .filter((h) => h.startsWith('/docs/'))
+    expect(docLinks).toEqual(['/docs/hero?v=1', '/docs/hero?v=2'])
+    expect(within(aside).getByText(/小芳/)).toBeTruthy()
+    expect(within(aside).getByText(/NAS #企劃目錄/)).toBeTruthy()
+  })
+
+  it('沒有固定版本的定位參數不會出現在頁面上', async () => {
+    renderAt('/docs/hero?page=3')
+    await screen.findByLabelText('文件內容')
+    expect(screen.queryByText(/定位：/)).toBeNull()
+  })
+
+  it('Office 檔提供下載原檔；來源失效單獨標出，其他狀態不出現', async () => {
     renderAt('/docs/balance?v=1')
     expect(await screen.findByText(/還不能預覽/)).toBeTruthy()
     expect(screen.getAllByRole('link', {name: '下載原檔'}).length).toBeGreaterThan(0)
     const notes = screen.getByLabelText('文件狀態')
-    expect(within(notes).getByText('來源已失效')).toBeTruthy()
-    expect(within(notes).queryByText('授權已恢復，待重新確認')).toBeNull()
+    expect(within(notes).getByText('來源失效')).toBeTruthy()
+    expect(within(notes).queryByText('已恢復待確認')).toBeNull()
+    expect(within(notes).queryByText('正常')).toBeNull()
+  })
+
+  it('已恢復待確認有自己的說明；正常時只有「正常」', async () => {
+    renderAt('/docs/legacy')
+    const notes = await screen.findByLabelText('文件狀態')
+    expect(within(notes).getByText('已恢復待確認')).toBeTruthy()
+    expect(within(notes).queryByText('來源失效')).toBeNull()
+    cleanup()
+    renderAt('/docs/hero')
+    const ok = await screen.findByLabelText('文件狀態')
+    expect(within(ok).getByText('正常')).toBeTruthy()
+    expect(within(ok).getByRole('link', {name: '開啟原連結'}).getAttribute('href')).toMatch(/^https:/)
+  })
+
+  it('兩版並排：左邊是分享當時的那一版，右邊是最新版', async () => {
+    renderAt('/docs/hero?v=1')
+    fireEvent.click(await screen.findByRole('button', {name: '兩版並排'}))
+    const early = await screen.findByRole('region', {name: '較早 · 第 1 版'})
+    const latest = screen.getByRole('region', {name: '最新 · 第 2 版'})
+    expect(early.textContent).toContain('8 枚碎片')
+    expect(latest.textContent).toContain('12 枚碎片')
+    expect(screen.getByRole('button', {name: '兩版並排'}).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('只有 http(s) 的原連結才會變成連結', async () => {
@@ -150,12 +225,14 @@ describe('文件頁', () => {
     expect(originals[0]!.getAttribute('href')).toMatch(/^https:/)
   })
 
-  it('文件編號格式不對時不發請求，直接說明；找不到時顯示同一句話', async () => {
+  it('文件編號格式不對時不發請求，直接說明；找不到時只有一句話，沒有申請權限的按鈕', async () => {
     renderAt('/docs/' + encodeURIComponent('bad id'))
     expect((await screen.findByRole('alert')).textContent).toContain('格式不對')
     cleanup()
     renderAt('/docs/nope')
     expect((await screen.findByRole('alert')).textContent).toContain('找不到，或你沒有權限查看')
+    expect(screen.queryByRole('button', {name: /申請/})).toBeNull()
+    expect(screen.queryByRole('link', {name: /申請/})).toBeNull()
   })
 })
 
@@ -219,7 +296,7 @@ describe('登入失效與身分', () => {
   it('換了身分：已輸入的內容、上一個人的快取都清掉', async () => {
     const api = createFakeApi(0)
     let subject = 'a'
-    api.me = async () => ({subject, name: subject, groups: ['企劃組'], admin: false})
+    api.me = async () => ({subject, name: subject, groups: [{id: 'planning', name: '企劃組'}], admin: false})
     const {qc} = renderAt('/capture', api)
     const channel = (await screen.findByLabelText(/頻道或資料夾/)) as HTMLInputElement
     fireEvent.change(channel, {target: {value: '玩法設計'}})

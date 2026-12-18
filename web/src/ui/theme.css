@@ -1,44 +1,59 @@
-/* 設計變數與基底樣式。 */
+/* 設計變數與基底樣式（設計稿 C「分享脈絡」）。 */
 :root {
   /* 品牌色來自 /api/branding 的 colors：--primary、--accent、--on-primary。 */
-  --color-primary: var(--primary, #2f5d8a);
+  --color-primary: var(--primary, #2f55c8);
   --color-on-primary: var(--on-primary, #ffffff);
-  --color-accent: var(--accent, #b45309);
-  --color-bg: #f7f8fa;
+  --color-accent: var(--accent, #8a5100);
+  --color-tint: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
+  --color-bg: #f6f6f4;
   --color-surface: #ffffff;
-  --color-text: #1f2937;
-  --color-muted: #6b7280;
-  --color-border: #d6dbe2;
-  --color-danger: #b91c1c;
-  --color-mark: #fde68a;
+  --color-surface-2: #eff0f2;
+  --color-text: #1b1c1f;
+  --color-muted: #565a62;
+  --color-border: #dcdee2;
+  --color-ok: #17703f;
+  --color-danger: #b42318;
+  --color-wait: #8a5100;
+  --color-mark: #fff0a0;
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--color-primary) 40%, transparent);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-6: 24px;
-  --radius: 6px;
-  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
-  --font-mono: ui-monospace, 'JetBrains Mono', Consolas, monospace;
-  --content-width: 960px;
+  --radius: 10px;
+  --control-height: 44px;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+  --content-width: 1120px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-bg: #111827;
-    --color-surface: #1b2433;
-    --color-text: #e5e7eb;
-    --color-muted: #9ca3af;
-    --color-border: #374151;
-    --color-mark: #854d0e;
+    --color-bg: #111214;
+    --color-surface: #1b1c20;
+    --color-surface-2: #25272c;
+    --color-text: #eceef2;
+    --color-muted: #a7abb4;
+    --color-border: #353840;
+    --color-ok: #6fd3a0;
+    --color-danger: #ff8f85;
+    --color-wait: #ffc061;
+    --color-mark: #5c4b00;
+    /* 沒有品牌色時，深色底用較亮的藍；有品牌色就照品牌的。 */
+    --color-primary: var(--primary, #93adff);
+    --color-on-primary: var(--on-primary, #0c1230);
   }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; background: var(--color-bg); color: var(--color-text); font: 15px/1.6 var(--font-sans); }
+body { margin: 0; background: var(--color-bg); color: var(--color-text); font: 15px/1.55 var(--font-sans); }
 a { color: var(--color-primary); }
-h1, h2, h3 { line-height: 1.3; margin: 0 0 var(--space-3); }
-h1 { font-size: 1.6rem; }
-h2 { font-size: 1.2rem; }
+a:hover { color: var(--color-text); }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 1.5rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.3; }
+h2 { font-size: 1rem; line-height: 1.3; }
+h3 { font-size: 1.05rem; line-height: 1.3; }
 :focus-visible { outline: none; box-shadow: var(--focus-ring); }
-mark { background: var(--color-mark); color: inherit; border-radius: 2px; }
+mark { background: var(--color-mark); color: inherit; padding: 0 2px; border-radius: 3px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

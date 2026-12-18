@@ -21,6 +21,9 @@ export default defineConfig({
   outputDir: resolve(import.meta.dirname, '../.local/e2e-results'),
   use: {
     baseURL: external ?? `http://localhost:${port}`,
+    // 使用者在台灣：日期欄顯示 yyyy/mm/dd，日期相關的測試也在台北時區跑。
+    locale: 'zh-TW',
+    timezoneId: 'Asia/Taipei',
     trace: 'retain-on-failure',
   },
   projects: [{name: external ? 'real' : 'fake', testDir: external ? './e2e/real' : './e2e/fake', use: {...devices['Desktop Chrome']}}],

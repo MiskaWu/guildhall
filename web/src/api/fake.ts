@@ -1,6 +1,6 @@
 import {searchToParams, withDefaults, type SearchQuery} from '../core/search.ts'
 import {problemError} from './client.ts'
-import type {Api, CaptureInput, Page, Result, SearchResult, Sharing, Version} from './types.ts'
+import type {Api, CaptureInput, Group, Page, Result, SearchResult, Sharing, Version} from './types.ts'
 
 // 假資料只放「固定的回應」：給什麼請求，就回事先寫好的那一份，沒有任何搜尋、過濾、去重或權限規則。
 // 規則由後端負責，會在整合時用 Playwright 對真後端驗；這裡只讓畫面有東西可看、可測。
@@ -10,10 +10,13 @@ const V1 = '# 升星規格 v1\n\nHERO_07 從二星升到三星需要 8 枚碎片
 const V2 = '# 升星規格 v2\n\nHERO_07 從二星升到三星需要 12 枚碎片，改為在營地確認。\n'
 const digest = (c: string) => c.repeat(64)
 
-const xiaoming: Sharing = {group: '企劃組', source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-11-18', url: 'https://example.invalid/discord/messages/1', version: 1, recorded: '2026-11-19T02:10:00Z'}
-const xiaofang: Sharing = {group: '企劃組', source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-02', url: 'https://example.invalid/nas/planning/hero.md', version: 2, recorded: '2026-12-03T01:20:00Z'}
-const balanceSharing: Sharing = {group: '企劃組', source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-05', url: '', version: 1, recorded: '2026-12-06T03:00:00Z'}
-const legacySharing: Sharing = {group: '企劃組', source: 'discord', channel: '玩法設計', sharedBy: '小芳', sharedOn: '2026-11-25', url: '', version: 1, recorded: '2026-11-26T05:00:00Z'}
+const planning: Group = {id: 'planning', name: '企劃組'}
+const art: Group = {id: 'art', name: '美術組'}
+
+const xiaoming: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-11-18', url: 'https://example.invalid/discord/messages/1', version: 1, recorded: '2026-11-19T02:10:00Z'}
+const xiaofang: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-02', url: 'https://example.invalid/nas/planning/hero.md', version: 2, recorded: '2026-12-03T01:20:00Z'}
+const balanceSharing: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-05', url: '', version: 1, recorded: '2026-12-06T03:00:00Z'}
+const legacySharing: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小芳', sharedOn: '2026-11-25', url: '', version: 1, recorded: '2026-11-26T05:00:00Z'}
 
 const heroV1: Version = {n: 1, digest: digest('a'), title: '角色升星設計', author: '企劃甲', name: 'hero.md', text: V1, captured: '2026-11-19T02:10:00Z'}
 const heroV2: Version = {n: 2, digest: digest('b'), title: '角色升星設計', author: '企劃甲', name: 'hero.md', text: V2, captured: '2026-12-03T01:20:00Z'}
@@ -68,7 +71,7 @@ export function createFakeApi(delayMs = 120): FakeApi {
     calls,
     async me(signal) {
       await wait(delayMs, signal)
-      return {subject: 'demo', name: '示範使用者', groups: ['企劃組', '美術組'], admin: true}
+      return {subject: 'demo', name: '示範使用者', groups: [planning, art], admin: true}
     },
     async branding(signal) {
       await wait(delayMs, signal)

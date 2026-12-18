@@ -165,10 +165,13 @@ func bodyError(err error, msg string) error {
 
 // checkCaptureFields 檢查契約寫的欄位長度與格式（maxLength、format: uri）。
 func checkCaptureFields(f map[string]string) error {
-	for name, max := range map[string]int{"title": 200, "author": 200, "source": 64, "channel": 200, "sharedBy": 200, "url": 2000} {
+	for name, max := range map[string]int{"title": 200, "author": 200, "channel": 200, "sharedBy": 200, "url": 2000} {
 		if err := tooLong(name, f[name], max); err != nil {
 			return err
 		}
+	}
+	if err := checkSource(f["source"]); err != nil { // 契約要求 source，而且只收固定清單
+		return err
 	}
 	if raw := f["url"]; raw != "" {
 		// 只收 http(s)：畫面會把它當連結，javascript: 之類的網址不能進來。

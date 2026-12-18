@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,17 +55,28 @@ func tooLong(name, s string, max int) error {
 	return nil
 }
 
+// sources 是契約的來源固定清單（components.schemas.Source；測試會和契約逐項對照）。
+// 只在伺服器這一層擋：之後的連接器可能有新來源，到時先擴契約與這份清單，領域層不必動。
+var sources = []string{"discord", "nas", "drive", "other"}
+
+func checkSource(v string) error {
+	if !slices.Contains(sources, v) {
+		return invalidf("source must be one of %s", strings.Join(sources, ", "))
+	}
+	return nil
+}
+
 // ---- 線上格式（api/openapi.yaml 的 schemas） ----
 
 type sharingJSON struct {
-	Group    string `json:"group"`
-	Source   string `json:"source"`
-	Channel  string `json:"channel"`
-	SharedBy string `json:"sharedBy"`
-	SharedOn string `json:"sharedOn"`
-	URL      string `json:"url"`
-	Version  int    `json:"version"`
-	Recorded string `json:"recorded"`
+	Group    groupJSON `json:"group"`
+	Source   string    `json:"source"`
+	Channel  string    `json:"channel"`
+	SharedBy string    `json:"sharedBy"`
+	SharedOn string    `json:"sharedOn"`
+	URL      string    `json:"url"`
+	Version  int       `json:"version"`
+	Recorded string    `json:"recorded"`
 }
 
 type statusJSON struct {
@@ -115,14 +127,14 @@ func checkedJSON(t time.Time) *string {
 	return &s
 }
 
-func toSharing(s knowledge.Sharing) sharingJSON {
-	return sharingJSON{s.Group, s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, s.Version, timeJSON(s.Recorded)}
+func (srv *Server) toSharing(s knowledge.Sharing) sharingJSON {
+	return sharingJSON{srv.group(s.Group), s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, s.Version, timeJSON(s.Recorded)}
 }
 
-func toSharings(ss []knowledge.Sharing) []sharingJSON {
+func (srv *Server) toSharings(ss []knowledge.Sharing) []sharingJSON {
 	out := make([]sharingJSON, 0, len(ss))
 	for _, s := range ss {
-		out = append(out, toSharing(s))
+		out = append(out, srv.toSharing(s))
 	}
 	return out
 }
@@ -142,6 +154,11 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, v knowledge.View
 	if err := tooLong("q", q.Terms, 200); err != nil {
 		return err
 	}
+	if q.Source != "" {
+		if err := checkSource(q.Source); err != nil {
+			return err
+		}
+	}
 	res, err := s.lib.Search(r.Context(), v, q)
 	if err != nil {
 		return err
@@ -154,7 +171,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, v knowledge.View
 		rj := resultJSON{Doc: d.Doc, Latest: d.Latest, Matches: make([]matchJSON, 0, len(d.Matches)),
 			statusJSON: statusJSON{d.Missing, d.Restored, checkedJSON(d.Checked)}}
 		for _, m := range d.Matches {
-			rj.Matches = append(rj.Matches, matchJSON{toSharing(m.Sharing), m.Title, m.Author, m.Snippet})
+			rj.Matches = append(rj.Matches, matchJSON{s.toSharing(m.Sharing), m.Title, m.Author, m.Snippet})
 		}
 		out.Results = append(out.Results, rj)
 	}
@@ -191,7 +208,7 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, v knowledge.Viewer
 	}
 	writeJSON(w, http.StatusOK, pageJSON{
 		Doc: page.Doc, statusJSON: statusJSON{page.Missing, page.Restored, checkedJSON(page.Checked)},
-		Version: toVersion(page.Version), Versions: append([]int{}, page.Versions...), Sharings: toSharings(page.Sharings),
+		Version: toVersion(page.Version), Versions: append([]int{}, page.Versions...), Sharings: s.toSharings(page.Sharings),
 	})
 	return nil
 }

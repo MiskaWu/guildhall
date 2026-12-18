@@ -117,7 +117,7 @@ paths:
         At most 100 documents are returned, in document ID order.
       parameters:
         - { name: q, in: query, description: "Whitespace-separated terms, all required, case-insensitive", schema: { type: string, maxLength: 200 } }
-        - { name: source, in: query, schema: { type: string } }
+        - { name: source, in: query, schema: { $ref: "#/components/schemas/Source" } }
         - { name: channel, in: query, schema: { type: string } }
         - { name: sharedBy, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { type: string, format: date } }
@@ -230,8 +230,8 @@ paths:
                 doc: { $ref: "#/components/schemas/DocID", description: "Existing document, visible to the uploader, to add a version to; omit to create a new document whose ID the server assigns" }
                 title: { type: string, maxLength: 200, description: Defaults to the file name }
                 author: { type: string, maxLength: 200 }
-                group: { type: string }
-                source: { type: string, maxLength: 64 }
+                group: { type: string, description: "Group ID (Group.id) the sharing belongs to" }
+                source: { $ref: "#/components/schemas/Source" }
                 channel: { type: string, maxLength: 200 }
                 sharedBy: { type: string, maxLength: 200, description: Defaults to the uploader's name }
                 sharedOn: { type: string, format: date }
@@ -332,14 +332,24 @@ components:
       properties:
         subject: { type: string }
         name: { type: string }
-        groups: { type: array, items: { type: string } }
+        groups: { type: array, items: { $ref: "#/components/schemas/Group" } }
         admin: { type: boolean }
+    Group:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, description: Group ID from the identity provider }
+        name: { type: string, description: "Display name from the deployment config; the ID itself when the config does not name the group" }
+    Source:
+      type: string
+      enum: [discord, nas, drive, other]
+      description: "Where the document was shared: Discord, a NAS folder, a cloud drive, or other for places Guildhall does not capture from. Display labels belong to the client."
     Sharing:
       type: object
       required: [group, source, channel, sharedBy, sharedOn, url, version, recorded]
       properties:
-        group: { type: string }
-        source: { type: string }
+        group: { $ref: "#/components/schemas/Group" }
+        source: { $ref: "#/components/schemas/Source" }
         channel: { type: string }
         sharedBy: { type: string }
         sharedOn: { type: string, format: date }

@@ -45,12 +45,12 @@ export const useSearch = (query: SearchQuery) => {
 }
 
 /** version 為 null 時開最新版。編號格式不對就不發請求。 */
-export const usePage = (id: string, version: number | null) => {
+export const usePage = (id: string, version: number | null, enabled = true) => {
   const api = useApi()
   const {subject} = useSession()
   return useQuery({
     queryKey: contentKey(subject, 'page', id, version),
     queryFn: ({signal}) => api.page(id, version, signal),
-    enabled: isDocId(id),
+    enabled: enabled && isDocId(id),
   })
 }

@@ -9,6 +9,12 @@
 listen: 127.0.0.1:8080
 public_url: http://localhost:5173 # 使用者在瀏覽器看到的網址（Vite）；改狀態請求的 Origin 必須等於它
 admin_groups: [dev-org/guildhall-admins] # 屬於其中任一群組的人，/api/me 的 admin 為 true（開發時只有 dave）；管理群組不和內容群組共用
+# 群組的顯示名稱（畫面上看到的字），由部署決定；沒列在這裡的群組，畫面上就顯示它的 ID。照 init_data.json 的群組顯示名稱。
+groups:
+  - { id: dev-org/everyone, name: 全體 }
+  - { id: dev-org/planning, name: 企劃組 }
+  - { id: dev-org/art, name: 美術組 }
+  - { id: dev-org/guildhall-admins, name: "管理者（只管理，不屬於任何內容群組）" }
 web_dir: web/dist # 前端建置結果；沒建置時 / 回 404，API 照常運作
 seed: deploy/dev/seed/events.json # 開發用合成資料，灌進記憶體儲存；正式環境改設 database.url（兩者不能同時設）
 

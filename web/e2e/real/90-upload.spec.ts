@@ -35,13 +35,13 @@ test('從文件頁上傳新版，落在新的第 3 版，舊版不受影響', as
   await done.getByRole('link', {name: '開啟這一版'}).click()
   await expect(page).toHaveURL(new RegExp(`/docs/${seed.rules.id}\\?v=3$`))
   await expect(page.getByLabel('文件內容')).toContainText(upload.marker)
-  await expect(page.getByText('固定在第 1 版')).toHaveCount(0)
+  await expect(page.getByRole('link', {name: '第 3 版（最新）'})).toHaveAttribute('aria-current', 'page')
 
   // 舊版不變；最新版變成第 3 版。
   await page.goto(`/docs/${seed.rules.id}?v=1`)
   await expect(page.getByLabel('文件內容')).toContainText(seed.rules.v1.text)
   await page.goto(`/docs/${seed.rules.id}`)
-  await expect(page.getByText('目前最新版（第 3 版）')).toBeVisible()
+  await expect(page.getByRole('link', {name: '第 3 版（最新）'})).toHaveAttribute('aria-current', 'page')
 
   // 同一份位元組再傳一次：不新增版本，這次分享記在既有的第 3 版。
   await page.goto(`/capture?doc=${seed.rules.id}`)

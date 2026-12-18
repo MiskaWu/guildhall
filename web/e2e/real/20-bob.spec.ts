@@ -8,15 +8,16 @@ test('搜不到企劃組的文件，自己組的與全體的看得到', async ({
   await page.goto(`/search?q=${encodeURIComponent(seed.rules.keyword)}`)
   await expect(page.getByText('沒有符合的分享紀錄。')).toBeVisible()
   await page.goto('/search')
-  await expect(page.getByRole('heading', {name: seed.palette.title})).toBeVisible()
-  await expect(page.getByRole('heading', {name: seed.handbook.title})).toBeVisible()
-  await expect(page.getByRole('heading', {name: seed.rules.title})).toHaveCount(0)
+  await expect(page.getByRole('link', {name: seed.palette.title})).toBeVisible()
+  await expect(page.getByRole('link', {name: seed.handbook.title})).toBeVisible()
+  await expect(page.getByRole('link', {name: seed.rules.title})).toHaveCount(0)
 })
 
 test('直接打開企劃組文件的固定連結：顯示「找不到，或你沒有權限查看」', async ({page}) => {
   await page.goto(`/docs/${seed.rules.id}?v=1`)
   await expect(page.getByRole('alert')).toContainText('找不到，或你沒有權限查看')
   await expect(page.getByLabel('文件內容')).toHaveCount(0)
+  await expect(page.getByText(/申請/)).toHaveCount(0) // 只有一句話，不放「申請權限」
 })
 
 test('看不到的文件與根本不存在的文件，畫面上一模一樣', async ({page}) => {

@@ -96,6 +96,11 @@ try {
 public_url: ${base}
 web_dir: ${JSON.stringify(join(root, 'web/dist'))}
 admin_groups: [dev-org/guildhall-admins]
+groups:
+  - { id: dev-org/everyone, name: 全體 }
+  - { id: dev-org/planning, name: 企劃組 }
+  - { id: dev-org/art, name: 美術組 }
+  - { id: dev-org/guildhall-admins, name: 管理者 }
 seed: ${JSON.stringify(join(root, 'deploy/dev/seed/events.json'))}
 branding:
   name: ${JSON.stringify(world.brandName)}

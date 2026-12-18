@@ -52,6 +52,7 @@ check "登入前 /api/me" 401 "$(req "$USER_NAME" GET /api/me)"
 check "回呼" 302 "$(login "$USER_NAME")"
 check "登入後 /api/me" 200 "$(req "$USER_NAME" GET /api/me)"
 say "      $(jq -c . "$WORK/body")"
+check "群組帶 id 與顯示名稱" "true" "$(jq '.groups | all(.id and .name)' "$WORK/body")"
 check "跨站登出（Origin 不對）" 403 "$(req "$USER_NAME" POST /auth/logout -H 'Origin: https://evil.example')"
 check "登出" 204 "$(req "$USER_NAME" POST /auth/logout)"
 check "登出後 /api/me" 401 "$(req "$USER_NAME" GET /api/me)"
@@ -62,17 +63,20 @@ printf '# 煙霧測試用企劃文件\n\n%s 是這次測試獨有的字。\n' "$
 for u in alice bob dave; do check "$u 登入" 302 "$(login "$u")"; done
 search_count() { req "$1" GET "/api/search?q=$MARK" >/dev/null && jq '.results | length' "$WORK/body"; }
 
-upload() { # <使用者> <群組> [doc 編號]
+upload() { # <使用者> <群組> [doc 編號] [來源，預設 other]
   local doc=()
   [ -n "${3:-}" ] && doc=(--form-string "doc=$3")
   req "$1" POST /api/captures -F "file=@$WORK/doc.md;filename=${MARK}.md" --form-string "group=dev-org/$2" \
-    --form-string source=smoke --form-string channel=煙霧測試 --form-string "sharedOn=$(date +%F)" "${doc[@]}"
+    --form-string "source=${4:-other}" --form-string channel=煙霧測試 --form-string "sharedOn=$(date +%F)" "${doc[@]}"
 }
 
 check "alice 上傳企劃文件" 201 "$(upload alice planning)"
 DOC="$(jq -er .doc "$WORK/body")"
 say "      文件編號 $DOC"
 check "alice 搜得到（筆數）" 1 "$(search_count alice)"
+check "分享所屬群組帶顯示名稱" "企劃組" "$(req alice GET "/api/search?q=$MARK" >/dev/null && jq -r '.results[0].matches[0].sharing.group.name' "$WORK/body")"
+check "上傳來源不在清單（chat）" 422 "$(upload alice planning '' chat)"
+check "搜尋來源不在清單（chat）" 400 "$(req alice GET "/api/search?source=chat")"
 check "bob 搜不到（筆數）" 0 "$(search_count bob)"
 check "bob 開啟企劃文件" 404 "$(req bob GET "/api/docs/$DOC")"
 HIDDEN_BODY="$(cat "$WORK/body")"

@@ -17,6 +17,14 @@ async function dropFile(page: Page, dir: string) {
 }
 
 test.describe('收錄頁', () => {
+  test('預設分享日期是台北時區的今天，日期欄用 yyyy/mm/dd 顯示', async ({page}) => {
+    await page.goto('/capture')
+    const today = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Taipei'}).format(new Date())
+    await expect(page.getByLabel('分享日期')).toHaveValue(today)
+    expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe('Asia/Taipei')
+    expect(await page.evaluate(() => navigator.language)).toBe('zh-TW')
+  })
+
   test('拖檔、用 Ark 下拉選群組與來源、送出，成功後連到釘住的版本', async ({page}, testInfo) => {
     mkdirSync(testInfo.outputDir, {recursive: true})
     await page.goto('/capture')

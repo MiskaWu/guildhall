@@ -32,6 +32,11 @@ func TestDevConfigsMatchCasdoorInitData(t *testing.T) {
 			Name   string   `json:"name"`
 			Groups []string `json:"groups"`
 		} `json:"users"`
+		Groups []struct {
+			Name        string `json:"name"`
+			Owner       string `json:"owner"`
+			DisplayName string `json:"displayName"`
+		} `json:"groups"`
 	}
 	if err := json.Unmarshal(raw, &init); err != nil || len(init.Applications) != 1 {
 		t.Fatalf("init_data.json 讀不懂: %v", err)
@@ -105,6 +110,33 @@ func TestDevConfigsMatchCasdoorInitData(t *testing.T) {
 			}
 			if count("alice", "手冊") != 1 || count("bob", "手冊") != 1 {
 				t.Errorf("手冊屬於全體：兩人都應看到")
+			}
+			// 群組的顯示名稱：設定的 groups 要涵蓋 Casdoor 的每一個群組，名稱與 init_data.json 的顯示名稱相同（管理群組也要命名）。
+			named := map[string]string{}
+			for _, g := range cfg.Groups {
+				named[g.ID] = g.Name
+			}
+			if len(named) != len(init.Groups) {
+				t.Errorf("設定命名了 %d 個群組，init_data.json 有 %d 個", len(named), len(init.Groups))
+			}
+			for _, g := range init.Groups {
+				if id := g.Owner + "/" + g.Name; named[id] != g.DisplayName {
+					t.Errorf("群組 %s 的顯示名稱：設定 %q，init_data.json %q", id, named[id], g.DisplayName)
+				}
+			}
+			// seed 的來源必須在契約的固定清單裡；否則同一份資料經上傳會被擋，種子卻能進去，兩邊不一致。
+			seedRaw, err := os.ReadFile(filepath.Join("..", "..", cfg.Seed))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var events []struct{ Action, Source string }
+			if err := json.Unmarshal(seedRaw, &events); err != nil {
+				t.Fatal(err)
+			}
+			for i, e := range events {
+				if e.Action == "capture" && !slices.Contains(sources, e.Source) {
+					t.Errorf("seed 第 %d 筆的來源 %q 不在 %v", i+1, e.Source, sources)
+				}
 			}
 			if len(cfg.AdminGroups) == 0 {
 				t.Fatal("開發設定應指定管理者群組")
