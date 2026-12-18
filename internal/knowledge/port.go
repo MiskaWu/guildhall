@@ -173,7 +173,7 @@ type Library interface {
 	Search(ctx context.Context, v Viewer, q Query) ([]Result, error)
 	// Open returns the given version, or Latest when version is 0.
 	Open(ctx context.Context, v Viewer, doc string, version int) (Page, error)
-	// Raw returns the original bytes of a version the viewer can open.
+	// Raw returns the original bytes of a version the viewer can open; 0 means Latest, as in Open.
 	Raw(ctx context.Context, v Viewer, doc string, version int) ([]byte, error)
 }
 

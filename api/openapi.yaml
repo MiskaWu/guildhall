@@ -1,0 +1,370 @@
+openapi: 3.1.0
+info:
+  title: Guildhall API
+  version: 0.1.0
+  license:
+    name: MIT
+    identifier: MIT
+  description: |
+    M1 contract between the web client and the server. The rules behind every
+    response are those of internal/knowledge/port.go; this file only fixes the
+    wire format.
+
+    Conventions
+    - JSON field names are camelCase. Times are RFC 3339 in UTC; dates are YYYY-MM-DD.
+    - A zero time is sent as null.
+    - Every /api path except /api/branding needs a session cookie; without one
+      the answer is 401 and nothing else is revealed.
+    - A document or version that does not exist and one the viewer may not see
+      both answer 404 with the same body.
+    - State-changing requests must carry an Origin header equal to the
+      configured public URL; otherwise 403.
+    - Errors are problem details (RFC 9457).
+servers:
+  - url: /
+tags:
+  - name: session
+    description: Login, logout, who is logged in and branding
+  - name: knowledge
+    description: Search, open and capture shared documents
+paths:
+  /healthz:
+    get:
+      operationId: health
+      tags: [session]
+      summary: Liveness and build version
+      security: []
+      responses:
+        "200":
+          description: Server is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version]
+                properties:
+                  status: { type: string, const: ok }
+                  version: { type: string, description: Release tag or commit of the running build }
+  /auth/login:
+    get:
+      operationId: login
+      tags: [session]
+      summary: Start the OIDC authorization code flow with PKCE
+      security: []
+      parameters:
+        - name: next
+          in: query
+          description: Same-origin path to return to after login. Anything else is ignored.
+          schema: { type: string, pattern: "^/(?!/)" }
+      responses:
+        "302": { description: Redirect to the identity provider }
+  /auth/callback:
+    get:
+      operationId: loginCallback
+      tags: [session]
+      summary: Finish login, set the session cookie and redirect to next
+      security: []
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        "302": { description: Logged in; redirect to the saved next path or / }
+        "400": { $ref: "#/components/responses/Problem" }
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [session]
+      summary: End the server-side session and clear the cookie
+      responses:
+        "204": { description: Logged out }
+  /api/branding:
+    get:
+      operationId: getBranding
+      tags: [session]
+      summary: Organization branding from configuration; public so the login page can use it
+      security: []
+      responses:
+        "200":
+          description: Branding
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Branding" }
+  /api/me:
+    get:
+      operationId: getMe
+      tags: [session]
+      summary: Who is logged in
+      responses:
+        "200":
+          description: The viewer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /api/search:
+    get:
+      operationId: search
+      tags: [knowledge]
+      summary: Find sharings by who, where, when and terms
+      description: |
+        Each match is one sharing; its filters and terms are checked against
+        that sharing and the version it pinned, never a later version.
+        At most 100 documents are returned, in document ID order.
+      parameters:
+        - { name: q, in: query, description: "Whitespace-separated terms, all required, case-insensitive", schema: { type: string, maxLength: 200 } }
+        - { name: source, in: query, schema: { type: string } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { name: sharedBy, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Matches visible to the viewer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, truncated]
+                properties:
+                  results: { type: array, items: { $ref: "#/components/schemas/Result" } }
+                  truncated: { type: boolean, description: More than 100 documents matched }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /api/docs/{id}:
+    get:
+      operationId: openLatest
+      tags: [knowledge]
+      summary: Open the latest version the viewer can open
+      parameters:
+        - $ref: "#/components/parameters/DocID"
+      responses:
+        "200": { $ref: "#/components/responses/Page" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/docs/{id}/versions/{n}:
+    get:
+      operationId: openVersion
+      tags: [knowledge]
+      summary: Open one version
+      parameters:
+        - $ref: "#/components/parameters/DocID"
+        - $ref: "#/components/parameters/VersionN"
+      responses:
+        "200": { $ref: "#/components/responses/Page" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/docs/{id}/versions/{n}/raw:
+    get:
+      operationId: downloadRaw
+      tags: [knowledge]
+      summary: Download the original bytes of one version
+      description: Always served as an attachment with X-Content-Type-Options nosniff, never rendered inline.
+      parameters:
+        - $ref: "#/components/parameters/DocID"
+        - $ref: "#/components/parameters/VersionN"
+      responses:
+        "200":
+          description: Original file
+          headers:
+            Content-Disposition: { schema: { type: string }, description: "attachment; filename*=UTF-8''<name>" }
+          content:
+            application/octet-stream:
+              schema: { type: string, contentMediaType: application/octet-stream }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/docs/{id}/access:
+    put:
+      operationId: setAccess
+      tags: [knowledge]
+      summary: Grant or revoke a document (administrators only)
+      description: Revoking hides the document and all its versions from everyone, administrators included; bytes are retained.
+      parameters:
+        - $ref: "#/components/parameters/DocID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowed]
+              properties:
+                allowed: { type: boolean }
+      responses:
+        "204": { description: Applied; repeating the current state changes nothing }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/captures:
+    post:
+      operationId: capture
+      tags: [knowledge]
+      summary: Upload a file as one sharing
+      description: |
+        The uploader must belong to the target group (administrators may use any
+        group). A new document is granted on its first capture. Uploading to an
+        existing document adds a version unless the bytes equal its latest one;
+        a revoked document refuses uploads with 409.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, group, source, sharedOn]
+              properties:
+                file: { type: string, contentMediaType: application/octet-stream, description: At most 8 MiB }
+                doc: { $ref: "#/components/schemas/DocID" }
+                title: { type: string, maxLength: 200, description: Defaults to the file name }
+                author: { type: string, maxLength: 200 }
+                group: { type: string }
+                source: { type: string, maxLength: 64 }
+                channel: { type: string, maxLength: 200 }
+                sharedBy: { type: string, maxLength: 200, description: Defaults to the uploader's name }
+                sharedOn: { type: string, format: date }
+                url: { type: string, format: uri, maxLength: 2000 }
+      responses:
+        "201":
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [doc, version, created]
+                properties:
+                  doc: { $ref: "#/components/schemas/DocID" }
+                  version: { type: integer, minimum: 1, description: The version this sharing pinned }
+                  created: { type: boolean, description: A new version was stored }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+security:
+  - session: []
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: guildhall_session
+  parameters:
+    DocID:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/DocID" }
+    VersionN:
+      name: n
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+  responses:
+    Page:
+      description: The opened version with what the viewer may see of the document
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Page" }
+    Unauthenticated:
+      description: No valid session
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: Does not exist or is not visible; the two are indistinguishable
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Problem:
+      description: Request refused
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    DocID:
+      type: string
+      pattern: "^[A-Za-z0-9][A-Za-z0-9._~:-]{0,199}$"
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+    Branding:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        logoUrl: { type: [string, "null"] }
+        colors:
+          type: object
+          description: CSS custom properties without the leading --, e.g. accent
+          additionalProperties: { type: string }
+    Me:
+      type: object
+      required: [subject, name, groups, admin]
+      properties:
+        subject: { type: string }
+        name: { type: string }
+        groups: { type: array, items: { type: string } }
+        admin: { type: boolean }
+    Sharing:
+      type: object
+      required: [group, source, channel, sharedBy, sharedOn, url, version, recorded]
+      properties:
+        group: { type: string }
+        source: { type: string }
+        channel: { type: string }
+        sharedBy: { type: string }
+        sharedOn: { type: string, format: date }
+        url: { type: string }
+        version: { type: integer, minimum: 1, description: The version this sharing pinned }
+        recorded: { type: string, format: date-time }
+    Status:
+      type: object
+      required: [missing, restored, checked]
+      properties:
+        missing: { type: boolean, description: The source reported the document gone; the last copy is still readable }
+        restored: { type: boolean, description: Granted again after a revoke; retained history awaits reconfirmation }
+        checked: { type: [string, "null"], format: date-time, description: Last successful capture or missing report }
+    Result:
+      allOf:
+        - $ref: "#/components/schemas/Status"
+        - type: object
+          required: [doc, latest, matches]
+          properties:
+            doc: { $ref: "#/components/schemas/DocID" }
+            latest: { type: integer, minimum: 1, description: Highest version this viewer can open }
+            matches:
+              type: array
+              description: Ordered by sharedOn descending, then version descending
+              items:
+                type: object
+                required: [sharing, title, author, snippet]
+                properties:
+                  sharing: { $ref: "#/components/schemas/Sharing" }
+                  title: { type: string, description: Of the pinned version }
+                  author: { type: string }
+                  snippet: { type: string, maxLength: 96 }
+    Version:
+      type: object
+      required: [n, digest, title, author, name, text, captured]
+      properties:
+        n: { type: integer, minimum: 1 }
+        digest: { type: string, pattern: "^[0-9a-f]{64}$" }
+        title: { type: string }
+        author: { type: string }
+        name: { type: string, description: Original file name }
+        text: { type: string, description: Extracted searchable text }
+        captured: { type: string, format: date-time }
+    Page:
+      allOf:
+        - $ref: "#/components/schemas/Status"
+        - type: object
+          required: [doc, version, versions, sharings]
+          properties:
+            doc: { $ref: "#/components/schemas/DocID" }
+            version: { $ref: "#/components/schemas/Version" }
+            versions: { type: array, items: { type: integer }, description: "Versions this viewer can open, ascending" }
+            sharings: { type: array, items: { $ref: "#/components/schemas/Sharing" }, description: "Sharings this viewer sees, in match order" }
