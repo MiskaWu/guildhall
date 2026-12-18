@@ -1,6 +1,6 @@
 // 品牌由部署設定決定（/api/branding）。預設是中性外觀，不含任何組織的名稱或網址。
-// 契約只給名稱、標誌網址與顏色；首頁文字契約裡還沒有，先用中性預設。
-export type RawBranding = {name?: string; logoUrl?: string | null; colors?: Record<string, string>}
+// 契約給名稱、標誌網址、顏色與首頁文字；沒設的欄位用中性預設。
+export type RawBranding = {name?: string; logoUrl?: string | null; homeText?: string; colors?: Record<string, string>}
 
 export type Branding = {
   name: string
@@ -43,7 +43,12 @@ export function resolveBranding(raw: RawBranding | null | undefined): Branding {
     const color = safeColor(value)
     if (propName.test(key) && color) colors[key] = color
   }
-  const out: Branding = {...defaultBranding, name: raw?.name?.trim() || defaultBranding.name, colors}
+  const out: Branding = {
+    ...defaultBranding,
+    name: raw?.name?.trim() || defaultBranding.name,
+    homeText: raw?.homeText?.trim() || defaultBranding.homeText,
+    colors,
+  }
   const logo = safeLogoUrl(raw?.logoUrl)
   if (logo) out.logoUrl = logo
   return out

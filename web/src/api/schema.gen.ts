@@ -239,6 +239,8 @@ export interface components {
         Branding: {
             name: string;
             logoUrl?: string | null;
+            /** @description Homepage introduction from configuration; empty when not set */
+            homeText: string;
             /** @description CSS custom properties without the leading --, e.g. accent */
             colors?: {
                 [key: string]: string;
@@ -386,6 +388,8 @@ export interface operations {
             query?: {
                 /** @description Same-origin path to return to after login. Anything else is ignored. */
                 next?: string;
+                /** @description login forces the identity provider to ask for credentials again, to switch accounts. Other values are ignored. */
+                prompt?: "login";
             };
             header?: never;
             path?: never;
@@ -618,6 +622,7 @@ export interface operations {
                 "multipart/form-data": {
                     /** @description At most 8 MiB */
                     file: string;
+                    /** @description Existing document to add a version to; omit to create a new document whose ID the server assigns */
                     doc?: components["schemas"]["DocID"];
                     /** @description Defaults to the file name */
                     title?: string;

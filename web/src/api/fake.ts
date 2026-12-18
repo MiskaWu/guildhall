@@ -99,7 +99,7 @@ export function createFakeApi(delayMs = 120): Api {
     },
     async branding(signal) {
       await wait(delayMs, signal)
-      return {name: resolveBranding(null).name}
+      return {name: resolveBranding(null).name, homeText: ''}
     },
     async search(query, signal) {
       await wait(delayMs, signal)

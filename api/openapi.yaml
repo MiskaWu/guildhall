@@ -56,6 +56,10 @@ paths:
           in: query
           description: Same-origin path to return to after login. Anything else is ignored.
           schema: { type: string, pattern: "^/(?!/)" }
+        - name: prompt
+          in: query
+          description: login forces the identity provider to ask for credentials again, to switch accounts. Other values are ignored.
+          schema: { type: string, enum: [login] }
       responses:
         "302": { description: Redirect to the identity provider }
   /auth/callback:
@@ -213,7 +217,7 @@ paths:
               required: [file, group, source, sharedOn]
               properties:
                 file: { type: string, contentMediaType: application/octet-stream, description: At most 8 MiB }
-                doc: { $ref: "#/components/schemas/DocID" }
+                doc: { $ref: "#/components/schemas/DocID", description: "Existing document to add a version to; omit to create a new document whose ID the server assigns" }
                 title: { type: string, maxLength: 200, description: Defaults to the file name }
                 author: { type: string, maxLength: 200 }
                 group: { type: string }
@@ -293,10 +297,11 @@ components:
         detail: { type: string }
     Branding:
       type: object
-      required: [name]
+      required: [name, homeText]
       properties:
         name: { type: string }
         logoUrl: { type: [string, "null"] }
+        homeText: { type: string, description: "Homepage introduction from configuration; empty when not set" }
         colors:
           type: object
           description: CSS custom properties without the leading --, e.g. accent

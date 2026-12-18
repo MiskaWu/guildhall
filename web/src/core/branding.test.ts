@@ -6,6 +6,8 @@ describe('resolveBranding', () => {
     expect(resolveBranding(null)).toEqual(defaultBranding)
     expect(resolveBranding({name: '  '}).name).toBe(defaultBranding.name)
     expect(resolveBranding({name: 'X', logoUrl: null}).logoUrl).toBeUndefined()
+    expect(resolveBranding({name: 'X', homeText: ' '}).homeText).toBe(defaultBranding.homeText)
+    expect(resolveBranding({name: 'X', homeText: '範例工作室的知識入口'}).homeText).toBe('範例工作室的知識入口')
   })
   it('rejects unsafe logo urls, bad color values and bad property names', () => {
     expect(safeLogoUrl('javascript:alert(1)')).toBeUndefined()
