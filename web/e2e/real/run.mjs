@@ -96,6 +96,7 @@ try {
 public_url: ${base}
 web_dir: ${JSON.stringify(join(root, 'web/dist'))}
 admin_groups: [dev-org/guildhall-admins]
+storage: memory
 groups:
   - { id: dev-org/everyone, name: 全體 }
   - { id: dev-org/planning, name: 企劃組 }
