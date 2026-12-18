@@ -1,3 +1,5 @@
+import {safeLogoUrl} from './url.ts'
+
 // 品牌由部署設定決定（/api/branding）。預設是中性外觀，不含任何組織的名稱或網址。
 // 契約給名稱、標誌網址、顏色與首頁文字；沒設的欄位用中性預設。
 export type RawBranding = {name?: string; logoUrl?: string | null; homeText?: string; colors?: Record<string, string>}
@@ -22,19 +24,6 @@ const propName = /^[a-z][a-z0-9-]{0,31}$/
 
 export function safeColor(c: string | undefined): string | undefined {
   return c && hex.test(c.trim()) ? c.trim() : undefined
-}
-
-/** 只放行站內路徑與 http(s)，擋掉 javascript: 之類的網址。 */
-export function safeLogoUrl(u: string | null | undefined): string | undefined {
-  if (!u) return undefined
-  const s = u.trim()
-  if (s.startsWith('/') && !s.startsWith('//')) return s
-  try {
-    const url = new URL(s)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? s : undefined
-  } catch {
-    return undefined
-  }
 }
 
 export function resolveBranding(raw: RawBranding | null | undefined): Branding {

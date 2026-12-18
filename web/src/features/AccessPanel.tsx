@@ -1,13 +1,15 @@
 import {useMutation, useQueryClient} from '@tanstack/react-query'
 import {useState} from 'react'
-import {api, ApiError} from '../api/index.ts'
+import {ApiError} from '../api/index.ts'
 import {docIdPattern} from '../core/docId.ts'
 import {Button, TextField} from '../ui/index.ts'
+import {useApi} from './apiContext.tsx'
 import styles from './features.module.css'
 
 /** 管理者用：整份撤下或恢復一份文件（PUT /api/docs/{id}/access）。撤下後連管理者也看不到。 */
 export function AccessPanel() {
   const qc = useQueryClient()
+  const api = useApi()
   const [id, setId] = useState('')
   const [message, setMessage] = useState('')
   const valid = docIdPattern.test(id)
@@ -15,8 +17,7 @@ export function AccessPanel() {
     mutationFn: (allowed: boolean) => api.setAccess(id, allowed),
     onSuccess: (_, allowed) => {
       setMessage(allowed ? '已恢復授權；歷史需要重新確認。' : '已撤下；所有人（包含管理者）都看不到這份文件了。')
-      void qc.invalidateQueries({queryKey: ['search']})
-      void qc.invalidateQueries({queryKey: ['page']})
+      void qc.invalidateQueries({queryKey: ['content']})
     },
     onError: () => setMessage(''),
   })

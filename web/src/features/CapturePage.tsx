@@ -1,67 +1,51 @@
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
-import {Link} from '@tanstack/react-router'
-import {useState, type FormEvent} from 'react'
-import {api, ApiError} from '../api/index.ts'
+import {useMutation, useQueryClient} from '@tanstack/react-query'
+import {getRouteApi, Link} from '@tanstack/react-router'
+import {useEffect, useState, type FormEvent} from 'react'
+import {ApiError} from '../api/index.ts'
 import type {CaptureResult} from '../api/index.ts'
-import {isDocId} from '../core/docId.ts'
-import {emptySearch} from '../core/search.ts'
+import {blankCapture, isCaptureDirty, validateCapture, type CaptureForm} from '../core/capture.ts'
 import {sources} from '../core/sources.ts'
 import {Button, FileDrop, SelectField, TextField} from '../ui/index.ts'
 import {AccessPanel} from './AccessPanel.tsx'
+import {useApi} from './apiContext.tsx'
+import {DocLink} from './DocLink.tsx'
 import styles from './features.module.css'
-import {useMe} from './queries.ts'
+import {usePage} from './queries.ts'
+import {useSession} from './session.tsx'
+import {setUnsaved} from './unsaved.ts'
 
+const route = getRouteApi('/capture')
 const sourceOptions = sources.map((s) => ({value: s.id, label: s.label}))
-const today = () => new Date().toISOString().slice(0, 10)
-const maxFile = 8 * 1024 * 1024
-
-type FormState = {
-  file: File | null
-  group: string
-  source: string
-  channel: string
-  sharedBy: string
-  sharedOn: string
-  url: string
-  title: string
-  author: string
-  mode: 'new' | 'version'
-  newDocId: string
-  docId: string
-}
-const blank = (): FormState => ({file: null, group: '', source: '', channel: '', sharedBy: '', sharedOn: today(), url: '', title: '', author: '', mode: 'new', newDocId: '', docId: ''})
-
-function validate(f: FormState): Partial<Record<keyof FormState, string>> {
-  const e: Partial<Record<keyof FormState, string>> = {}
-  if (!f.file) e.file = '請選一個檔案'
-  else if (f.file.size > maxFile) e.file = '檔案太大，上限 8 MiB'
-  if (!f.group) e.group = '請選群組'
-  if (!f.source) e.source = '請選來源'
-  if (!f.sharedOn) e.sharedOn = '請填分享日期'
-  if (f.url && !/^https?:\/\//i.test(f.url)) e.url = '原連結要以 http:// 或 https:// 開頭'
-  if (f.mode === 'new' && f.newDocId && !isDocId(f.newDocId)) e.newDocId = '編號只能用英數字與 . _ ~ : -，且要以英數字開頭'
-  if (f.mode === 'version' && !f.docId) e.docId = '請選要加新版的文件'
-  return e
-}
 
 export function CapturePage() {
-  const me = useMe()
+  const api = useApi()
+  const me = useSession()
   const qc = useQueryClient()
-  const [form, setForm] = useState<FormState>(blank)
+  const {doc} = route.useSearch()
+  const target = usePage(doc ?? '', null) // 只為了顯示要加新版的是哪一份
+  const [form, setForm] = useState<CaptureForm<File>>(() => blankCapture<File>())
   const [formKey, setFormKey] = useState(0)
   const [showErrors, setShowErrors] = useState(false)
   const [done, setDone] = useState<CaptureResult | null>(null)
-  const set = <K extends keyof FormState>(key: K) => (value: FormState[K]) => setForm((p) => ({...p, [key]: value}))
+  const set = <K extends keyof CaptureForm<File>>(key: K) => (value: CaptureForm<File>[K]) => setForm((p) => ({...p, [key]: value}))
+  const groupOptions = me.groups.map((g) => ({value: g, label: g}))
 
-  // 「既有文件的新版」要選的文件：目前取自搜尋結果（只含看得到的文件）。
-  const docs = useQuery({queryKey: ['search', emptySearch], queryFn: ({signal}) => api.search(emptySearch, signal)})
-  const docOptions = (docs.data?.results ?? []).map((r) => ({value: r.doc, label: `${r.matches[0]?.title ?? r.doc}（${r.doc}）`}))
-  const groupOptions = (me.data?.groups ?? []).map((g) => ({value: g, label: g}))
+  // 有填過東西就不讓人無聲地離開（關閉分頁、整頁導向登入時瀏覽器會提示）。
+  const dirty = isCaptureDirty(form)
+  useEffect(() => {
+    setUnsaved('capture', dirty)
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => {
+      window.removeEventListener('beforeunload', warn)
+      setUnsaved('capture', false)
+    }
+  }, [dirty])
 
   const send = useMutation({
     mutationFn: () => {
       const f = form
-      const doc = f.mode === 'version' ? f.docId : f.newDocId
       return api.capture({
         file: f.file as File,
         group: f.group,
@@ -72,20 +56,19 @@ export function CapturePage() {
         ...(f.url ? {url: f.url} : {}),
         ...(f.title.trim() ? {title: f.title.trim()} : {}),
         ...(f.author.trim() ? {author: f.author.trim()} : {}),
-        ...(doc ? {doc} : {}),
+        ...(doc ? {doc} : {}), // 新文件不送 doc，編號由伺服器指定
       })
     },
     onSuccess: (res) => {
       setDone(res)
-      setForm(blank())
+      setForm(blankCapture<File>())
       setFormKey((k) => k + 1)
       setShowErrors(false)
-      void qc.invalidateQueries({queryKey: ['search']})
-      void qc.invalidateQueries({queryKey: ['page']})
+      void qc.invalidateQueries({queryKey: ['content']})
     },
   })
 
-  const errors = validate(form)
+  const errors = validateCapture(form)
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setDone(null)
@@ -95,11 +78,16 @@ export function CapturePage() {
     }
     send.mutate()
   }
-  const err = (k: keyof FormState) => (showErrors ? (errors[k] ?? null) : null)
+  const err = (k: keyof CaptureForm<File>) => (showErrors ? (errors[k] ?? null) : null)
 
   return (
     <>
       <h1>收錄文件</h1>
+      {doc ? (
+        <p className={styles.success}>
+          這次是替「{target.data?.version.title ?? doc}」上傳新版。<Link to="/capture">改成收錄新文件</Link>
+        </p>
+      ) : null}
       <form key={formKey} className={styles.capture} onSubmit={submit} noValidate>
         <FileDrop label="檔案（上限 8 MiB）" file={form.file} onChange={set('file')} error={err('file')} />
         <SelectField label="群組" options={groupOptions} value={form.group} onChange={set('group')} error={err('group')} required />
@@ -110,20 +98,6 @@ export function CapturePage() {
         <TextField label="原連結（選填）" type="url" value={form.url} onChange={set('url')} error={err('url')} />
         <TextField label="標題（選填）" value={form.title} onChange={set('title')} hint="不填就用檔名" />
         <TextField label="文件作者（選填）" value={form.author} onChange={set('author')} />
-        <fieldset className={styles.radios}>
-          <legend>收成</legend>
-          <label>
-            <input type="radio" name="mode" checked={form.mode === 'new'} onChange={() => set('mode')('new')} /> 新文件
-          </label>
-          <label>
-            <input type="radio" name="mode" checked={form.mode === 'version'} onChange={() => set('mode')('version')} /> 既有文件的新版
-          </label>
-        </fieldset>
-        {form.mode === 'new' ? (
-          <TextField label="文件編號（選填）" value={form.newDocId} onChange={set('newDocId')} error={err('newDocId')} hint="不填由系統指定" />
-        ) : (
-          <SelectField label="要加新版的文件" options={docOptions} value={form.docId} onChange={set('docId')} error={err('docId')} />
-        )}
         {send.error ? (
           <p className={styles.alert} role="alert">
             收錄失敗：{send.error instanceof ApiError ? send.error.message : '未知的錯誤'}
@@ -138,12 +112,10 @@ export function CapturePage() {
       {done ? (
         <p className={styles.success} role="status">
           {done.created ? `已收錄為第 ${done.version} 版。` : `內容和最新版相同，沒有新增版本；這次分享記在第 ${done.version} 版。`}{' '}
-          <Link to="/docs/$id" params={{id: done.doc}} search={{v: String(done.version)}}>
-            開啟這一版
-          </Link>
+          <DocLink to={{documentId: done.doc, versionId: String(done.version)}}>開啟這一版</DocLink>
         </p>
       ) : null}
-      {me.data?.admin ? <AccessPanel /> : null}
+      {me.admin ? <AccessPanel /> : null}
     </>
   )
 }

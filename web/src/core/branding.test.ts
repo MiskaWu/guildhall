@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {brandingCssVars, contrastOn, defaultBranding, resolveBranding, safeLogoUrl} from './branding.ts'
+import {brandingCssVars, contrastOn, defaultBranding, resolveBranding} from './branding.ts'
 
 describe('resolveBranding', () => {
   it('falls back to neutral defaults', () => {
@@ -10,10 +10,8 @@ describe('resolveBranding', () => {
     expect(resolveBranding({name: 'X', homeText: '範例工作室的知識入口'}).homeText).toBe('範例工作室的知識入口')
   })
   it('rejects unsafe logo urls, bad color values and bad property names', () => {
-    expect(safeLogoUrl('javascript:alert(1)')).toBeUndefined()
-    expect(safeLogoUrl('//evil.example/x.png')).toBeUndefined()
-    expect(safeLogoUrl('/brand/logo.svg')).toBe('/brand/logo.svg')
-    expect(safeLogoUrl('https://cdn.example/logo.png')).toBe('https://cdn.example/logo.png')
+    expect(resolveBranding({name: 'X', logoUrl: 'javascript:alert(1)'}).logoUrl).toBeUndefined()
+    expect(resolveBranding({name: 'X', logoUrl: '/brand/logo.svg'}).logoUrl).toBe('/brand/logo.svg')
     const b = resolveBranding({name: 'X', colors: {primary: 'red; background:url(x)', accent: '#fa0', 'a b': '#fff', '--x': '#fff'}})
     expect(b.colors).toEqual({accent: '#fa0'})
   })

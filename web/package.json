@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint .",
+    "lint": "eslint --cache --cache-strategy content --cache-location ../.local/eslintcache .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.gen.ts"

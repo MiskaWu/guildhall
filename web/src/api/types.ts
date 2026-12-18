@@ -12,20 +12,10 @@ export type Page = S['Page']
 export type Problem = S['Problem']
 export type SearchResult = operations['search']['responses'][200]['content']['application/json']
 
-export type CaptureInput = {
-  file: File
-  group: string
-  source: string
-  sharedOn: string
-  channel?: string
-  sharedBy?: string
-  url?: string
-  /** 沒給就是新文件，由伺服器指定編號。 */
-  doc?: string
-  title?: string
-  author?: string
-}
-export type CaptureResult = {doc: string; version: number; created: boolean}
+type CaptureBody = operations['capture']['requestBody']['content']['multipart/form-data']
+/** 契約的欄位；file 在契約裡是 string（二進位），這裡換成實際的 File。 */
+export type CaptureInput = Omit<CaptureBody, 'file'> & {file: File}
+export type CaptureResult = operations['capture']['responses'][201]['content']['application/json']
 
 export type SearchParams = SearchQuery
 
@@ -38,4 +28,6 @@ export interface Api {
   rawUrl(id: string, n: number): string
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
   setAccess(id: string, allowed: boolean, signal?: AbortSignal): Promise<void>
+  /** POST /auth/logout：結束伺服器端的登入。 */
+  logout(signal?: AbortSignal): Promise<void>
 }

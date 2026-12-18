@@ -1,20 +1,24 @@
-import {Link} from '@tanstack/react-router'
 import type {Result} from '../../api/index.ts'
 import {splitHighlight} from '../../core/search.ts'
 import {sourceLabel} from '../../core/sources.ts'
 import {formatCapturedAt} from '../../core/time.ts'
+import {hasNewerVersion} from '../../core/version.ts'
 import {Badge} from '../../ui/index.ts'
+import {DocLink} from '../DocLink.tsx'
 import styles from '../features.module.css'
 import {StatusNotes} from '../StatusNotes.tsx'
 
-/** 一份文件一張卡，底下是符合條件的每一次分享。 */
+/** 一份文件一張卡，底下是符合條件的每一次分享。每個連結都指向那次分享釘住的版本。 */
 export function ResultCard({result, q}: {result: Result; q: string}) {
+  const first = result.matches[0]
   return (
     <li className={styles.card}>
       <h3>
-        <Link to="/docs/$id" params={{id: result.doc}}>
-          {result.matches[0]?.title ?? result.doc}
-        </Link>
+        {first ? (
+          <DocLink to={{documentId: result.doc, versionId: String(first.sharing.version)}}>{first.title}</DocLink>
+        ) : (
+          result.doc
+        )}
       </h3>
       <p className={styles.meta}>
         <span>文件編號：{result.doc}</span>
@@ -39,11 +43,13 @@ export function ResultCard({result, q}: {result: Result; q: string}) {
               </p>
             ) : null}
             <div className={styles.badges}>
-              <Link to="/docs/$id" params={{id: result.doc}} search={{v: String(m.sharing.version)}}>
-                {m.title}
-              </Link>
+              <DocLink to={{documentId: result.doc, versionId: String(m.sharing.version)}}>開啟第 {m.sharing.version} 版</DocLink>
               <Badge tone="strong">這次分享的是第 {m.sharing.version} 版</Badge>
-              {m.sharing.version < result.latest ? <Badge tone="warn">之後有新版（目前最新是第 {result.latest} 版）</Badge> : <Badge>就是最新版</Badge>}
+              {hasNewerVersion(m.sharing.version, result.latest) ? (
+                <Badge tone="warn">之後有新版（目前最新是第 {result.latest} 版）</Badge>
+              ) : (
+                <Badge>就是最新版</Badge>
+              )}
             </div>
           </li>
         ))}

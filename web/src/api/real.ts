@@ -5,16 +5,13 @@ import type {Api, CaptureInput, SearchParams} from './types.ts'
 
 const enc = encodeURIComponent
 
-export function captureForm(input: CaptureInput): FormData {
+type CaptureMeta = Omit<CaptureInput, 'file'>
+
+/** 契約是 multipart；空字串的選填欄位不送。 */
+export function captureForm(meta: CaptureMeta, file: File): FormData {
   const form = new FormData()
-  form.set('file', input.file)
-  form.set('group', input.group)
-  form.set('source', input.source)
-  form.set('sharedOn', input.sharedOn)
-  for (const key of ['channel', 'sharedBy', 'url', 'doc', 'title', 'author'] as const) {
-    const value = input[key]
-    if (value) form.set(key, value)
-  }
+  form.set('file', file)
+  for (const [key, value] of Object.entries(meta)) if (value) form.set(key, String(value))
   return form
 }
 
@@ -38,17 +35,20 @@ export function makeRealApi(fetchImpl?: typeof fetch): Api {
           : http.GET('/api/docs/{id}/versions/{n}', {params: {path: {id, n: version}}, signal}),
       ),
     rawUrl: (id, n) => `/api/docs/${enc(id)}/versions/${n}/raw`,
-    capture: (input, signal) =>
+    capture: ({file, ...meta}, signal) =>
       call(() =>
         http.POST('/api/captures', {
-          // 契約的欄位由 captureForm 組成 multipart；body 在這裡只是型別所需。
-          body: {} as never,
-          bodySerializer: () => captureForm(input),
+          // 型別上 file 是 string，所以 body 放檔名，bodySerializer 再換成實際檔案組 multipart。
+          body: {...meta, file: file.name},
+          bodySerializer: () => captureForm(meta, file),
           signal,
         }),
       ),
     setAccess: async (id, allowed, signal) => {
       await call(() => http.PUT('/api/docs/{id}/access', {params: {path: {id}}, body: {allowed}, signal}))
+    },
+    logout: async (signal) => {
+      await call(() => http.POST('/auth/logout', {signal}))
     },
   }
 }

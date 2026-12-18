@@ -7,5 +7,6 @@ class ResizeObserverStub {
 if (typeof window !== 'undefined') {
   globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver
   Element.prototype.scrollIntoView ??= () => {}
+  Element.prototype.scrollTo ??= () => {}
   window.scrollTo = () => {}
 }

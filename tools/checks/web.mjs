@@ -28,3 +28,12 @@ for (const [name, args] of steps) {
   }
   console.log(`web ${name}: ok (${((Date.now() - start) / 1000).toFixed(1)}s)`)
 }
+
+// 反向檢查：build 必須拒絕假資料模式，否則會打包出帶管理者身分的假網站。
+const fake = spawnSync('corepack', ['pnpm', '--dir', 'web', 'exec', 'vite', 'build', '--outDir', resolve('.local/tmp/fake-build')], {
+  stdio: 'pipe',
+  shell: win,
+  env: {...process.env, VITE_API_MODE: 'fake'},
+})
+assert.notEqual(fake.status, 0, 'VITE_API_MODE=fake 的 build 應該失敗')
+console.log('web fake-build refused: ok')

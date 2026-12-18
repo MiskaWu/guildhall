@@ -1,4 +1,4 @@
-// 請求層的共用部分：錯誤轉換、取消請求、401 導向登入。沒有任何畫面或框架相依。
+// 請求層的共用部分：錯誤轉換與取消請求。沒有任何畫面、導覽或框架相依。
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
@@ -36,13 +36,9 @@ export function problemError(status: number, body?: unknown): ApiError {
   return new ApiError(status, 'http_' + status, shown)
 }
 
-let onUnauthorized = (): void => {
-  const here = window.location.pathname + window.location.search
-  window.location.assign('/auth/login?next=' + encodeURIComponent(here))
-}
-/** 測試用：換掉 401 的處理方式。 */
-export function setUnauthorizedHandler(fn: () => void): void {
-  onUnauthorized = fn
+/** 登入失效（401）。api 層只丟出這個型別化的錯誤，要不要導向登入由 features 決定。 */
+export function isUnauthenticated(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 401
 }
 
 type Outcome<T> = {data?: T; error?: unknown; response: Response}
@@ -55,10 +51,7 @@ export async function call<T>(run: () => Promise<Outcome<T>>): Promise<T> {
     if (isAbort(e)) throw e
     throw new ApiError(0, 'network', '連不上伺服器，請稍後再試')
   }
-  if (out.response.status === 401) {
-    onUnauthorized()
-    throw new ApiError(401, 'unauthenticated', '需要登入')
-  }
+  if (out.response.status === 401) throw new ApiError(401, 'unauthenticated', '需要登入')
   if (!out.response.ok) throw problemError(out.response.status, out.error)
   return out.data as T
 }
