@@ -4,8 +4,13 @@
 
 ## 現況
 
-- 單機 CLI 與 Knowledge 領域雛形，驗收 `node tools/verify.mjs`（約 20 秒）。
-- 已知要重做（M1）：分享沒有記下是哪一版；搜尋把「某次分享符合篩選」和「最新版文字」拼在一起；`stale` 同時代表來源失效與授權恢復待確認；可見性沒有觀看者；整包 JSON 儲存只適合示範。
+- M1 骨架已併進 main，各自能跑、還沒接在一起：
+  - 領域規則：`internal/knowledge` 照 `port.go` 實作，獨立預期模型 `knowledgetest` 列舉 137,256 條歷史全過，六個故意錯誤都抓得到；命令列改用新介面。
+  - 儲存：`internal/store` 的 PostgreSQL 版 Repository 與 `migrations/`；同一套預期模型在 PostgreSQL 上跑長度 3（399 條歷史）。
+  - 服務與登入：`cmd/server`、`internal/server`、`internal/auth`，本機 Casdoor 在 `deploy/dev/`；知識路由還沒掛上（登入後回 404）。
+  - 前端：`web/`，型別由 `api/openapi.yaml` 產生，只用假資料測過。
+- 驗收 `node tools/verify.mjs` 約 3 到 4 分鐘（本機在高負載下實測 208 與 241 秒；最慢的是 PostgreSQL 上的預期模型，約 40 到 90 秒）。CI 用 PostgreSQL 服務容器。
+- 下一步：程式碼與架構審查（進行中）、畫面方向等負責人挑、接著整合（把 Library 與 PostgreSQL 掛進服務、前端接真後端、Playwright 端到端）。
 
 ## 已定案
 
