@@ -1,0 +1,63 @@
+{
+  "organizations": [
+    {
+      "owner": "admin",
+      "name": "dev-org",
+      "displayName": "Dev Org（合成資料）",
+      "websiteUrl": "http://localhost:8000",
+      "passwordType": "plain",
+      "passwordOptions": [],
+      "countryCodes": ["TW"],
+      "defaultAvatar": "",
+      "tags": [],
+      "languages": ["zh", "en"],
+      "initScore": 0,
+      "enableSoftDeletion": false,
+      "isProfilePublic": false,
+      "accountItems": []
+    }
+  ],
+  "groups": [
+    { "owner": "dev-org", "name": "everyone", "displayName": "全體", "type": "Virtual", "parentId": "dev-org", "isTopGroup": true, "isEnabled": true },
+    { "owner": "dev-org", "name": "planning", "displayName": "企劃組", "type": "Virtual", "parentId": "dev-org", "isTopGroup": true, "isEnabled": true },
+    { "owner": "dev-org", "name": "art", "displayName": "美術組", "type": "Virtual", "parentId": "dev-org", "isTopGroup": true, "isEnabled": true }
+  ],
+  "applications": [
+    {
+      "owner": "admin",
+      "name": "guildhall-dev",
+      "displayName": "Guildhall（本機開發）",
+      "organization": "dev-org",
+      "cert": "cert-built-in",
+      "enablePassword": true,
+      "enableSignUp": false,
+      "enableCodeSignin": false,
+      "clientId": "guildhall-dev-client",
+      "clientSecret": "dev-only-client-secret-not-a-real-secret",
+      "redirectUris": ["http://localhost:8080/auth/callback"],
+      "grantTypes": ["authorization_code"],
+      "tokenFormat": "JWT",
+      "expireInHours": 1,
+      "refreshExpireInHours": 1,
+      "signinMethods": [
+        { "name": "Password", "displayName": "Password", "rule": "All" }
+      ],
+      "signinItems": [
+        { "name": "Back button", "visible": true, "rule": "None" },
+        { "name": "Languages", "visible": false, "rule": "None" },
+        { "name": "Logo", "visible": true, "rule": "None" },
+        { "name": "Signin methods", "visible": true, "rule": "None" },
+        { "name": "Username", "visible": true, "rule": "None" },
+        { "name": "Password", "visible": true, "rule": "None" },
+        { "name": "Agreement", "visible": false, "rule": "None" },
+        { "name": "Login button", "visible": true, "rule": "None" }
+      ]
+    }
+  ],
+  "users": [
+    { "owner": "dev-org", "name": "alice", "displayName": "Alice（企劃）", "password": "dev-password", "email": "alice@example.invalid", "type": "normal-user", "groups": ["dev-org/everyone", "dev-org/planning"] },
+    { "owner": "dev-org", "name": "bob", "displayName": "Bob（美術）", "password": "dev-password", "email": "bob@example.invalid", "type": "normal-user", "groups": ["dev-org/everyone", "dev-org/art"] },
+    { "owner": "dev-org", "name": "carol", "displayName": "Carol（企劃兼美術）", "password": "dev-password", "email": "carol@example.invalid", "type": "normal-user", "groups": ["dev-org/everyone", "dev-org/planning", "dev-org/art"] },
+    { "owner": "dev-org", "name": "dave", "displayName": "Dave（只有全體）", "password": "dev-password", "email": "dave@example.invalid", "type": "normal-user", "groups": ["dev-org/everyone"] }
+  ]
+}
