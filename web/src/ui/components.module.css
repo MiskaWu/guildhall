@@ -1,0 +1,23 @@
+.button { font: inherit; padding: 6px 14px; border-radius: var(--radius); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); cursor: pointer; text-decoration: none; display: inline-block; }
+.button:disabled { opacity: .55; cursor: not-allowed; }
+.primary { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+
+.field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.label { font-size: .85rem; color: var(--color-muted); }
+.input, .trigger { font: inherit; padding: 7px 10px; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface); color: inherit; width: 100%; text-align: left; }
+.input[data-invalid], .trigger[data-invalid] { border-color: var(--color-danger); }
+.hint { font-size: .8rem; color: var(--color-muted); }
+.error { font-size: .85rem; color: var(--color-danger); }
+
+.content { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: var(--space-1); z-index: 10; min-width: 160px; box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+.item { padding: 6px 10px; border-radius: 4px; cursor: pointer; display: flex; justify-content: space-between; gap: var(--space-3); }
+.item[data-highlighted] { background: color-mix(in srgb, var(--color-primary) 15%, transparent); }
+.item[data-state='checked'] { font-weight: 600; }
+
+.dropzone { border: 2px dashed var(--color-border); border-radius: var(--radius); padding: var(--space-6); text-align: center; color: var(--color-muted); cursor: pointer; background: var(--color-surface); }
+.dropzone[data-dragging] { border-color: var(--color-primary); color: var(--color-text); }
+.fileName { margin-top: var(--space-2); color: var(--color-text); font-weight: 600; }
+
+.badge { display: inline-block; font-size: .78rem; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--color-border); color: var(--color-muted); white-space: nowrap; }
+.badgeStrong { border-color: var(--color-primary); color: var(--color-primary); font-weight: 600; }
+.badgeWarn { border-color: var(--color-accent); color: var(--color-accent); }

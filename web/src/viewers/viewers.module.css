@@ -1,0 +1,2 @@
+.text { white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: .92rem; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: var(--space-4); margin: 0; }
+.download { background: var(--color-surface); border: 1px dashed var(--color-border); border-radius: var(--radius); padding: var(--space-6); text-align: center; }

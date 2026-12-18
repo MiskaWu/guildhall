@@ -1,0 +1,13 @@
+# web
+
+React、Vite、TypeScript 的前端。分層與依賴方向見 `docs/ADR-001.md`，由 ESLint 的 `no-restricted-imports` 把關。
+
+```bash
+corepack pnpm --dir web install
+corepack pnpm --dir web dev
+```
+
+- 資料來源由環境變數 `VITE_API_MODE` 選：`fake`（記憶體內的假資料）或 `real`。沒設時，`dev` 用 `fake`、`build` 用 `real`。
+- 接真後端：`VITE_API_MODE=real GUILDHALL_API=http://localhost:8080 corepack pnpm --dir web dev`，dev server 會把 `/api` 與 `/auth` 轉過去。
+- 檢查：`lint`、`typecheck`、`test`、`build`；整套由 `tools/checks/web.mjs` 在 `node tools/verify.mjs` 裡執行。
+- `src/core/target.test.mts` 用 Node 內建測試跑（`node --test`），Vitest 不收它。
