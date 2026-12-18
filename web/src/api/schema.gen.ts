@@ -365,6 +365,7 @@ export interface components {
     };
     parameters: {
         DocID: components["schemas"]["DocID"];
+        /** @description Version number from 1. Anything else answers 404, like a version that does not exist. */
         VersionN: number;
     };
     requestBodies: never;
@@ -452,13 +453,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Logged out */
+            /** @description Logged out, or there was no session */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            403: components["responses"]["Problem"];
         };
     };
     getBranding: {
@@ -558,6 +560,7 @@ export interface operations {
             header?: never;
             path: {
                 id: components["parameters"]["DocID"];
+                /** @description Version number from 1. Anything else answers 404, like a version that does not exist. */
                 n: components["parameters"]["VersionN"];
             };
             cookie?: never;
@@ -575,6 +578,7 @@ export interface operations {
             header?: never;
             path: {
                 id: components["parameters"]["DocID"];
+                /** @description Version number from 1. Anything else answers 404, like a version that does not exist. */
                 n: components["parameters"]["VersionN"];
             };
             cookie?: never;
@@ -625,6 +629,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Problem"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Problem"];
             503: components["responses"]["Busy"];
         };
     };
@@ -652,7 +657,7 @@ export interface operations {
                     sharedBy?: string;
                     /** Format: date */
                     sharedOn: string;
-                    /** Format: uri */
+                    /** @description Absolute http or https URL of the original post */
                     url?: string;
                 };
             };

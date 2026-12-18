@@ -40,13 +40,6 @@ func loadContract(t *testing.T) contract {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// /auth/login 的 next 參數用了前瞻斷言（(?!…)）：ECMA 與 JSON Schema 合法，但 Go 的 RE2 不支援。
-	// 這是已知的契約與 Go 工具不相容之處（見回報），此處只在記憶體中拿掉那一個 pattern，其餘 pattern 照驗。
-	for _, p := range doc.Paths.Map()["/auth/login"].Get.Parameters {
-		if p.Value.Name == "next" {
-			p.Value.Schema.Value.Pattern = ""
-		}
-	}
 	if err := doc.Validate(context.Background()); err != nil {
 		t.Fatalf("契約本身不合法: %v", err)
 	}
@@ -85,9 +78,7 @@ var crossCutting = map[int]bool{401: true, 403: true}
 
 // 已知的契約缺口：伺服器依錯誤表回的狀態碼，契約該操作沒列。api/ 由負責人持有，這裡只登記、不改契約。
 // 契約補上後這一列會變成多餘，測試會要求刪掉它（見 TestContractConformance 結尾）。
-var knownGaps = map[string]string{
-	"setAccess 422": "請求內容不合規格（缺 allowed 或型別錯）；契約 setAccess 沒列 422",
-}
+var knownGaps = map[string]string{}
 
 func (ct *contractTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t := ct.t

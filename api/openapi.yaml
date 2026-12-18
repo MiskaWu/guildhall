@@ -55,7 +55,7 @@ paths:
         - name: next
           in: query
           description: Same-origin path to return to after login. Anything else is ignored.
-          schema: { type: string, pattern: "^/(?![/\\\\])[^\\x00-\\x1f\\x7f\\\\]*$" }
+          schema: { type: string, pattern: "^/(?:[^/\\\\\\x00-\\x1f\\x7f][^\\x00-\\x1f\\x7f\\\\]*)?$" }
         - name: prompt
           in: query
           description: login forces the identity provider to ask for credentials again, to switch accounts. Other values are ignored.
@@ -80,7 +80,8 @@ paths:
       tags: [session]
       summary: End the server-side session and clear the cookie
       responses:
-        "204": { description: Logged out }
+        "204": { description: "Logged out, or there was no session" }
+        "403": { $ref: "#/components/responses/Problem" }
   /api/branding:
     get:
       operationId: getBranding
@@ -203,6 +204,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Busy" }
   /api/captures:
     post:
@@ -233,7 +235,7 @@ paths:
                 channel: { type: string, maxLength: 200 }
                 sharedBy: { type: string, maxLength: 200, description: Defaults to the uploader's name }
                 sharedOn: { type: string, format: date }
-                url: { type: string, format: uri, maxLength: 2000 }
+                url: { type: string, pattern: "^https?://", maxLength: 2000, description: "Absolute http or https URL of the original post" }
       responses:
         "201":
           description: Recorded
@@ -271,6 +273,7 @@ components:
       name: n
       in: path
       required: true
+      description: Version number from 1. Anything else answers 404, like a version that does not exist.
       schema: { type: integer, minimum: 1 }
   responses:
     Page:
