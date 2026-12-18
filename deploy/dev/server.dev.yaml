@@ -14,7 +14,8 @@ groups:
   - { id: dev-org/art, name: 美術組 }
   - { id: dev-org/guildhall-admins, name: "管理者（只管理，不屬於任何內容群組）" }
 web_dir: web/dist # 前端建置結果；沒建置時 / 回 404，API 照常運作
-seed: deploy/dev/seed/events.json # 開發用合成資料，灌進記憶體儲存；正式環境改設 database.url（兩者不能同時設）
+storage: memory # 只給本機開發：重啟後資料全部消失；公開網站必須用 postgres（database.url）
+seed: deploy/dev/seed/events.json # 開發用合成資料，灌進記憶體儲存；只能和 storage: memory 一起用
 
 # 品牌由部署設定決定；repo 內只放中性的預設。
 branding:

@@ -12,10 +12,12 @@ import (
 	"net/textproto"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"guildhall/internal/knowledge"
+	"guildhall/internal/store"
 )
 
 // ---- 測試用的小工具 ----
@@ -289,28 +291,23 @@ func TestRawDownloadHeaders(t *testing.T) {
 	if len(etag) != 66 || etag[0] != '"' || etag[65] != '"' {
 		t.Errorf("ETag 應是版本摘要加引號（64 個十六進位字元）: %q", etag)
 	}
-	// 條件請求：相同摘要回 304，沒有本文。
-	req, _ := http.NewRequest("GET", f.url+"/api/docs/"+rec.Doc+"/versions/1/raw", nil)
-	req.Header.Set("If-None-Match", etag)
-	r, err := alice.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Body.Close()
-	if r.StatusCode != http.StatusNotModified {
-		t.Errorf("If-None-Match 相符應 304，實際 %d", r.StatusCode)
-	}
-	// 沒權限的人帶了正確的 ETag 也不能得到 304（不洩漏「這個摘要存在」）。
-	bob := f.loggedIn(t, bobClaims)
-	req, _ = http.NewRequest("GET", f.url+"/api/docs/"+rec.Doc+"/versions/1/raw", nil) // 新的請求：cookie jar 會把 alice 的 cookie 寫進舊請求
-	req.Header.Set("If-None-Match", etag)
-	r, err = bob.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Body.Close()
-	if r.StatusCode != 404 {
-		t.Errorf("看不到的人應 404，實際 %d", r.StatusCode)
+	// 不做條件請求：原檔本來就是 no-store，契約也沒有 304。帶了 If-None-Match 也照常回 200 與完整內容。
+	for _, who := range []struct {
+		name string
+		c    *http.Client
+		want int
+	}{{"alice", alice, 200}, {"bob", f.loggedIn(t, bobClaims), 404}} {
+		req, _ := http.NewRequest("GET", f.url+"/api/docs/"+rec.Doc+"/versions/1/raw", nil) // 每次新的請求：cookie jar 會把前一人的 cookie 寫進舊請求
+		req.Header.Set("If-None-Match", etag)
+		r, err := who.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, r.Body)
+		r.Body.Close()
+		if r.StatusCode != who.want {
+			t.Errorf("%s 帶 If-None-Match 應 %d，實際 %d", who.name, who.want, r.StatusCode)
+		}
 	}
 }
 
@@ -500,10 +497,12 @@ func (l fakeLib) Raw(context.Context, knowledge.Viewer, string, int) (knowledge.
 // expectedStatus 是人工寫下的標準答案，和正式程式的 errorTable 各寫各的，兩邊不一致測試就紅。
 // 錯誤的種類取自 port.go 宣告的每一個 Err*，加上伺服器自己的 errTooLarge 與一個沒人認得的錯誤。
 var expectedStatus = map[string]map[op]int{
-	"ErrNotFound":  {opSearch: 404, opOpen: 404, opRaw: 404, opAccess: 404, opCapture: 404},
-	"ErrInvalid":   {opSearch: 400, opOpen: 400, opRaw: 400, opAccess: 422, opCapture: 422},
-	"ErrForbidden": {opSearch: 403, opOpen: 403, opRaw: 403, opAccess: 403, opCapture: 403},
-	"ErrConflict":  {opSearch: 503, opOpen: 503, opRaw: 503, opAccess: 503, opCapture: 503},
+	"ErrNotFound": {opSearch: 404, opOpen: 404, opRaw: 404, opAccess: 404, opCapture: 404},
+	"ErrInvalid":  {opSearch: 400, opOpen: 400, opRaw: 400, opAccess: 422, opCapture: 422},
+	// 讀取路由上「看不到」就是「不存在」：Forbidden 對外一律 404；讀取不會寫入，回 Conflict 是程式有誤，500。
+	"ErrForbidden": {opSearch: 404, opOpen: 404, opRaw: 404, opAccess: 403, opCapture: 403},
+	"ErrConflict":  {opSearch: 500, opOpen: 500, opRaw: 500, opAccess: 503, opCapture: 503},
+	"ErrTimeout":   {opSearch: 503, opOpen: 503, opRaw: 503, opAccess: 503, opCapture: 503},
 	"errTooLarge":  {opSearch: 413, opOpen: 413, opRaw: 413, opAccess: 413, opCapture: 413},
 	// ErrDenied 只會從來源的 Apply 出現；真的出現在 HTTP 路由就是程式有誤，當作 500。
 	"ErrDenied": {opSearch: 500, opOpen: 500, opRaw: 500, opAccess: 500, opCapture: 500},
@@ -512,7 +511,7 @@ var expectedStatus = map[string]map[op]int{
 
 var errorsByName = map[string]error{
 	"ErrNotFound": knowledge.ErrNotFound, "ErrInvalid": knowledge.ErrInvalid, "ErrForbidden": knowledge.ErrForbidden,
-	"ErrConflict": knowledge.ErrConflict, "errTooLarge": errTooLarge, "ErrDenied": knowledge.ErrDenied,
+	"ErrConflict": knowledge.ErrConflict, "ErrTimeout": store.ErrTimeout, "errTooLarge": errTooLarge, "ErrDenied": knowledge.ErrDenied,
 	"unknown": errors.New("connection to db-secret-host:5432 refused"),
 }
 
@@ -561,7 +560,7 @@ func TestErrorTableCoversEveryRouteAndErrorType(t *testing.T) {
 			}
 		}
 	}
-	for _, e := range []error{knowledge.ErrNotFound, knowledge.ErrInvalid, knowledge.ErrForbidden, knowledge.ErrConflict, errTooLarge} {
+	for _, e := range []error{knowledge.ErrNotFound, knowledge.ErrInvalid, knowledge.ErrForbidden, knowledge.ErrConflict, store.ErrTimeout, errTooLarge} {
 		if !seen[e] {
 			t.Errorf("對照表漏了 %v", e)
 		}
@@ -603,10 +602,22 @@ func TestErrorTableCoversEveryRouteAndErrorType(t *testing.T) {
 				if p.Detail != "" {
 					t.Errorf("%s 的 404 說明應留白（所有 404 長得一樣）: %q", route.Pattern, p.Detail)
 				}
-			case "ErrConflict":
-				if resp.Header.Get("Retry-After") == "" {
-					t.Errorf("%s 的 503 要有 Retry-After", route.Pattern)
+			case "ErrForbidden":
+				if want == 404 && (p.Detail != "" || resp.Header.Get("Retry-After") != "") {
+					t.Errorf("%s 讀取路由的 Forbidden 對外必須和不存在完全相同: %q", route.Pattern, p.Detail)
 				}
+			}
+			if want == 503 && resp.Header.Get("Retry-After") == "" {
+				t.Errorf("%s × %s 的 503 要有 Retry-After", route.Pattern, name)
+			}
+			if want != 503 && resp.Header.Get("Retry-After") != "" {
+				t.Errorf("%s × %s 不是 503，卻帶了 Retry-After", route.Pattern, name)
+			}
+			// 領域層在讀取路由上根本不該回 Forbidden 或 Conflict：照表回應之後，還要記成程式錯誤，不能因為回 404 就悄悄吞掉。
+			isReadBug := (name == "ErrForbidden" || name == "ErrConflict") && slices.Contains(readOps, route.Op)
+			logged := strings.Contains(f.logbuf.String(), fmt.Sprintf(`op=%s method=%s path=%s status=%d bug=true`, route.Op, method, strings.SplitN(path, "?", 2)[0], want))
+			if isReadBug && !logged {
+				t.Errorf("%s × %s：讀取路由出現不該有的錯誤，沒有記成程式錯誤", route.Pattern, name)
 			}
 		}
 	}

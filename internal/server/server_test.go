@@ -217,11 +217,12 @@ func TestEveryRouteDeclaresAccessAndIsEnforced(t *testing.T) {
 
 func TestUnknownApiPathsRequireLoginToo(t *testing.T) {
 	f := newFixture(t)
-	for _, p := range []string{"/api", "/api/", "/api/knowledge/search", "/api/shares/1/revoke", "/api/../api/x"} {
+	for _, p := range []string{"/api", "/api/", "/api/knowledge/search", "/api/shares/1/revoke", "/api/../api/x", "/api/./x", "/api//x", "/./api/x"} {
 		for _, m := range []string{"GET", "POST", "DELETE"} {
+			// 一律是 401：不是 404（洩漏路徑存在與否）、不是 307（轉址的目的地可以拿來探路）。
 			resp, _ := f.get(t, anon(), m, p)
-			if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotFound {
-				t.Errorf("%s %s 沒登入卻回 %d（不該洩漏路徑是否存在）", m, p, resp.StatusCode)
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%s %s 沒登入應回 401，實際 %d（Location=%q）", m, p, resp.StatusCode, resp.Header.Get("Location"))
 			}
 		}
 	}
@@ -366,9 +367,10 @@ func TestRequestLogOmitsQueryString(t *testing.T) {
 
 func TestConfigParsing(t *testing.T) {
 	c, err := ParseConfig([]byte(`
-public_url: http://App.test:8080
+public_url: http://LocalHost:8080
+storage: memory
 auth:
-  issuer: http://idp
+  issuer: http://localhost:9000
   session_ttl: 90m
 branding:
   name: X
@@ -376,25 +378,25 @@ branding:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Auth.RedirectURL != "http://app.test:8080/auth/callback" {
+	if c.Auth.RedirectURL != "http://localhost:8080/auth/callback" {
 		t.Fatalf("回呼網址應由 public_url 推出: %q", c.Auth.RedirectURL)
 	}
 	if c.Listen != ":8080" || c.WebDir != "web/dist" || c.Auth.SessionTTL != 90*time.Minute || c.Branding.Name != "X" {
 		t.Fatalf("預設值或解析不對: %+v", c)
 	}
-	d, _ := ParseConfig([]byte("listen: ':9'\npublic_url: http://x\n"))
+	d, _ := ParseConfig([]byte("listen: ':9'\npublic_url: http://localhost\nstorage: memory\n"))
 	if d.Branding.Name != "Guildhall" {
 		t.Fatalf("品牌名稱預設應是中性的 Guildhall，實際 %q", d.Branding.Name)
 	}
-	if _, err := ParseConfig([]byte("listn: ':9'\npublic_url: http://x\n")); err == nil {
+	if _, err := ParseConfig([]byte("listn: ':9'\npublic_url: http://localhost\nstorage: memory\n")); err == nil {
 		t.Fatal("打錯欄位名稱應報錯")
 	}
 	// https 的網站 cookie 一定要帶 Secure；明寫 false 就是設定錯誤，直接拒絕啟動。
-	if _, err := ParseConfig([]byte("public_url: https://app.test\nauth: {cookie_secure: false}\n")); err == nil {
+	if _, err := ParseConfig([]byte(publicYAML("https://app.test") + "auth: {cookie_secure: false}\n")); err == nil {
 		t.Fatal("public_url 是 https 卻寫 cookie_secure: false，應拒絕")
 	}
 	for _, bad := range []string{"", "app.test", "ftp://app.test", "http://"} {
-		if _, err := ParseConfig([]byte("public_url: " + strconv.Quote(bad) + "\n")); err == nil {
+		if _, err := ParseConfig([]byte("storage: memory\npublic_url: " + strconv.Quote(bad) + "\n")); err == nil {
 			t.Fatalf("public_url=%q 應報錯", bad)
 		}
 	}
@@ -528,11 +530,11 @@ func TestCookieSecureFollowsPublicURL(t *testing.T) {
 		yaml   string
 		secure bool
 	}{
-		{"public_url: http://localhost:8080\n", false},
-		{"public_url: https://wiki.example\n", true},
-		{"public_url: https://wiki.example\nauth: {cookie_secure: true}\n", true},
-		{"public_url: http://localhost:8080\nauth: {cookie_secure: true}\n", true},
-		{"public_url: http://localhost:8080\nauth: {cookie_secure: false}\n", false},
+		{localYAML("http://localhost:8080"), false},
+		{publicYAML("https://wiki.example"), true},
+		{publicYAML("https://wiki.example") + "auth: {cookie_secure: true}\n", true},
+		{localYAML("http://localhost:8080") + "auth: {cookie_secure: true}\n", true},
+		{localYAML("http://localhost:8080") + "auth: {cookie_secure: false}\n", false},
 	} {
 		c, err := ParseConfig([]byte(tc.yaml))
 		if err != nil || c.Auth.Secure != tc.secure {
@@ -542,7 +544,7 @@ func TestCookieSecureFollowsPublicURL(t *testing.T) {
 }
 
 func TestConfigGroupNames(t *testing.T) {
-	c, err := ParseConfig([]byte("public_url: http://x\ngroups:\n  - {id: dev/a, name: 甲組}\n  - {id: dev/b, name: 乙組}\n"))
+	c, err := ParseConfig([]byte(localYAML("http://localhost") + "groups:\n  - {id: dev/a, name: 甲組}\n  - {id: dev/b, name: 乙組}\n"))
 	if err != nil || !reflect.DeepEqual(c.Groups, []GroupName{{"dev/a", "甲組"}, {"dev/b", "乙組"}}) {
 		t.Fatalf("groups 解析: %+v %v", c.Groups, err)
 	}
@@ -552,8 +554,14 @@ func TestConfigGroupNames(t *testing.T) {
 		"id 重複":  "groups: [{id: a, name: 甲}, {id: a, name: 乙}]",
 		"打錯欄位":   "groups: [{id: a, nmae: 甲}]",
 	} {
-		if _, err := ParseConfig([]byte("public_url: http://x\n" + yaml + "\n")); err == nil {
+		if _, err := ParseConfig([]byte(localYAML("http://localhost") + yaml + "\n")); err == nil {
 			t.Errorf("%s：應報錯", name)
 		}
 	}
+}
+
+// 設定的最小可用寫法：本機開發（記憶體）與公開網站（資料庫）。其餘規則的反例都從這兩個開始改一處。
+func localYAML(publicURL string) string { return "public_url: " + publicURL + "\nstorage: memory\n" }
+func publicYAML(publicURL string) string {
+	return "public_url: " + publicURL + "\nstorage: postgres\ndatabase: {url: 'postgres://u@h/db'}\n"
 }

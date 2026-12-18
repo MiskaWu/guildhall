@@ -4,8 +4,10 @@ package server
 import (
 	"bytes"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -27,11 +29,24 @@ type Config struct {
 	Groups   []GroupName `yaml:"groups"`
 	Branding Branding    `yaml:"branding"`
 	Auth     auth.Config `yaml:"auth"`
-	Database Database    `yaml:"database"`
+	// Storage 一定要明寫：memory（重啟後資料全部消失，只給本機開發與測試）或 postgres（要設 database.url）。
+	// 公開網站（public_url 不是本機）只准 postgres。
+	Storage  string   `yaml:"storage"`
+	Database Database `yaml:"database"`
 	// Seed 是一個來源事件的 JSON 檔（格式同 testdata/demo.json），啟動時用 Apply 套用到記憶體儲存。
-	// 只給開發與端對端測試用；與 database.url 同時設定會拒絕啟動。
+	// 只給開發與端對端測試用；只能和 storage: memory 一起用。
 	Seed string `yaml:"seed"`
 }
+
+// 儲存的兩種選擇。
+const (
+	StorageMemory   = "memory"
+	StoragePostgres = "postgres"
+)
+
+// knownDevClientSecrets 是 repo 裡公開的開發用 client secret（deploy/dev 的設定與 cmd/devidp 的預設）。
+// 它出現在任何公開網站的設定裡都是錯的；測試會確認這份清單涵蓋 devidp 的預設值。
+var knownDevClientSecrets = []string{"dev-only-client-secret-not-a-real-secret"}
 
 // GroupName 是一個群組的 ID（身分提供者發的值）與給人看的名稱。
 type GroupName struct {
@@ -39,7 +54,7 @@ type GroupName struct {
 	Name string `yaml:"name"`
 }
 
-// Database 設定儲存。沒有 url 時用記憶體儲存，重啟後資料全部消失。
+// Database 是 storage: postgres 時的連線設定。
 type Database struct {
 	URL string `yaml:"url"`
 }
@@ -77,8 +92,12 @@ func ParseConfig(raw []byte) (Config, error) {
 	if c.Branding.Name == "" {
 		c.Branding.Name = "Guildhall"
 	}
-	if c.Database.URL != "" && c.Seed != "" {
-		return Config{}, fmt.Errorf("database.url 與 seed 不能同時設定：seed 只給記憶體儲存的開發與測試用，絕不能灌進正式資料庫")
+	origin, local, err := publicOrigin(c.PublicURL)
+	if err != nil {
+		return Config{}, fmt.Errorf("設定 public_url: %w", err)
+	}
+	if err := c.checkStorage(local); err != nil {
+		return Config{}, err
 	}
 	seen := map[string]bool{}
 	for i, g := range c.Groups {
@@ -90,9 +109,8 @@ func ParseConfig(raw []byte) (Config, error) {
 		}
 		seen[g.ID] = true
 	}
-	origin, err := OriginOf(c.PublicURL)
-	if err != nil {
-		return Config{}, fmt.Errorf("設定 public_url: %w", err)
+	if err := c.checkAuth(local); err != nil {
+		return Config{}, err
 	}
 	if c.Auth.RedirectURL == "" {
 		c.Auth.RedirectURL = origin + "/auth/callback"
@@ -111,11 +129,124 @@ func ParseConfig(raw []byte) (Config, error) {
 	return c, nil
 }
 
-// OriginOf 從公開網址取出 Origin 標頭會長的樣子（scheme://host[:port]）。
-func OriginOf(publicURL string) (string, error) {
-	u, err := url.Parse(publicURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", fmt.Errorf("必須是 http(s)://主機[:埠] 形式，實際為 %q", publicURL)
+// checkStorage 檢查儲存選擇：明寫、與 database.url、seed 搭得起來，公開網站不准用記憶體。
+func (c Config) checkStorage(local bool) error {
+	switch c.Storage {
+	case StorageMemory:
+		if c.Database.URL != "" {
+			return fmt.Errorf("storage 是 memory，卻設了 database.url：要用資料庫就寫 storage: postgres，要用記憶體就拿掉 database.url")
+		}
+		if !local {
+			return fmt.Errorf("public_url 不是本機，storage 不能是 memory：記憶體儲存重啟後資料全部消失，請用 storage: postgres 並設 database.url")
+		}
+	case StoragePostgres:
+		if c.Database.URL == "" {
+			return fmt.Errorf("storage 是 postgres，必須設 database.url")
+		}
+		if c.Seed != "" {
+			return fmt.Errorf("storage 是 postgres 時不能設 seed：seed 只給記憶體儲存的開發與測試用，絕不能灌進正式資料庫")
+		}
+	case "":
+		return fmt.Errorf("必須明寫 storage: memory 或 storage: postgres（沒寫時默默用記憶體，重啟後資料全沒）")
+	default:
+		return fmt.Errorf("storage 只能是 memory 或 postgres，實際為 %q", c.Storage)
 	}
-	return u.Scheme + "://" + strings.ToLower(u.Host), nil
+	return nil
+}
+
+// resolveSecret 把 client secret 從三種來源（設定檔本身、環境變數、檔案）擇一讀出來。
+func (c *Config) resolveSecret() (inline bool, err error) {
+	a := &c.Auth
+	n := 0
+	for _, set := range []bool{a.ClientSecret != "", a.ClientSecretEnv != "", a.ClientSecretFile != ""} {
+		if set {
+			n++
+		}
+	}
+	if n > 1 {
+		return false, fmt.Errorf("auth.client_secret、client_secret_env、client_secret_file 只能設一個")
+	}
+	switch {
+	case a.ClientSecretEnv != "":
+		v, ok := os.LookupEnv(a.ClientSecretEnv)
+		if !ok || strings.TrimSpace(v) == "" {
+			return false, fmt.Errorf("auth.client_secret_env 指的環境變數 %s 沒有設或是空的", a.ClientSecretEnv)
+		}
+		a.ClientSecret = strings.TrimSpace(v)
+	case a.ClientSecretFile != "":
+		raw, err := os.ReadFile(a.ClientSecretFile)
+		if err != nil {
+			return false, fmt.Errorf("讀不到 auth.client_secret_file: %w", err)
+		}
+		if strings.TrimSpace(string(raw)) == "" {
+			return false, fmt.Errorf("auth.client_secret_file %s 是空的", a.ClientSecretFile)
+		}
+		a.ClientSecret = strings.TrimSpace(string(raw))
+	default:
+		return a.ClientSecret != "", nil
+	}
+	return false, nil
+}
+
+// checkAuth 檢查登入設定中「設錯了也能啟動、卻不安全」的部分；必填欄位由 auth.Config.Validate 管。
+func (c *Config) checkAuth(local bool) error {
+	inline, err := c.resolveSecret()
+	if err != nil {
+		return err
+	}
+	if !local {
+		if inline {
+			return fmt.Errorf("public_url 不是本機時，client secret 不能寫在設定檔裡：改用 auth.client_secret_env 或 auth.client_secret_file")
+		}
+		if slices.Contains(knownDevClientSecrets, c.Auth.ClientSecret) {
+			return fmt.Errorf("auth 的 client secret 是 repo 裡公開的開發用值，不能用在公開網站")
+		}
+	}
+	if c.Auth.Issuer != "" {
+		u, err := url.Parse(c.Auth.Issuer)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return fmt.Errorf("auth.issuer 必須是 http(s) 網址，實際為 %q", c.Auth.Issuer)
+		}
+		if u.Scheme != "https" && !isLocalHost(u.Hostname()) {
+			return fmt.Errorf("auth.issuer 不是本機，必須用 https（實際為 %q）：http 的登入服務會讓授權碼與 token 明文經過網路", c.Auth.Issuer)
+		}
+	}
+	return c.Auth.CheckLoginStateKey()
+}
+
+// isLocalHost 判斷主機名稱是不是本機：localhost 或迴路位址。
+func isLocalHost(host string) bool {
+	host = strings.ToLower(host) // 主機名稱不分大小寫
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+// publicOrigin 嚴格解析 public_url：只收 scheme://主機[:非預設埠]，不准有路徑、查詢、片段與帳密。
+// 瀏覽器送的 Origin 不會帶預設埠，也不會帶路徑；寫成那樣只會讓所有寫入都被當成跨站而拒絕。
+// 公開網站（主機不是本機）還必須是 https。回傳 Origin 的樣子與是不是本機。
+func publicOrigin(publicURL string) (origin string, local bool, err error) {
+	u, perr := url.Parse(publicURL)
+	if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", false, fmt.Errorf("必須是 http(s)://主機[:埠] 形式，實際為 %q", publicURL)
+	}
+	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return "", false, fmt.Errorf("只能是 scheme://主機[:埠]，不能有路徑、查詢、片段或帳密（實際為 %q）；網站必須掛在根路徑", publicURL)
+	}
+	if p := u.Port(); (u.Scheme == "https" && p == "443") || (u.Scheme == "http" && p == "80") {
+		return "", false, fmt.Errorf("不要寫預設埠 :%s（瀏覽器的 Origin 不帶預設埠，寫了所有寫入都會被拒絕）：%q", p, publicURL)
+	}
+	local = isLocalHost(u.Hostname())
+	if !local && u.Scheme != "https" {
+		return "", false, fmt.Errorf("不是本機的網站必須用 https（實際為 %q）", publicURL)
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Host), local, nil
+}
+
+// OriginOf 從公開網址取出 Origin 標頭會長的樣子（scheme://host[:port]）。規則同 publicOrigin。
+func OriginOf(publicURL string) (string, error) {
+	origin, _, err := publicOrigin(publicURL)
+	return origin, err
 }

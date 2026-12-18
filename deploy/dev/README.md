@@ -40,7 +40,7 @@ Casdoor 只綁 `127.0.0.1:8000`（要換埠：`CASDOOR_PORT=8001`，並把 `serv
 升星規則（企劃組，兩個版本）、配色參考（美術組）、新人手冊（全體）。alice 看得到升星規則與手冊，bob 看得到配色與手冊。
 記憶體儲存重啟就清空，所以每次啟動資料都是同一份乾淨的起點。
 
-- 要接真的資料庫：設 `database.url`（PostgreSQL），啟動時會自動建表。**`database.url` 與 `seed` 不能同時設，同時設會拒絕啟動**；種子資料只給開發與端對端測試用。
+- **`storage` 必須明寫**：`memory`（記憶體，重啟就沒了，只給開發；可搭 `seed`）或 `postgres`（要設 `database.url`，啟動時自動建表，不准設 `seed`）。沒寫、寫錯、或和 `database.url`／`seed` 搭錯都拒絕啟動，不會默默退回記憶體。
 - 想換成自己的資料：複製 `deploy/dev/seed/` 改檔案，格式與 `testdata/demo.json` 相同（先 `grant`，再一筆一筆 `capture`；群組要寫成 Casdoor 發出的值，例如 `dev-org/planning`）。
 - 上傳、撤下都在記憶體裡，重啟後消失。
 - **來源只收固定清單** `discord`、`nas`、`drive`、`other`（契約的 `Source`）：上傳不在清單裡回 422，搜尋時回 400；seed 檔裡的來源也要在清單內（測試會檢查）。
@@ -123,6 +123,16 @@ Casdoor 的 ID token 用 `groups` claim 放群組，值是 `<組織>/<群組名>
 
 Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`，密碼 `123`（Casdoor 內建預設，僅限本機）。
 
+## 設定的啟動規則（給部署的人）
+
+設定有錯或缺值會直接拒絕啟動，每一條都有反例測試。非本機（不是 localhost、127.0.0.1、::1）的網站另外有更嚴的要求：
+
+- `public_url` 只能是 `https://主機` 或 `https://主機:非預設埠`：不能帶路徑、結尾斜線、查詢、帳密，也不能寫 `:443`；不是本機的網址不能用 http。
+- `storage` 不能是 `memory`（重啟資料全沒），要用 `postgres`。
+- `auth.issuer` 不是本機就必須是 https。
+- `auth.login_state_key` 有設的話至少 32 個位元組（例如 `openssl rand -base64 32`）；不設就每次啟動隨機產生。
+- `client_secret` 不准寫在設定檔，也不准用本專案公開的開發用值；改用 `auth.client_secret_env`（環境變數名稱）或 `auth.client_secret_file`（檔案路徑，內容去掉頭尾空白）。三種來源只能設一個。本機開發可以照舊寫在設定檔。
+
 ## 疑難排解
 
 - 回呼出現「登入失敗」：看 server 的紀錄，原因在 `reason` 欄位（登入用 cookie 無效或過期、nonce 不符、token 驗證失敗、提供者沒發 refresh token 等）。
@@ -130,5 +140,5 @@ Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`�
 - 重啟 server 後被登出：工作階段放在記憶體，重啟就沒了，這是預期的。
 - 登出後再登入又自動進去同一個帳號：這是 Casdoor 自己的單一登入還在。要換帳號，先到 Casdoor 管理介面登出，或把登入網址加 `?prompt=login`（server 會轉送給 Casdoor；Casdoor 是否照辦還沒實測）。
 - `StartLdapServer() failed ... permission denied`：Casdoor 想開 389 埠被 rootless 擋下，與登入無關，可忽略。
-- 啟動就失敗並說 `database.url 與 seed 不能同時設定`：兩者只能選一個，開發用 seed，正式用 `database.url`。
+- 啟動就失敗並說 `storage` 的事：照訊息改。開發用 `storage: memory` 加 `seed`，正式用 `storage: postgres` 加 `database.url`。
 - 上傳回 413：檔案超過 8 MiB；回 503 並帶 `Retry-After`：同一份文件同時有太多人寫入，稍後重試。

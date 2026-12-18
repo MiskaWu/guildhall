@@ -586,10 +586,10 @@ func TestLoginCookieFromAnotherInstanceIsRejected(t *testing.T) {
 
 func TestSharedLoginStateKeyLetsAnotherInstanceFinishTheLogin(t *testing.T) {
 	// 設了 login_state_key 的多個實例：登入從一台開始、回呼落在另一台也能完成。
-	e := newEnv(t, func(c *auth.Config) { c.LoginStateKey = "shared-test-key" })
+	e := newEnv(t, func(c *auth.Config) { c.LoginStateKey = "shared-test-key-0123456789-abcdefghij" })
 	cfg := auth.Config{
 		Issuer: e.idp.URL, ClientID: clientID, ClientSecret: clientSecret,
-		RedirectURL: e.app.URL + "/auth/callback", LoginStateKey: "shared-test-key",
+		RedirectURL: e.app.URL + "/auth/callback", LoginStateKey: "shared-test-key-0123456789-abcdefghij",
 	}
 	store2 := auth.NewMemoryStore()
 	svc2, err := auth.New(cfg, store2)

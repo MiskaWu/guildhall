@@ -10,14 +10,18 @@ import (
 
 // Config 是 OIDC 登入的設定，對應設定檔的 auth 區塊。
 type Config struct {
-	Issuer       string   `yaml:"issuer"`
-	ClientID     string   `yaml:"client_id"`
-	ClientSecret string   `yaml:"client_secret"`
-	RedirectURL  string   `yaml:"redirect_url"`
-	Scopes       []string `yaml:"scopes"`
-	GroupsClaim  string   `yaml:"groups_claim"`
-	NameClaim    string   `yaml:"name_claim"`
-	CookieName   string   `yaml:"cookie_name"`
+	Issuer       string `yaml:"issuer"`
+	ClientID     string `yaml:"client_id"`
+	ClientSecret string `yaml:"client_secret"`
+	// ClientSecretEnv 與 ClientSecretFile 是 client secret 的另外兩種來源：環境變數名稱、檔案路徑（內容去掉頭尾空白）。
+	// 三者只能擇一；server 解析設定時把讀到的值填進 ClientSecret。公開網站只准用這兩種，不准把 secret 寫進設定檔。
+	ClientSecretEnv  string   `yaml:"client_secret_env"`
+	ClientSecretFile string   `yaml:"client_secret_file"`
+	RedirectURL      string   `yaml:"redirect_url"`
+	Scopes           []string `yaml:"scopes"`
+	GroupsClaim      string   `yaml:"groups_claim"`
+	NameClaim        string   `yaml:"name_claim"`
+	CookieName       string   `yaml:"cookie_name"`
 
 	// CookieSecure 是設定檔裡的 cookie_secure。沒寫時由 public_url 的 scheme 決定；
 	// 網站是 https 卻寫 false 會被 server 設定檢查拒絕。
@@ -31,9 +35,12 @@ type Config struct {
 	// 被移出群組或停權的人，最遲這麼久之後就看不到東西了。
 	ClaimsMaxAge time.Duration `yaml:"claims_max_age"`
 	// LoginStateKey 用來加密「等待完成的登入」cookie。沒設就在啟動時隨機產生
-	// （重啟時進行中的登入會作廢；多個實例要共用同一個值）。
+	// （重啟時進行中的登入會作廢；多個實例要共用同一個值）。設了就至少要 MinLoginStateKey 個位元組。
 	LoginStateKey string `yaml:"login_state_key"`
 }
+
+// MinLoginStateKey 是 login_state_key 的最短長度（位元組）：它是加密 cookie 的金鑰來源，太短等於沒有。
+const MinLoginStateKey = 32
 
 // WithDefaults 補上沒填的欄位。
 func (c Config) WithDefaults() Config {
@@ -71,8 +78,19 @@ func (c Config) Validate() error {
 			return fmt.Errorf("設定缺少 %s", name)
 		}
 	}
+	if err := c.CheckLoginStateKey(); err != nil {
+		return err
+	}
 	if c.ClaimsMaxAge > c.SessionTTL {
 		return fmt.Errorf("auth.claims_max_age (%s) 不能大於 auth.session_ttl (%s)", c.ClaimsMaxAge, c.SessionTTL)
+	}
+	return nil
+}
+
+// CheckLoginStateKey 拒絕太短的 login_state_key（沒設是合法的：啟動時隨機產生）。
+func (c Config) CheckLoginStateKey() error {
+	if c.LoginStateKey != "" && len(c.LoginStateKey) < MinLoginStateKey {
+		return fmt.Errorf("auth.login_state_key 太短（%d 個位元組），至少要 %d 個；請用隨機產生的值，例如 openssl rand -base64 32", len(c.LoginStateKey), MinLoginStateKey)
 	}
 	return nil
 }

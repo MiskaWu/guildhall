@@ -37,6 +37,9 @@ type Server struct {
 	names   map[string]string // 群組 ID → 顯示名稱，來自設定
 	mux     *http.ServeMux
 	routes  []Route
+	// apiFallback 是「/api 底下沒有對應路由」的處理：沒登入 401、登入後 404。
+	// 路徑不乾淨（/api、/api/../x）時 ServeMux 會先轉址，所以 apiEdge 直接交給它，不讓轉址洩漏任何事。
+	apiFallback http.Handler
 }
 
 func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, logger *slog.Logger) *Server {
@@ -62,7 +65,7 @@ func (s *Server) register() {
 	s.handle("GET /api/me", Authenticated, s.me)
 	s.registerKnowledge()
 	// 沒有對應的 /api 路徑回 problem+json 404，不要落到前端頁面。
-	s.handle("/api/", Authenticated, notFound)
+	s.apiFallback = s.handleOp("/api/", Authenticated, "", notFound)
 
 	s.handle("GET /auth/login", Public, s.auth.Login)
 	s.handle("GET /auth/callback", Public, s.auth.Callback)
@@ -77,22 +80,24 @@ func (s *Server) handle(pattern string, access Access, h http.HandlerFunc) {
 	s.handleOp(pattern, access, "", h)
 }
 
-func (s *Server) handleOp(pattern string, access Access, o op, h http.HandlerFunc) {
+func (s *Server) handleOp(pattern string, access Access, o op, h http.HandlerFunc) http.Handler {
 	// 順序：先認身分，沒登入的 /api 一律 401、不透露其他事；再查 Origin；最後才進處理函式。
 	var handler http.Handler = sameOrigin(s.origin, h)
 	if access == Authenticated {
 		handler = requireViewer(handler)
 	}
-	s.mux.Handle(pattern, s.auth.Identify(handler))
+	handler = s.auth.Identify(handler)
+	s.mux.Handle(pattern, handler)
 	s.routes = append(s.routes, Route{Pattern: pattern, Access: access, Op: o})
+	return handler
 }
 
 // Routes 回傳所有已註冊的路由。
 func (s *Server) Routes() []Route { return append([]Route(nil), s.routes...) }
 
-// Handler 是完整的 handler：復原 panic、請求紀錄、再進路由。
+// Handler 是完整的 handler：復原 panic、請求紀錄、安全標頭、/api 的入口檢查，再進路由。
 func (s *Server) Handler() http.Handler {
-	return recoverPanics(s.logger, logRequests(s.logger, securityHeaders(s.mux)))
+	return recoverPanics(s.logger, logRequests(s.logger, securityHeaders(s.apiEdge(s.mux))))
 }
 
 func requireViewer(next http.Handler) http.Handler {

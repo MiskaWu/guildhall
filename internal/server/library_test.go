@@ -18,25 +18,42 @@ func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 }
 
-func TestConfigRejectsDatabaseAndSeedTogether(t *testing.T) {
-	yaml := "public_url: http://x\n"
-	if _, err := ParseConfig([]byte(yaml + "database: {url: 'postgres://u@h/db'}\n")); err != nil {
-		t.Fatalf("只設 database.url 應可: %v", err)
-	}
-	if _, err := ParseConfig([]byte(yaml + "seed: ../../testdata/demo.json\n")); err != nil {
-		t.Fatalf("只設 seed 應可: %v", err)
-	}
-	if _, err := ParseConfig([]byte(yaml + "database: {url: 'postgres://u@h/db'}\nseed: x.json\n")); err == nil {
-		t.Fatal("database.url 與 seed 同時設定應拒絕啟動")
+func TestConfigStorageAndSeedCombinations(t *testing.T) {
+	base := "public_url: http://localhost:8080\n"
+	for name, tc := range map[string]struct {
+		yaml string
+		ok   bool
+	}{
+		"memory":          {"storage: memory\n", true},
+		"memory 加 seed":   {"storage: memory\nseed: ../../testdata/demo.json\n", true},
+		"postgres 加連線":    {"storage: postgres\ndatabase: {url: 'postgres://u@h/db'}\n", true},
+		"沒寫 storage":      {"", false},
+		"沒寫 storage 但有連線": {"database: {url: 'postgres://u@h/db'}\n", false},
+		"storage 打錯":      {"storage: mem\n", false},
+		"memory 卻設連線":     {"storage: memory\ndatabase: {url: 'postgres://u@h/db'}\n", false},
+		"postgres 沒連線":    {"storage: postgres\n", false},
+		"postgres 加 seed": {"storage: postgres\ndatabase: {url: 'postgres://u@h/db'}\nseed: x.json\n", false},
+	} {
+		_, err := ParseConfig([]byte(base + tc.yaml))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s：ok=%v，錯誤 %v", name, tc.ok, err)
+		}
 	}
 	// OpenLibrary 自己也擋：不靠 ParseConfig 的單一道防線。
-	if _, _, err := OpenLibrary(context.Background(), Config{Database: Database{URL: "postgres://u@h/db"}, Seed: "x.json"}, quietLogger()); err == nil {
-		t.Fatal("OpenLibrary 收到兩者都設應報錯")
+	for name, cfg := range map[string]Config{
+		"沒寫 storage":      {},
+		"postgres 加 seed": {Storage: StoragePostgres, Database: Database{URL: "postgres://u@h/db"}, Seed: "x.json"},
+		"memory 卻設連線":     {Storage: StorageMemory, Database: Database{URL: "postgres://u@h/db"}},
+		"postgres 沒連線":    {Storage: StoragePostgres},
+	} {
+		if _, _, err := OpenLibrary(context.Background(), cfg, quietLogger()); err == nil {
+			t.Errorf("OpenLibrary：%s 應報錯", name)
+		}
 	}
 }
 
 func TestApplySeedLoadsDemoEvents(t *testing.T) {
-	lib, closeFn, err := OpenLibrary(context.Background(), Config{Seed: "../../testdata/demo.json"}, quietLogger())
+	lib, closeFn, err := OpenLibrary(context.Background(), Config{Storage: StorageMemory, Seed: "../../testdata/demo.json"}, quietLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +121,7 @@ func TestApplySeedRejectsBadFiles(t *testing.T) {
 
 func TestOpenLibraryDatabaseErrorDoesNotLeakPassword(t *testing.T) {
 	// 埠 1 連不上，一定失敗；密碼不可出現在錯誤訊息裡。
-	_, _, err := OpenLibrary(context.Background(), Config{Database: Database{URL: "postgres://guild:s3cret-pw@127.0.0.1:1/db?sslmode=disable&connect_timeout=2"}}, quietLogger())
+	_, _, err := OpenLibrary(context.Background(), Config{Storage: StoragePostgres, Database: Database{URL: "postgres://guild:s3cret-pw@127.0.0.1:1/db?sslmode=disable&connect_timeout=2"}}, quietLogger())
 	if err == nil {
 		t.Fatal("連不上的資料庫應報錯")
 	}

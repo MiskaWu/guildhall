@@ -15,14 +15,15 @@ import (
 	"guildhall/internal/store"
 )
 
-// OpenLibrary 依設定選儲存並回傳領域的 Library。規則全在 knowledge.NewLibrary 裡，這裡只決定放哪裡：
-// 有 database.url 就用 PostgreSQL（啟動時跑 migration）；沒有就用記憶體，並可用 seed 灌開發資料。
-// 回傳的函式釋放儲存（關閉連線池）。
+// OpenLibrary 依設定的 storage 選儲存並回傳領域的 Library。規則全在 knowledge.NewLibrary 裡，這裡只決定放哪裡：
+// postgres 用 database.url（啟動時跑 migration）；memory 用記憶體，並可用 seed 灌開發資料。
+// 回傳的函式釋放儲存（關閉連線池）。設定的組合是否合法由 ParseConfig 把關，這裡對沒經過它的 Config 再擋一次。
 func OpenLibrary(ctx context.Context, cfg Config, logger *slog.Logger) (knowledge.Library, func(), error) {
-	if cfg.Database.URL != "" && cfg.Seed != "" {
-		return nil, nil, errors.New("database.url 與 seed 不能同時設定")
-	}
-	if cfg.Database.URL != "" {
+	switch cfg.Storage {
+	case StoragePostgres:
+		if cfg.Database.URL == "" || cfg.Seed != "" {
+			return nil, nil, errors.New("storage: postgres 必須設 database.url，而且不能設 seed")
+		}
 		repo, err := store.Open(ctx, cfg.Database.URL)
 		if err != nil {
 			// 錯誤訊息不含連線字串，免得密碼進紀錄。
@@ -30,9 +31,15 @@ func OpenLibrary(ctx context.Context, cfg Config, logger *slog.Logger) (knowledg
 		}
 		logger.Info("儲存：PostgreSQL")
 		return knowledge.NewLibrary(repo), repo.Close, nil
+	case StorageMemory:
+		if cfg.Database.URL != "" {
+			return nil, nil, errors.New("storage: memory 不能設 database.url")
+		}
+	default:
+		return nil, nil, fmt.Errorf("storage 必須是 %s 或 %s，實際為 %q", StorageMemory, StoragePostgres, cfg.Storage)
 	}
 	lib := knowledge.NewLibrary(knowledge.NewMemoryRepository())
-	logger.Warn("儲存：記憶體（重啟後資料全部消失，只供開發；正式環境請設 database.url）")
+	logger.Warn("儲存：記憶體（重啟後資料全部消失，只供開發與測試）")
 	if cfg.Seed != "" {
 		n, err := ApplySeed(ctx, lib, cfg.Seed)
 		if err != nil {

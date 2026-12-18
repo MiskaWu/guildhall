@@ -229,12 +229,8 @@ func (s *Server) downloadRaw(w http.ResponseWriter, r *http.Request, v knowledge
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "private, no-store")
 	h.Set("Content-Security-Policy", "sandbox")
-	etag := `"` + ver.Digest + `"`
-	h.Set("ETag", etag)
-	if inm := r.Header.Get("If-None-Match"); inm != "" && (inm == etag || inm == "*") {
-		w.WriteHeader(http.StatusNotModified) // 可見性在上面已經檢查過，這裡只省下傳輸
-		return nil
-	}
+	// ETag 留著給人核對內容；不做條件請求（If-None-Match → 304）：本來就是 no-store，契約也沒有 304。
+	h.Set("ETag", `"`+ver.Digest+`"`)
 	h.Set("Content-Length", strconv.Itoa(len(raw)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)

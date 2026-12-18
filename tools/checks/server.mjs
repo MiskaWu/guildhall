@@ -45,7 +45,7 @@ async function stop(p){
 }
 
 // 寫一份設定並啟動 cmd/server。issuer 不給就指向連不上的位址。
-async function startServer(bin,name,{extra='',issuer,expectUp=true}={}){
+async function startServer(bin,name,{extra='',issuer,storage='memory',expectUp=true}={}){
   const port=await freePort()
   const web=join(work,'web');mkdirSync(web,{recursive:true})
   writeFileSync(join(web,'index.html'),'<!doctype html><title>spa</title>')
@@ -54,7 +54,7 @@ async function startServer(bin,name,{extra='',issuer,expectUp=true}={}){
 public_url: http://127.0.0.1:${port}
 web_dir: ${JSON.stringify(web)}
 admin_groups: [dev-org/guildhall-admins]
-groups:
+${storage?`storage: ${storage}\n`:''}groups:
   - {id: dev-org/everyone, name: 全體}
   - {id: dev-org/planning, name: 企劃組}
   - {id: dev-org/art, name: 美術組}
@@ -185,6 +185,20 @@ async function story(base,label,{seeded}){
   assert.equal(raw.headers.get('content-security-policy'),'sandbox')
   assert.ok(raw.headers.get('etag'))
 
+  // 四之一、別的網站發出的 /api 請求（Sec-Fetch-Site: cross-site）：讀取一律回和不存在相同的 404，寫入 403；
+  // 惡意網站用 window.open 開原檔網址，看不出受害者看不看得到某一版。全站帶 COOP，不准被嵌。
+  const cross={headers:{'Sec-Fetch-Site':'cross-site'}}
+  const missingBody=await (await bob.fetch('/api/docs/doc-does-not-exist')).text()
+  for(const path of [`/api/docs/${doc}`,`/api/docs/${doc}/versions/1/raw`,'/api/me','/api/search?q='+mark]){
+    const r=await alice.fetch(path,cross)
+    assert.equal(r.status,404,`跨站讀取 ${path} 應 404`)
+    assert.equal(await r.text(),missingBody,'跨站讀取的 404 要和不存在完全相同')
+  }
+  ok(await alice.fetch(`/api/docs/${doc}/access`,{method:'PUT',headers:{'Content-Type':'application/json','Sec-Fetch-Site':'cross-site'},body:'{"allowed":false}'}),403,'跨站撤下')
+  ok(await alice.fetch(`/api/docs/${doc}`,{headers:{'Sec-Fetch-Site':'same-origin'}}),200,'同源讀取照舊')
+  assert.equal(raw.headers.get('cross-origin-opener-policy'),'same-origin')
+  assert.match(raw.headers.get('content-security-policy'),/sandbox/)
+
   // 五、只有管理者能撤下；撤下後連 alice 也看不到，也不能再補傳；恢復後回來。
   ok(await putAccess(alice,doc,false),403,'非管理者撤下')
   ok(await putAccess(dave,doc,false),204,'dave 撤下')
@@ -284,11 +298,11 @@ try{
     const dsn=created.stdout.trim()
     console.log(`  PostgreSQL：${given?'用 GUILDHALL_PG_DSN':'一次性容器'}，資料庫 ${dbName} 已建立（${since(t0)}）`)
     const config=`database: {url: ${JSON.stringify(dsn)}}\n`
-    let s=await startServer(bin,'postgres',{issuer:idpURL,extra:config})
+    let s=await startServer(bin,'postgres',{issuer:idpURL,storage:'postgres',extra:config})
     const {mark,doc}=await story(s.base,'PostgreSQL',{seeded:false})
     await stop(s)
     // 重啟後資料還在：證明資料真的在資料庫裡，不是記憶體。
-    s=await startServer(bin,'postgres-again',{issuer:idpURL,extra:config})
+    s=await startServer(bin,'postgres-again',{issuer:idpURL,storage:'postgres',extra:config})
     const alice=new Session(s.base),bob=new Session(s.base)
     await alice.login('alice');await bob.login('bob')
     const search=async(x)=>JSON.parse(await (await x.fetch('/api/search?q='+mark)).text())
@@ -305,11 +319,18 @@ try{
 
   // 四、啟動規則。
   {
-    const both=await startServer(bin,'both',{extra:`seed: ${JSON.stringify(seed)}\ndatabase: {url: "postgres://u@127.0.0.1:1/db"}\n`,expectUp:false})
-    const code=await both.exited
-    children.delete(both.child)
-    assert.notEqual(code,0,'database.url 與 seed 同時設定應拒絕啟動')
-    assert.match(both.stderr(),/database\.url.*seed|seed.*database\.url/)
+    // 設定錯了要拒絕啟動，而且說得出為什麼；每一種都是真的行程、真的結束碼。
+    const refuse=async(name,opts,pattern)=>{
+      const p=await startServer(bin,name,{...opts,expectUp:false})
+      const code=await p.exited
+      children.delete(p.child)
+      assert.notEqual(code,0,`${name}：應拒絕啟動`)
+      assert.match(p.stderr(),pattern,`${name}：拒絕的原因不對\n${p.stderr()}`)
+    }
+    const db='database: {url: "postgres://u@127.0.0.1:1/db"}\n'
+    await refuse('postgres-with-seed',{storage:'postgres',extra:`seed: ${JSON.stringify(seed)}\n${db}`},/seed/)
+    await refuse('no-storage',{storage:'',extra:''},/storage/)
+    await refuse('memory-with-database',{extra:db},/database\.url/)
   }
   // 沒有 ldflags 的建置：版本要來自建置資訊（commit），不能是籠統的 dev。
   if(spawnSync('git',['rev-parse','--git-dir'],{encoding:'utf8'}).status===0){

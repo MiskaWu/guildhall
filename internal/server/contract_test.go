@@ -73,9 +73,17 @@ func newContractTransport(t *testing.T, c contract) *contractTransport {
 	return &contractTransport{t: t, c: c, base: http.DefaultTransport, seen: map[string]observed{}, strict: true}
 }
 
-// 契約描述裡寫了、但沒有逐條路由列出的狀態碼：所有改狀態請求在 Origin 不符時回 403，
-// 受保護的路徑沒登入回 401。它們必須是 problem+json，但不要求每個操作都列出。
-var crossCutting = map[int]bool{401: true, 403: true}
+// 契約沒有逐條列出、但實際會出現的狀態碼：受保護的路徑沒登入回 401；改狀態的請求在 Origin 不符時回 403。
+// 它們必須是 problem+json。403 只對非 GET 放行：讀取路由上「看不到」就是 404，出現 403 就是洩漏了存在與否。
+func crossCutting(method string, status int) bool {
+	switch status {
+	case 401:
+		return true
+	case 403:
+		return method != http.MethodGet && method != http.MethodHead
+	}
+	return false
+}
 
 // 已知的契約缺口：伺服器依錯誤表回的狀態碼，契約該操作沒列。api/ 由負責人持有，這裡只登記、不改契約。
 // 契約補上後這一列會變成多餘，測試會要求刪掉它（見 TestContractConformance 結尾）。
@@ -116,7 +124,7 @@ func (ct *contractTransport) RoundTrip(req *http.Request) (*http.Response, error
 	_, documented := route.Operation.Responses.Map()[strconv.Itoa(resp.StatusCode)]
 	if !documented && route.Operation.Responses.Default() == nil {
 		_, known := knownGaps[opID+" "+strconv.Itoa(resp.StatusCode)]
-		if !(crossCutting[resp.StatusCode] || known) || resp.Header.Get("Content-Type") != "application/problem+json" {
+		if !(crossCutting(req.Method, resp.StatusCode) || known) || resp.Header.Get("Content-Type") != "application/problem+json" {
 			t.Errorf("%s 回了契約沒列的狀態碼 %d（%s）", opID, resp.StatusCode, body)
 		}
 	} else if err := openapi3filter.ValidateResponse(context.Background(), &openapi3filter.ResponseValidationInput{
