@@ -1,4 +1,4 @@
-// 前端檢查：安裝（鎖定版本）、型別與契約一致、lint、型別檢查、單元與流程測試、build。
+// 前端檢查：安裝（鎖定版本）、型別與契約一致、lint、型別檢查、單元與流程測試、build、真瀏覽器 e2e。
 // 從專案根目錄執行；任何一步失敗就以非 0 結束。
 import {spawnSync} from 'node:child_process'
 import assert from 'node:assert/strict'
@@ -16,10 +16,14 @@ const steps = [
   ['typecheck', ['--dir', 'web', 'run', 'typecheck']],
   ['test', ['--dir', 'web', 'run', 'test']],
   ['build', ['--dir', 'web', 'run', 'build']],
+  // 真瀏覽器（Chromium）的檢查，瀏覽器放在 .local/browsers；已下載過就不會再抓。
+  ['e2e-install', ['--dir', 'web', 'run', 'e2e:install']],
+  ['e2e', ['--dir', 'web', 'run', 'e2e']],
 ]
+const env = {...process.env, PLAYWRIGHT_BROWSERS_PATH: resolve('.local/browsers')}
 for (const [name, args] of steps) {
   const start = Date.now()
-  const result = spawnSync('corepack', ['pnpm', ...args], {stdio: 'inherit', shell: win})
+  const result = spawnSync('corepack', ['pnpm', ...args], {stdio: 'inherit', shell: win, env})
   if (result.error) throw result.error
   assert.equal(result.status, 0, 'web ' + name + ' failed')
   if (name === 'contract') {

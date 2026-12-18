@@ -1,6 +1,6 @@
 import {useState, type FormEvent, type KeyboardEvent} from 'react'
 import {compactSearch, dateRangeError, type SearchQuery} from '../../core/search.ts'
-import {shouldSubmitOnEnter} from '../../core/ime.ts'
+import {shouldBlockEscape, shouldSubmitOnEnter} from '../../core/ime.ts'
 import {sources} from '../../core/sources.ts'
 import {Button, SelectField, TextField} from '../../ui/index.ts'
 import styles from '../features.module.css'
@@ -14,9 +14,11 @@ export function SearchForm({initial, onSubmit, full = false}: Props) {
   const set = (key: keyof SearchQuery) => (value: string) => setQ((prev) => ({...prev, [key]: value}))
   const rangeError = dateRangeError(q)
 
-  // 組字中按 Enter 是在選字，不是送出（isComposing 或 keyCode 229）。
-  const guardEnter = (e: KeyboardEvent<HTMLFormElement>) => {
-    if (e.key === 'Enter' && e.target instanceof HTMLInputElement && !shouldSubmitOnEnter(e.nativeEvent)) e.preventDefault()
+  // 組字中：Enter 是選字、不送出；Escape 是取消組字、不能順便清空欄位。
+  const guardIme = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (!(e.target instanceof HTMLInputElement)) return
+    const k = e.nativeEvent
+    if ((e.key === 'Enter' && !shouldSubmitOnEnter(k)) || shouldBlockEscape(k)) e.preventDefault()
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -25,7 +27,7 @@ export function SearchForm({initial, onSubmit, full = false}: Props) {
   }
 
   return (
-    <form className={styles.form} role="search" onSubmit={submit} onKeyDown={guardEnter}>
+    <form className={styles.form} role="search" onSubmit={submit} onKeyDown={guardIme}>
       <div className={styles.row}>
         <TextField label="關鍵字" type="search" value={q.q} onChange={set('q')} placeholder="例如：升星 碎片" autoComplete="off" />
         <Button type="submit" variant="primary" disabled={!!rangeError}>

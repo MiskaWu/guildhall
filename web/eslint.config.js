@@ -59,5 +59,5 @@ export default tseslint.config(
     files: ['src/features/**'],
     rules: restrict(noArk, above(['router'], 'features 不得反過來依賴路由表。')),
   },
-  {files: ['vite.config.ts', 'eslint.config.js'], languageOptions: {globals: {...globals.node}}},
+  {files: ['vite.config.ts', 'eslint.config.js', 'playwright.config.ts', 'e2e/**'], languageOptions: {globals: {...globals.node}}},
 )

@@ -13,7 +13,9 @@
     "lint": "eslint --cache --cache-strategy content --cache-location ../.local/eslintcache .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.gen.ts"
+    "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.gen.ts",
+    "e2e": "playwright test",
+    "e2e:install": "node e2e/install.mjs"
   },
   "dependencies": {
     "@ark-ui/react": "^5.40.3",
@@ -25,6 +27,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.66.0",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
