@@ -34,12 +34,30 @@ Casdoor 只綁 `127.0.0.1:8000`（要換埠：`CASDOOR_PORT=8001`，並把 `serv
 
 網址一律用 `localhost`，不要換成 `127.0.0.1`：issuer、redirect URL 與 Origin 都是 `localhost`，混用會讓 cookie 與 Origin 對不上。
 
-不開瀏覽器、直接走一遍登入（登入前 401、登入、`/api/me` 帶出群組與 admin、跨站登出被擋、登出、再 401）：
+## 資料從哪來
+
+開發設定的 `seed: deploy/dev/seed/events.json` 會在啟動時把四份合成文件灌進記憶體儲存：
+升星規則（企劃組，兩個版本）、配色參考（美術組）、新人手冊（全體）。alice 看得到升星規則與手冊，bob 看得到配色與手冊。
+記憶體儲存重啟就清空，所以每次啟動資料都是同一份乾淨的起點。
+
+- 要接真的資料庫：設 `database.url`（PostgreSQL），啟動時會自動建表。**`database.url` 與 `seed` 不能同時設，同時設會拒絕啟動**；種子資料只給開發與端對端測試用。
+- 想換成自己的資料：複製 `deploy/dev/seed/` 改檔案，格式與 `testdata/demo.json` 相同（先 `grant`，再一筆一筆 `capture`；群組要寫成 Casdoor 發出的值，例如 `dev-org/planning`）。
+- 上傳、撤下都在記憶體裡，重啟後消失。
+
+## 不開瀏覽器，走一遍完整的故事
 
 ```bash
-deploy/dev/smoke.sh bob                                      # 用法 A
+deploy/dev/smoke.sh                                          # 用法 A
 ORIGIN=http://localhost:5173 deploy/dev/smoke.sh bob         # 後端用 server.dev-vite.yaml 啟動時
 ```
+
+它分兩段，每一步都檢查預期的狀態碼，有任何一步不符就以非零結束，最後印「全部通過」：
+
+1. 登入與登出：登入前 401、登入、`/api/me` 帶出群組與 admin、跨站登出被擋（403）、登出、再 401。
+2. 知識庫：alice（企劃組）上傳一份企劃文件；bob（美術組）搜不到、開啟得 404，且兩種 404（看不到、不存在）的本文一模一樣；
+   bob 對這份看不到的文件補傳得 404、版本數不變；alice（非管理者）撤下得 403；dave（管理者）撤下後，alice 搜不到、打不開、也不能補傳；dave 恢復後 alice 又看得到、bob 仍看不到。
+
+每次執行用一個新的比對字串，所以重跑、或和種子資料並存都不會互相干擾。
 
 ## 合成資料
 
@@ -72,3 +90,5 @@ Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`�
 - 重啟 server 後被登出：工作階段放在記憶體，重啟就沒了，這是預期的。
 - 登出後再登入又自動進去同一個帳號：這是 Casdoor 自己的單一登入還在。要換帳號，先到 Casdoor 管理介面登出，或把登入網址加 `?prompt=login`（server 會轉送給 Casdoor；Casdoor 是否照辦還沒實測）。
 - `StartLdapServer() failed ... permission denied`：Casdoor 想開 389 埠被 rootless 擋下，與登入無關，可忽略。
+- 啟動就失敗並說 `database.url 與 seed 不能同時設定`：兩者只能選一個，開發用 seed，正式用 `database.url`。
+- 上傳回 413：檔案超過 8 MiB；回 503 並帶 `Retry-After`：同一份文件同時有太多人寫入，稍後重試。

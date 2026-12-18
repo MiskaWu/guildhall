@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +42,48 @@ type fixture struct {
 	web    string
 	logbuf *bytes.Buffer
 	url    string
+	lib    *injectLib // 包著真正的 Library，可以讓下一次呼叫失敗
+}
+
+// injectLib 把真的 Library 包起來，測試可以讓它對任何呼叫回指定的錯誤（例如寫入重試用盡）。
+type injectLib struct {
+	knowledge.Library
+	mu  sync.Mutex
+	err error
+}
+
+func (l *injectLib) failWith(err error) { l.mu.Lock(); l.err = err; l.mu.Unlock() }
+func (l *injectLib) injected() error    { l.mu.Lock(); defer l.mu.Unlock(); return l.err }
+
+func (l *injectLib) Upload(ctx context.Context, v knowledge.Viewer, u knowledge.Upload) (knowledge.Receipt, error) {
+	if err := l.injected(); err != nil {
+		return knowledge.Receipt{}, err
+	}
+	return l.Library.Upload(ctx, v, u)
+}
+func (l *injectLib) SetAccess(ctx context.Context, v knowledge.Viewer, doc string, allowed bool) error {
+	if err := l.injected(); err != nil {
+		return err
+	}
+	return l.Library.SetAccess(ctx, v, doc, allowed)
+}
+func (l *injectLib) Search(ctx context.Context, v knowledge.Viewer, q knowledge.Query) (knowledge.Results, error) {
+	if err := l.injected(); err != nil {
+		return knowledge.Results{}, err
+	}
+	return l.Library.Search(ctx, v, q)
+}
+func (l *injectLib) Open(ctx context.Context, v knowledge.Viewer, doc string, n int) (knowledge.Page, error) {
+	if err := l.injected(); err != nil {
+		return knowledge.Page{}, err
+	}
+	return l.Library.Open(ctx, v, doc, n)
+}
+func (l *injectLib) Raw(ctx context.Context, v knowledge.Viewer, doc string, n int) (knowledge.Version, []byte, error) {
+	if err := l.injected(); err != nil {
+		return knowledge.Version{}, nil, err
+	}
+	return l.Library.Raw(ctx, v, doc, n)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -49,7 +93,8 @@ func newFixture(t *testing.T) *fixture {
 	write(t, filepath.Join(web, "assets", "app.js"), "console.log(1)")
 	idp := authtest.New(t, "cid", "csecret")
 	store := auth.NewMemoryStore()
-	f := &fixture{idp: idp, store: store, web: web, logbuf: &bytes.Buffer{}}
+	f := &fixture{idp: idp, store: store, web: web, logbuf: &bytes.Buffer{},
+		lib: &injectLib{Library: knowledge.NewLibrary(knowledge.NewMemoryRepository())}}
 	logger := slog.New(slog.NewTextHandler(f.logbuf, nil))
 	ts := httptest.NewUnstartedServer(nil)
 	cfg := Config{
@@ -62,7 +107,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.srv = New(cfg, a, "v-test", logger)
+	f.srv = New(cfg, a, f.lib, "v-test", logger)
 	ts.Config.Handler = f.srv.Handler()
 	ts.Start()
 	t.Cleanup(ts.Close)
@@ -100,9 +145,14 @@ func anon() *http.Client {
 }
 
 func (f *fixture) loggedIn(t *testing.T, claims map[string]any) *http.Client {
+	return f.loginClient(t, claims, nil)
+}
+
+// loginClient 走完整個登入流程。rt 不為 nil 時，連登入的請求都經過它（契約測試用）。
+func (f *fixture) loginClient(t *testing.T, claims map[string]any, rt http.RoundTripper) *http.Client {
 	t.Helper()
 	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := &http.Client{Jar: jar, Transport: rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, _ := f.get(t, c, "GET", "/auth/login")
 	q := f.idp.Approve(t, resp.Header.Get("Location"), claims)
 	resp, _ = f.get(t, c, "GET", "/auth/callback?"+q.Encode())
@@ -118,6 +168,7 @@ func probe(pattern string) (method, path string) {
 	if m, p, ok := strings.Cut(pattern, " "); ok {
 		method, path = m, p
 	}
+	path = strings.NewReplacer("{id}", "doc-1", "{n}", "1").Replace(path)
 	if strings.HasSuffix(path, "/") && path != "/" {
 		path += "probe"
 	}

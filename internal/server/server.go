@@ -22,11 +22,14 @@ const (
 type Route struct {
 	Pattern string
 	Access  Access
+	// Op 是知識路由的操作種類（錯誤對照表用它挑狀態碼）；其他路由為空。
+	Op op
 }
 
 type Server struct {
 	cfg     Config
 	auth    *auth.Service
+	lib     knowledge.Library
 	version string
 	logger  *slog.Logger
 	origin  string // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
@@ -35,11 +38,11 @@ type Server struct {
 	routes  []Route
 }
 
-func New(cfg Config, a *auth.Service, version string, logger *slog.Logger) *Server {
+func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{cfg: cfg, auth: a, version: version, logger: logger, mux: http.NewServeMux(), admins: map[string]bool{}}
+	s := &Server{cfg: cfg, auth: a, lib: lib, version: version, logger: logger, mux: http.NewServeMux(), admins: map[string]bool{}}
 	s.origin, _ = OriginOf(cfg.PublicURL)
 	for _, g := range cfg.AdminGroups {
 		s.admins[g] = true
@@ -53,7 +56,8 @@ func (s *Server) register() {
 	s.handle("GET /healthz", Public, s.healthz)
 	s.handle("GET /api/branding", Public, s.branding)
 	s.handle("GET /api/me", Authenticated, s.me)
-	// Knowledge 的 API 之後掛在 /api/ 底下；沒有對應的路徑回 JSON 404，不要落到前端頁面。
+	s.registerKnowledge()
+	// 沒有對應的 /api 路徑回 problem+json 404，不要落到前端頁面。
 	s.handle("/api/", Authenticated, notFound)
 
 	s.handle("GET /auth/login", Public, s.auth.Login)
@@ -66,13 +70,17 @@ func (s *Server) register() {
 }
 
 func (s *Server) handle(pattern string, access Access, h http.HandlerFunc) {
+	s.handleOp(pattern, access, "", h)
+}
+
+func (s *Server) handleOp(pattern string, access Access, o op, h http.HandlerFunc) {
 	// 順序：先認身分，沒登入的 /api 一律 401、不透露其他事；再查 Origin；最後才進處理函式。
 	var handler http.Handler = sameOrigin(s.origin, h)
 	if access == Authenticated {
 		handler = requireViewer(handler)
 	}
 	s.mux.Handle(pattern, s.auth.Identify(handler))
-	s.routes = append(s.routes, Route{Pattern: pattern, Access: access})
+	s.routes = append(s.routes, Route{Pattern: pattern, Access: access, Op: o})
 }
 
 // Routes 回傳所有已註冊的路由。
@@ -130,6 +138,14 @@ func (s *Server) viewerOf(r *http.Request) (knowledge.Viewer, bool) {
 		}
 	}
 	return out, true
+}
+
+// displayNameOf 是登入者的顯示名稱，只用來當預設值（例如上傳的分享者），不參與任何權限判斷。
+func displayNameOf(r *http.Request) string {
+	if v, ok := auth.ViewerFrom(r.Context()); ok {
+		return v.Name
+	}
+	return ""
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {

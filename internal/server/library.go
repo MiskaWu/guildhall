@@ -1,0 +1,108 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"guildhall/internal/knowledge"
+	"guildhall/internal/store"
+)
+
+// OpenLibrary 依設定選儲存並回傳領域的 Library。規則全在 knowledge.NewLibrary 裡，這裡只決定放哪裡：
+// 有 database.url 就用 PostgreSQL（啟動時跑 migration）；沒有就用記憶體，並可用 seed 灌開發資料。
+// 回傳的函式釋放儲存（關閉連線池）。
+func OpenLibrary(ctx context.Context, cfg Config, logger *slog.Logger) (knowledge.Library, func(), error) {
+	if cfg.Database.URL != "" && cfg.Seed != "" {
+		return nil, nil, errors.New("database.url 與 seed 不能同時設定")
+	}
+	if cfg.Database.URL != "" {
+		repo, err := store.Open(ctx, cfg.Database.URL)
+		if err != nil {
+			// 錯誤訊息不含連線字串，免得密碼進紀錄。
+			return nil, nil, fmt.Errorf("開啟資料庫失敗: %w", err)
+		}
+		logger.Info("儲存：PostgreSQL")
+		return knowledge.NewLibrary(repo), repo.Close, nil
+	}
+	lib := knowledge.NewLibrary(knowledge.NewMemoryRepository())
+	logger.Warn("儲存：記憶體（重啟後資料全部消失，只供開發；正式環境請設 database.url）")
+	if cfg.Seed != "" {
+		n, err := ApplySeed(ctx, lib, cfg.Seed)
+		if err != nil {
+			return nil, nil, fmt.Errorf("套用 seed %s 失敗: %w", cfg.Seed, err)
+		}
+		logger.Warn("已套用開發用 seed", "file", cfg.Seed, "events", n)
+	}
+	return lib, func() {}, nil
+}
+
+// seedEvent 是 seed 檔的一行，格式同 testdata/demo.json。File 相對於 seed 檔所在的目錄。
+type seedEvent struct {
+	ID, Action                                                       string
+	Epoch                                                            uint64
+	Title, Author, Group, Source, SharedBy, Channel, Date, URL, File string
+}
+
+// ApplySeed 逐筆用 Apply 套用 seed 檔，回傳筆數。任何一筆被拒絕就整個失敗（啟動中止）。
+// 檔案路徑限制在 seed 檔所在目錄之下。
+func ApplySeed(ctx context.Context, lib knowledge.Library, path string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+	var events []seedEvent
+	if err := dec.Decode(&events); err != nil {
+		return 0, err
+	}
+	if len(events) == 0 || dec.Decode(new(any)) != io.EOF {
+		return 0, errors.New("expected one nonempty array")
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	for i, e := range events {
+		c := knowledge.Change{Doc: e.ID, Action: knowledge.Action(e.Action), Epoch: e.Epoch, At: time.Now().UTC()}
+		if c.Action == knowledge.Capture {
+			v, err := readSeedFile(root, e.File)
+			if err != nil {
+				return 0, fmt.Errorf("event %d: %w", i+1, err)
+			}
+			c.Title, c.Author, c.Name, c.Raw, c.Text = e.Title, e.Author, v.Name, v.Raw, v.Text
+			c.Sharing = knowledge.Sharing{Group: e.Group, Source: e.Source, Channel: e.Channel,
+				SharedBy: e.SharedBy, SharedOn: e.Date, URL: e.URL}
+		}
+		if err := lib.Apply(ctx, c); err != nil {
+			return 0, fmt.Errorf("event %d: %w", i+1, err)
+		}
+	}
+	return len(events), nil
+}
+
+func readSeedFile(root *os.Root, name string) (knowledge.Version, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return knowledge.Version{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return knowledge.Version{}, errors.New("expected a regular file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, knowledge.MaxBytes+1))
+	if err != nil {
+		return knowledge.Version{}, err
+	}
+	return knowledge.Extract(name, raw)
+}

@@ -24,6 +24,15 @@ type Config struct {
 	AdminGroups []string    `yaml:"admin_groups"`
 	Branding    Branding    `yaml:"branding"`
 	Auth        auth.Config `yaml:"auth"`
+	Database    Database    `yaml:"database"`
+	// Seed 是一個來源事件的 JSON 檔（格式同 testdata/demo.json），啟動時用 Apply 套用到記憶體儲存。
+	// 只給開發與端對端測試用；與 database.url 同時設定會拒絕啟動。
+	Seed string `yaml:"seed"`
+}
+
+// Database 設定儲存。沒有 url 時用記憶體儲存，重啟後資料全部消失。
+type Database struct {
+	URL string `yaml:"url"`
 }
 
 // Branding 是品牌設定。Colors 的鍵是 CSS 自訂屬性名（不含開頭的 --），例如 accent。
@@ -58,6 +67,9 @@ func ParseConfig(raw []byte) (Config, error) {
 	}
 	if c.Branding.Name == "" {
 		c.Branding.Name = "Guildhall"
+	}
+	if c.Database.URL != "" && c.Seed != "" {
+		return Config{}, fmt.Errorf("database.url 與 seed 不能同時設定：seed 只給記憶體儲存的開發與測試用，絕不能灌進正式資料庫")
 	}
 	origin, err := OriginOf(c.PublicURL)
 	if err != nil {

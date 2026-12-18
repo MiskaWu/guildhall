@@ -1,0 +1,260 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"guildhall/internal/knowledge"
+)
+
+// 這個檔案只做翻譯：HTTP 請求轉成 Library 的呼叫，結果轉成契約的 JSON。
+// 規則（誰看得到什麼、版本怎麼釘、能不能上傳）全部在 knowledge.Library；
+// 這裡不寫規則，也不碰 Repository。身分只從 viewerOf 來。
+
+type knowledgeHandler func(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error
+
+func (s *Server) registerKnowledge() {
+	s.knowledge("GET /api/search", opSearch, s.search)
+	s.knowledge("GET /api/docs/{id}", opOpen, s.openLatest)
+	s.knowledge("GET /api/docs/{id}/versions/{n}", opOpen, s.openVersion)
+	s.knowledge("GET /api/docs/{id}/versions/{n}/raw", opRaw, s.downloadRaw)
+	s.knowledge("PUT /api/docs/{id}/access", opAccess, s.setAccess)
+	s.knowledge("POST /api/captures", opCapture, s.capture)
+}
+
+// knowledge 註冊一條知識路由：一定要登入、取出觀看者、失敗統一走 fail。
+func (s *Server) knowledge(pattern string, o op, h knowledgeHandler) {
+	s.handleOp(pattern, Authenticated, o, func(w http.ResponseWriter, r *http.Request) {
+		v, ok := s.viewerOf(r)
+		if !ok { // requireViewer 已擋過；這裡是第二道，不讓沒身分的請求進到 Library
+			s.fail(w, r, o, errors.New("no viewer"))
+			return
+		}
+		if err := h(w, r, v); err != nil {
+			s.fail(w, r, o, err)
+		}
+	})
+}
+
+func invalidf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", knowledge.ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+// tooLong 檢查契約的 maxLength（以字元計）。
+func tooLong(name, s string, max int) error {
+	if utf8.RuneCountInString(s) > max {
+		return invalidf("%s is longer than %d characters", name, max)
+	}
+	return nil
+}
+
+// ---- 線上格式（api/openapi.yaml 的 schemas） ----
+
+type sharingJSON struct {
+	Group    string `json:"group"`
+	Source   string `json:"source"`
+	Channel  string `json:"channel"`
+	SharedBy string `json:"sharedBy"`
+	SharedOn string `json:"sharedOn"`
+	URL      string `json:"url"`
+	Version  int    `json:"version"`
+	Recorded string `json:"recorded"`
+}
+
+type statusJSON struct {
+	Missing  bool    `json:"missing"`
+	Restored bool    `json:"restored"`
+	Checked  *string `json:"checked"`
+}
+
+type matchJSON struct {
+	Sharing sharingJSON `json:"sharing"`
+	Title   string      `json:"title"`
+	Author  string      `json:"author"`
+	Snippet string      `json:"snippet"`
+}
+
+type resultJSON struct {
+	Doc string `json:"doc"`
+	statusJSON
+	Latest  int         `json:"latest"`
+	Matches []matchJSON `json:"matches"`
+}
+
+type versionJSON struct {
+	N        int    `json:"n"`
+	Digest   string `json:"digest"`
+	Title    string `json:"title"`
+	Author   string `json:"author"`
+	Name     string `json:"name"`
+	Text     string `json:"text"`
+	Captured string `json:"captured"`
+}
+
+type pageJSON struct {
+	Doc string `json:"doc"`
+	statusJSON
+	Version  versionJSON   `json:"version"`
+	Versions []int         `json:"versions"`
+	Sharings []sharingJSON `json:"sharings"`
+}
+
+func timeJSON(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+func checkedJSON(t time.Time) *string {
+	if t.IsZero() {
+		return nil // 契約：零值時間送 null
+	}
+	s := timeJSON(t)
+	return &s
+}
+
+func toSharing(s knowledge.Sharing) sharingJSON {
+	return sharingJSON{s.Group, s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, s.Version, timeJSON(s.Recorded)}
+}
+
+func toSharings(ss []knowledge.Sharing) []sharingJSON {
+	out := make([]sharingJSON, 0, len(ss))
+	for _, s := range ss {
+		out = append(out, toSharing(s))
+	}
+	return out
+}
+
+func toVersion(v knowledge.Version) versionJSON {
+	return versionJSON{v.N, v.Digest, v.Title, v.Author, v.Name, v.Text, timeJSON(v.Captured)}
+}
+
+// ---- 路由 ----
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	p := r.URL.Query()
+	q := knowledge.Query{
+		Terms: p.Get("q"), Source: p.Get("source"), Channel: p.Get("channel"),
+		SharedBy: p.Get("sharedBy"), From: p.Get("from"), To: p.Get("to"),
+	}
+	if err := tooLong("q", q.Terms, 200); err != nil {
+		return err
+	}
+	res, err := s.lib.Search(r.Context(), v, q)
+	if err != nil {
+		return err
+	}
+	out := struct {
+		Results   []resultJSON `json:"results"`
+		Truncated bool         `json:"truncated"`
+	}{Results: make([]resultJSON, 0, len(res.Docs)), Truncated: res.Truncated}
+	for _, d := range res.Docs {
+		rj := resultJSON{Doc: d.Doc, Latest: d.Latest, Matches: make([]matchJSON, 0, len(d.Matches)),
+			statusJSON: statusJSON{d.Missing, d.Restored, checkedJSON(d.Checked)}}
+		for _, m := range d.Matches {
+			rj.Matches = append(rj.Matches, matchJSON{toSharing(m.Sharing), m.Title, m.Author, m.Snippet})
+		}
+		out.Results = append(out.Results, rj)
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (s *Server) openLatest(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	return s.open(w, r, v, 0)
+}
+
+func (s *Server) openVersion(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	n, err := versionParam(r)
+	if err != nil {
+		return err
+	}
+	return s.open(w, r, v, n)
+}
+
+// versionParam 讀路徑上的版本號。契約規定 n 是 1 以上的整數；
+// 0 在 Library 裡的意思是「最新版」，所以絕不能讓它從網址滲進去。
+func versionParam(r *http.Request) (int, error) {
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		return 0, knowledge.ErrNotFound
+	}
+	return n, nil
+}
+
+func (s *Server) open(w http.ResponseWriter, r *http.Request, v knowledge.Viewer, n int) error {
+	page, err := s.lib.Open(r.Context(), v, r.PathValue("id"), n)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, pageJSON{
+		Doc: page.Doc, statusJSON: statusJSON{page.Missing, page.Restored, checkedJSON(page.Checked)},
+		Version: toVersion(page.Version), Versions: append([]int{}, page.Versions...), Sharings: toSharings(page.Sharings),
+	})
+	return nil
+}
+
+func (s *Server) downloadRaw(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	n, err := versionParam(r)
+	if err != nil {
+		return err
+	}
+	ver, raw, err := s.lib.Raw(r.Context(), v, r.PathValue("id"), n)
+	if err != nil {
+		return err
+	}
+	h := w.Header()
+	// 原始檔永遠當附件下載、不在本站內渲染：上傳的內容不可信，可能是 HTML 或 SVG。
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+encodeFilename(ver.Name))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Content-Security-Policy", "sandbox")
+	etag := `"` + ver.Digest + `"`
+	h.Set("ETag", etag)
+	if inm := r.Header.Get("If-None-Match"); inm != "" && (inm == etag || inm == "*") {
+		w.WriteHeader(http.StatusNotModified) // 可見性在上面已經檢查過，這裡只省下傳輸
+		return nil
+	}
+	h.Set("Content-Length", strconv.Itoa(len(raw)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+	return nil
+}
+
+// encodeFilename 依 RFC 5987 把檔名編成 ext-value：attr-char 以外的位元組全部百分比編碼。
+func encodeFilename(name string) string {
+	if name == "" {
+		name = "download"
+	}
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			strings.IndexByte("!#$&+-.^_`|~", c) >= 0:
+			b.WriteByte(c)
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func (s *Server) setAccess(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	var in struct {
+		Allowed *bool `json:"allowed"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || in.Allowed == nil || dec.More() {
+		return invalidf(`body must be {"allowed": true|false}`)
+	}
+	if err := s.lib.SetAccess(r.Context(), v, r.PathValue("id"), *in.Allowed); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

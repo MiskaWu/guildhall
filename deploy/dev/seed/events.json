@@ -1,0 +1,29 @@
+[
+  { "ID": "seed-upgrade-rules", "Action": "grant" },
+  {
+    "ID": "seed-upgrade-rules", "Action": "capture", "Epoch": 1,
+    "Title": "角色升星規則（合成範例）", "Author": "企劃範例",
+    "Group": "dev-org/planning", "Source": "chat", "SharedBy": "示範使用者甲", "Channel": "玩法設計",
+    "Date": "2026-11-18", "File": "upgrade-rules-v1.md"
+  },
+  {
+    "ID": "seed-upgrade-rules", "Action": "capture", "Epoch": 1,
+    "Title": "角色升星規則（合成範例）", "Author": "企劃範例",
+    "Group": "dev-org/planning", "Source": "drive", "SharedBy": "示範使用者乙", "Channel": "企劃資料夾",
+    "Date": "2026-12-02", "File": "upgrade-rules-v2.md"
+  },
+  { "ID": "seed-palette", "Action": "grant" },
+  {
+    "ID": "seed-palette", "Action": "capture", "Epoch": 1,
+    "Title": "角色配色參考（合成範例）", "Author": "美術範例",
+    "Group": "dev-org/art", "Source": "chat", "SharedBy": "示範使用者丙", "Channel": "美術討論",
+    "Date": "2026-11-25", "File": "palette.md"
+  },
+  { "ID": "seed-handbook", "Action": "grant" },
+  {
+    "ID": "seed-handbook", "Action": "capture", "Epoch": 1,
+    "Title": "新人手冊（合成範例）", "Author": "行政範例",
+    "Group": "dev-org/everyone", "Source": "drive", "SharedBy": "示範使用者丁", "Channel": "公告",
+    "Date": "2026-10-05", "File": "handbook.md"
+  }
+]
