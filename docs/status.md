@@ -31,10 +31,10 @@
 
 | 工作 | 負責的目錄 |
 |---|---|
-| 負責人：規格、預期模型、介面、API 契約、CI、驗收主程式、整合 | `docs/`、`api/`、`internal/knowledge/model_test.go`、`internal/knowledge/port.go`、`.github/`、`tools/verify.mjs`、`tools/mutation.mjs`、根目錄 `main.go` |
+| 負責人：規格、預期模型、介面、API 契約、CI、驗收主程式、整合 | `docs/`、`api/`、`internal/knowledge/port.go`、`internal/knowledge/knowledgetest/`、`.github/`、`tools/verify.mjs` |
 | 後端骨架與登入 | `cmd/server/`、`internal/server/`、`internal/auth/`、`deploy/dev/`、`tools/checks/server.mjs` |
 | 前端骨架 | `web/`、`tools/checks/web.mjs` |
-| 領域實作 | `internal/knowledge/`（不含上列兩個負責人檔案） |
+| 領域實作（M1 期間也負責命令列與突變檢查） | `internal/knowledge/`（不含 `port.go` 與 `knowledgetest/`）、根目錄 `main.go` 與 `main_test.go`、`tools/mutation.mjs` |
 | 儲存層 | `internal/store/`、`migrations/`、`tools/checks/store.mjs` |
 
 ## 共同規矩
