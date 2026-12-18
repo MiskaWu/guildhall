@@ -2,7 +2,7 @@ import {expect, test, type Page} from '@playwright/test'
 import {mkdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {seed, upload} from './data.ts'
-import {dropFileOnto} from './support.ts'
+import {dropFileOnto} from '../support.ts'
 
 async function pick(page: Page, label: string, option: string) {
   await page.getByRole('combobox', {name: label}).click()

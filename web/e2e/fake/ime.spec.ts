@@ -1,6 +1,6 @@
 import {expect, test} from '@playwright/test'
 import {seed} from './data.ts'
-import {Ime} from './support.ts'
+import {Ime} from '../support.ts'
 
 // jsdom 不會做輸入法與隱含送出，這些只能在真瀏覽器驗。
 // 限制：CDP 模擬的 Escape 是一般的 Escape 按鍵；真的輸入法通常自己吃掉它（keyCode 229）。

@@ -11,15 +11,33 @@ corepack pnpm --dir web run e2e           # 預設：啟動 Vite 假資料模式
 - 瀏覽器路徑由 `PLAYWRIGHT_BROWSERS_PATH` 決定，沒設就是 `.local/browsers`。每個 worktree 各有一份 `.local`，所以各下載一次（約 130 MiB）。
 - 測試的失敗追蹤與暫存檔在 `.local/e2e-results`。
 
-## 打真伺服器
+## 兩種模式，各跑各的資料夾
+
+| 資料夾 | 目標 | 資料 | 內容 |
+|---|---|---|---|
+| `e2e/fake/` | Vite 假資料模式（`pnpm run e2e`，預設） | `e2e/fake/data.ts`，對應 `src/api/fake.ts` 的固定回應 | 輸入法、Ark 下拉與檔案拖放、固定連結、必填檢查、「上傳新版」入口。這些在假資料下就能驗，也最快 |
+| `e2e/real/` | 真伺服器（設了 `E2E_BASE_URL`） | `e2e/real/data.ts`，對應 `deploy/dev/seed/` | 未登入被帶去登入、alice 搜尋與開舊版、bob 看不到與同一句「找不到」、登出、上傳新版落在第 3 版、原檔下載標頭 |
+
+設了 `E2E_BASE_URL` 就只跑 `e2e/real/`，沒設就只跑 `e2e/fake/`。
+
+### 真伺服器：一個指令
 
 ```bash
-E2E_BASE_URL=https://localhost:8080 E2E_STORAGE_STATE=.local/e2e-auth.json corepack pnpm --dir web run e2e
+corepack pnpm --dir web build        # 伺服器提供 web/dist
+node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真的登入、跑 e2e/real/、一定關掉行程
 ```
 
-- 設了 `E2E_BASE_URL` 就不啟動 Vite，直接打那個網址。
-- 需要登入時，事先存好登入狀態檔，用 `E2E_STORAGE_STATE` 指過去。
-- 對資料的全部依賴都在 `e2e/data.ts`。種子資料要照那份建立（testdata 的情境，測試帳號在「企劃組」）。
+`run.mjs` 用隨機本機埠，不佔 8000／8080；結束（含失敗、被中斷）都會關掉它起的行程。後面的參數會原樣交給 `playwright test`
+（例如 `node web/e2e/real/run.mjs -g 登出`）。`tools/checks/web.mjs` 的最後一步就是它。
+
+自己起伺服器、自己存登入狀態的做法見 `deploy/dev/README.md`；接上之後設：
+
+- `E2E_BASE_URL`：伺服器網址（主機名稱要和設定的 `public_url` 相同）。
+- `E2E_STATE_DIR`：放 `alice.json`、`bob.json`、`dave.json`、`alice-logout.json` 的資料夾（`login.mjs` 產生）。
+- `E2E_IDP_URL`：登入服務的網址（「未登入被帶去登入」與登出的測試用）。
+
+`e2e/real/` 會改資料（上傳），所以檔案依名稱前綴（00、10、20、30、90）一個接一個跑，改資料的排最後；
+`alice-logout` 是另一個工作階段，登出它不會影響其他測試。
 
 ## 還要人工複測的
 
