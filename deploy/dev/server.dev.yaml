@@ -1,10 +1,12 @@
 # 本機開發用的 Guildhall 設定，搭配 deploy/dev/casdoor.sh 起的測試版 Casdoor。
-# 用法（從專案根目錄）：go run ./cmd/server -config deploy/dev/server.dev.yaml
+# 用法 A（直接連後端，前端用建置結果或不用前端）：
+#   go run ./cmd/server -config deploy/dev/server.dev.yaml      瀏覽器開 http://localhost:8080
+# 用前端 Vite dev server 開發時，改用 server.dev-vite.yaml（public_url 不同）。
 # 這裡所有值都是本機假值，不要拿去任何共用或正式環境。
 
 listen: 127.0.0.1:8080
 public_url: http://localhost:8080 # 使用者在瀏覽器看到的網址；改狀態請求的 Origin 必須等於它
-admin_groups: [dev-org/planning] # 屬於其中任一群組的人，/api/me 的 admin 為 true（開發時 alice、carol 是管理者）
+admin_groups: [dev-org/guildhall-admins] # 屬於其中任一群組的人，/api/me 的 admin 為 true（開發時只有 dave）；管理群組不和內容群組共用
 web_dir: web/dist # 前端建置結果；沒建置時 / 回 404，API 照常運作
 
 # 品牌由部署設定決定；repo 內只放中性的預設。

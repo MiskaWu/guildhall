@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// staticHandler 服務前端建置結果。找不到的頁面路徑回 index.html（單頁路由），
-// 但帶副檔名的路徑（缺少的 .js、.css）回 404，免得瀏覽器把網頁當成腳本載入。
+// staticHandler 服務前端建置結果。找不到的路徑回 index.html（單頁路由），/assets/ 底下缺檔回 404。
 func staticHandler(dir string) http.Handler {
 	fsys := os.DirFS(dir)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +31,9 @@ func staticHandler(dir string) http.Handler {
 			http.ServeFileFS(w, r, fsys, name)
 			return
 		}
-		if path.Ext(name) != "" {
+		// 只有 /assets/ 底下是建置出來的資源：缺檔回 404，免得瀏覽器把網頁當成腳本載入。
+		// 其餘路徑都是前端的頁面路由（含 /docs/spec.v2 這種看起來像檔名的），一律給 index.html。
+		if strings.HasPrefix(name, "assets/") {
 			http.NotFound(w, r)
 			return
 		}

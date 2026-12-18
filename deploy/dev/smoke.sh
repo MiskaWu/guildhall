@@ -3,10 +3,13 @@
 # 登入前 401 → 登入 → /api/me 帶出群組 → 登出 → 再 401。
 # 瀏覽器在 Casdoor 登入頁做的事是呼叫它的 /api/login，這裡直接呼叫同一支。
 # 用法：deploy/dev/smoke.sh [使用者名稱，預設 alice]
+# 後端若用 server.dev-vite.yaml 啟動（public_url 是 :5173），要告訴它：
+#   ORIGIN=http://localhost:5173 deploy/dev/smoke.sh bob
 set -euo pipefail
 
 APP="${APP_URL:-http://localhost:8080}"
 IDP="${IDP_URL:-http://localhost:8000}"
+ORIGIN="${ORIGIN:-$APP}" # 改狀態請求要帶的 Origin，必須等於後端設定的 public_url
 USER_NAME="${1:-alice}"
 JAR="$(mktemp)"
 trap 'rm -f "$JAR"' EXIT
@@ -35,5 +38,5 @@ say "登入後 /api/me →"
 curl -s -b "$JAR" -c "$JAR" "$APP/api/me" | jq -c .
 
 say "跨站登出（Origin 不對）→ $(status -X POST -H 'Origin: https://evil.example' "$APP/auth/logout")（應為 403）"
-say "登出 → $(status -X POST -H "Origin: $APP" "$APP/auth/logout")（應為 204）"
+say "登出 → $(status -X POST -H "Origin: $ORIGIN" "$APP/auth/logout")（應為 204）"
 say "登出後 /api/me → $(status "$APP/api/me")（應為 401）"

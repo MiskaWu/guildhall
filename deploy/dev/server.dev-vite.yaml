@@ -1,0 +1,30 @@
+# 本機開發用的 Guildhall 設定，搭配 deploy/dev/casdoor.sh 起的測試版 Casdoor。
+# 用法 B（前端 Vite dev server 代理 /api 與 /auth 到這個後端）：
+#   go run ./cmd/server -config deploy/dev/server.dev-vite.yaml
+#   VITE_API_MODE=real corepack pnpm --dir web dev              瀏覽器開 http://localhost:5173
+# 與 server.dev.yaml 只差 public_url：瀏覽器看到的是 Vite 的 :5173，Vite 代理原樣轉送
+# Origin: http://localhost:5173，所以後端要認這個網址；後端本身仍聽 :8080。
+# 這裡所有值都是本機假值，不要拿去任何共用或正式環境。
+
+listen: 127.0.0.1:8080
+public_url: http://localhost:5173 # 使用者在瀏覽器看到的網址（Vite）；改狀態請求的 Origin 必須等於它
+admin_groups: [dev-org/guildhall-admins] # 屬於其中任一群組的人，/api/me 的 admin 為 true（開發時只有 dave）；管理群組不和內容群組共用
+web_dir: web/dist # 前端建置結果；沒建置時 / 回 404，API 照常運作
+
+# 品牌由部署設定決定；repo 內只放中性的預設。
+branding:
+  name: Guildhall
+  logo_url: ""
+  colors: { accent: "#3b5bdb" } # 鍵是 CSS 自訂屬性名（不含 --）
+  home_text: 用「誰分享、在哪裡、什麼時候」加關鍵字，找回分享當時的那一版。
+
+auth:
+  issuer: http://localhost:8000 # 必須和 Casdoor 的 origin 完全一致
+  client_id: guildhall-dev-client
+  client_secret: dev-only-client-secret-not-a-real-secret # 本機假值，同 init_data.json
+  # redirect_url 不寫時由 public_url 推出：http://localhost:5173/auth/callback（已登記在 init_data.json）
+  groups_claim: groups # Casdoor 的 ID token 用 groups；換 Entra 時改成它放群組的 claim
+  name_claim: displayName # Casdoor 的 name 是帳號，顯示名稱在 displayName；Entra 用預設的 name
+  cookie_name: guildhall_session
+  cookie_secure: false # 本機是 http；正式環境走 https 時一定要改成 true
+  session_ttl: 8h

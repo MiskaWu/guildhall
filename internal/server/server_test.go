@@ -18,6 +18,7 @@ import (
 
 	"guildhall/internal/auth"
 	"guildhall/internal/auth/authtest"
+	"guildhall/internal/knowledge"
 )
 
 // publicRoutes 是唯一允許不用登入的路由清單。新增 Public 路由必須來這裡改，
@@ -259,8 +260,16 @@ func TestStaticFilesAndSinglePageFallback(t *testing.T) {
 	if resp, _ := f.get(t, anon(), "POST", "/"); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("POST / 應 405，實際 %d", resp.StatusCode)
 	}
-	if resp, _ := f.get(t, anon(), "GET", "/assets/missing.js"); resp.StatusCode != 404 {
-		t.Errorf("缺少的 .js 應 404，實際 %d", resp.StatusCode)
+	// 只有 /assets/ 底下缺檔才是 404；其他路徑（包含看起來有副檔名的）都是前端的頁面路由。
+	for _, p := range []string{"/assets/missing.js", "/assets/missing", "/assets/sub/missing.css"} {
+		if resp, _ := f.get(t, anon(), "GET", p); resp.StatusCode != 404 {
+			t.Errorf("%s 應 404，實際 %d", p, resp.StatusCode)
+		}
+	}
+	for _, p := range []string{"/docs/spec.v2?v=1", "/docs/spec.v2", "/library/report.final", "/favicon.ico", "/a.b/c.d"} {
+		if resp, body := f.get(t, anon(), "GET", p); resp.StatusCode != 200 || !strings.Contains(body, "spa") {
+			t.Errorf("%s 應給 index.html（單頁路由），實際 %d %q", p, resp.StatusCode, body)
+		}
 	}
 	if resp, _ := f.get(t, anon(), "GET", "/assets/app.js"); !strings.Contains(resp.Header.Get("Cache-Control"), "immutable") {
 		t.Errorf("assets 應長期快取: %q", resp.Header.Get("Cache-Control"))
@@ -324,6 +333,10 @@ branding:
 	}
 	if _, err := ParseConfig([]byte("listn: ':9'\npublic_url: http://x\n")); err == nil {
 		t.Fatal("打錯欄位名稱應報錯")
+	}
+	// https 的網站 cookie 一定要帶 Secure；明寫 false 就是設定錯誤，直接拒絕啟動。
+	if _, err := ParseConfig([]byte("public_url: https://app.test\nauth: {cookie_secure: false}\n")); err == nil {
+		t.Fatal("public_url 是 https 卻寫 cookie_secure: false，應拒絕")
 	}
 	for _, bad := range []string{"", "app.test", "ftp://app.test", "http://"} {
 		if _, err := ParseConfig([]byte("public_url: " + strconv.Quote(bad) + "\n")); err == nil {
@@ -417,5 +430,58 @@ func TestUnauthenticatedWithoutOriginStillGets401(t *testing.T) {
 	f := newFixture(t)
 	if resp := f.rawSend(t, anon(), "POST", "/api/captures", nil); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("實際 %d", resp.StatusCode)
+	}
+}
+
+func TestViewerOfIsTheOnlyIdentityResolution(t *testing.T) {
+	f := newFixture(t)
+	req := func(v *auth.Viewer) *http.Request {
+		r := httptest.NewRequest("GET", "/api/x", nil)
+		if v != nil {
+			r = r.WithContext(auth.WithViewer(r.Context(), *v))
+		}
+		return r
+	}
+	if _, ok := f.srv.viewerOf(req(nil)); ok {
+		t.Fatal("沒登入應回 ok=false")
+	}
+	v, ok := f.srv.viewerOf(req(&auth.Viewer{Subject: "u1", Name: "顯示名稱", Groups: []string{"全體", "企劃組"}}))
+	if want := (knowledge.Viewer{Subject: "u1", Groups: []string{"全體", "企劃組"}}); !ok || !reflect.DeepEqual(v, want) {
+		t.Fatalf("一般成員: %+v，應為 %+v", v, want)
+	}
+	v, _ = f.srv.viewerOf(req(&auth.Viewer{Subject: "u2", Groups: []string{"全體", "admins"}}))
+	if !v.Admin {
+		t.Fatal("屬於管理者群組應是 Admin")
+	}
+	// 管理者身分只看設定的管理者群組：叫 admin 的內容群組、或名稱相近的群組都不算。
+	for _, g := range []string{"admin", "Admins", "admins ", "x/admins", "管理者"} {
+		if v, _ := f.srv.viewerOf(req(&auth.Viewer{Subject: "u3", Groups: []string{g}})); v.Admin {
+			t.Errorf("群組 %q 不該讓人變成管理者", g)
+		}
+	}
+	// 回傳的是複本，改它不會動到工作階段裡的群組。
+	src := &auth.Viewer{Subject: "u4", Groups: []string{"a", "b"}}
+	v, _ = f.srv.viewerOf(req(src))
+	v.Groups[0] = "改過"
+	if src.Groups[0] != "a" {
+		t.Fatal("viewerOf 回傳的群組應是複本")
+	}
+}
+
+func TestCookieSecureFollowsPublicURL(t *testing.T) {
+	for _, tc := range []struct {
+		yaml   string
+		secure bool
+	}{
+		{"public_url: http://localhost:8080\n", false},
+		{"public_url: https://wiki.example\n", true},
+		{"public_url: https://wiki.example\nauth: {cookie_secure: true}\n", true},
+		{"public_url: http://localhost:8080\nauth: {cookie_secure: true}\n", true},
+		{"public_url: http://localhost:8080\nauth: {cookie_secure: false}\n", false},
+	} {
+		c, err := ParseConfig([]byte(tc.yaml))
+		if err != nil || c.Auth.Secure != tc.secure {
+			t.Errorf("%q → Secure=%v（%v），應為 %v", tc.yaml, c.Auth.Secure, err, tc.secure)
+		}
 	}
 }

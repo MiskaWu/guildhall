@@ -66,6 +66,17 @@ func ParseConfig(raw []byte) (Config, error) {
 	if c.Auth.RedirectURL == "" {
 		c.Auth.RedirectURL = origin + "/auth/callback"
 	}
+	// cookie 的 Secure：沒寫就跟著 public_url 的 scheme。https 的網站不准關掉，
+	// 否則工作階段 cookie 會在任何一次 http 請求中明文外送。
+	https := strings.HasPrefix(origin, "https://")
+	switch explicit := c.Auth.CookieSecure; {
+	case explicit == nil:
+		c.Auth.Secure = https
+	case !*explicit && https:
+		return Config{}, fmt.Errorf("public_url 是 https，auth.cookie_secure 不能設成 false")
+	default:
+		c.Auth.Secure = *explicit
+	}
 	return c, nil
 }
 

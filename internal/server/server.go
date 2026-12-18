@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"guildhall/internal/auth"
+	"guildhall/internal/knowledge"
 	"guildhall/internal/server/problem"
 )
 
@@ -113,16 +114,36 @@ func (s *Server) branding(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	v, _ := auth.ViewerFrom(r.Context())
-	admin := false
+// viewerOf 是「這個請求是誰在問」唯一的算法：身分來自工作階段，群組來自登入資訊，
+// 是否為管理者由設定的管理者群組決定。所有路由（/api/me、之後的知識路由）都只用它，
+// 不各自去讀 context 或比對群組。沒登入回 ok=false。
+func (s *Server) viewerOf(r *http.Request) (knowledge.Viewer, bool) {
+	v, ok := auth.ViewerFrom(r.Context())
+	if !ok {
+		return knowledge.Viewer{}, false
+	}
+	out := knowledge.Viewer{Subject: v.Subject, Groups: append([]string{}, v.Groups...)}
 	for _, g := range v.Groups {
-		admin = admin || s.admins[g]
+		if s.admins[g] {
+			out.Admin = true
+			break
+		}
+	}
+	return out, true
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	v, _ := s.viewerOf(r)
+	name := v.Subject // 顯示名稱只給畫面用，不是領域的觀看者資料
+	if av, ok := auth.ViewerFrom(r.Context()); ok {
+		name = av.Name
 	}
 	writeJSON(w, http.StatusOK, struct {
-		auth.Viewer
-		Admin bool `json:"admin"`
-	}{v, admin})
+		Subject string   `json:"subject"`
+		Name    string   `json:"name"`
+		Groups  []string `json:"groups"`
+		Admin   bool     `json:"admin"`
+	}{v.Subject, name, v.Groups, v.Admin})
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) {
