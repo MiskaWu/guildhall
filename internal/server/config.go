@@ -4,7 +4,9 @@ package server
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -13,18 +15,23 @@ import (
 
 // Config 是整份設定檔。品牌與登入都由部署設定決定，repo 內不放任何組織的資料。
 type Config struct {
-	Listen   string      `yaml:"listen"`
-	WebDir   string      `yaml:"web_dir"`
-	Branding Branding    `yaml:"branding"`
-	Auth     auth.Config `yaml:"auth"`
+	Listen string `yaml:"listen"`
+	// PublicURL 是使用者在瀏覽器看到的網址（含 scheme 與主機），改狀態請求的 Origin 要與它一致，
+	// 登入回呼網址也預設由它推出。
+	PublicURL string `yaml:"public_url"`
+	WebDir    string `yaml:"web_dir"`
+	// AdminGroups 列出管理者群組；觀看者屬於其中任一個，GET /api/me 的 admin 就是 true。
+	AdminGroups []string    `yaml:"admin_groups"`
+	Branding    Branding    `yaml:"branding"`
+	Auth        auth.Config `yaml:"auth"`
 }
 
-// Branding 是 GET /api/branding 回傳的內容。
+// Branding 是品牌設定。Colors 的鍵是 CSS 自訂屬性名（不含開頭的 --），例如 accent。
 type Branding struct {
-	Name     string `yaml:"name" json:"name"`
-	LogoURL  string `yaml:"logo_url" json:"logoUrl"`
-	Color    string `yaml:"color" json:"color"`
-	HomeText string `yaml:"home_text" json:"homeText"`
+	Name     string            `yaml:"name"`
+	LogoURL  string            `yaml:"logo_url"`
+	Colors   map[string]string `yaml:"colors"`
+	HomeText string            `yaml:"home_text"`
 }
 
 // LoadConfig 讀 YAML 設定檔。未知的欄位視為錯誤，免得打錯字被默默忽略。
@@ -52,5 +59,21 @@ func ParseConfig(raw []byte) (Config, error) {
 	if c.Branding.Name == "" {
 		c.Branding.Name = "Guildhall"
 	}
+	origin, err := OriginOf(c.PublicURL)
+	if err != nil {
+		return Config{}, fmt.Errorf("設定 public_url: %w", err)
+	}
+	if c.Auth.RedirectURL == "" {
+		c.Auth.RedirectURL = origin + "/auth/callback"
+	}
 	return c, nil
+}
+
+// OriginOf 從公開網址取出 Origin 標頭會長的樣子（scheme://host[:port]）。
+func OriginOf(publicURL string) (string, error) {
+	u, err := url.Parse(publicURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("必須是 http(s)://主機[:埠] 形式，實際為 %q", publicURL)
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Host), nil
 }

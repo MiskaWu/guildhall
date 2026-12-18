@@ -27,7 +27,7 @@ go run ./cmd/server -config deploy/dev/server.dev.yaml
 瀏覽器開 <http://localhost:8080/auth/login> 會導向 Casdoor 登入頁，登入後回到 Guildhall。
 網址一律用 `localhost`，不要換成 `127.0.0.1`：issuer 與 redirect URL 都是 `localhost`，混用會讓 cookie 與 issuer 對不上。
 
-不開瀏覽器、直接走一遍登入（登入前 401、登入、`/api/me` 帶出群組、登出、再 401）：
+不開瀏覽器、直接走一遍登入（登入前 401、登入、`/api/me` 帶出群組與 admin、跨站登出被擋、登出、再 401）：
 
 ```bash
 deploy/dev/smoke.sh bob
@@ -48,6 +48,8 @@ redirect URL `http://localhost:8080/auth/callback`。
 Casdoor 的 ID token 用 `groups` claim 放群組，值是 `<組織>/<群組名>`，例如 `dev-org/planning`
 （群組名：`everyone` 全體、`planning` 企劃組、`art` 美術組）。所以開發時 Viewer 的群組長這樣；
 換成 Entra 之後值與 claim 名稱由 `auth.groups_claim` 決定，領域層只把群組當成不透明的字串比對。
+
+`admin_groups` 設成 `dev-org/planning`，所以 alice 與 carol 的 `/api/me` 會有 `admin: true`，bob 與 dave 是 false。
 
 Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`，密碼 `123`（Casdoor 內建預設，僅限本機）。
 

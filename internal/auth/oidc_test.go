@@ -97,7 +97,7 @@ func (e *env) startLogin(t *testing.T, c *http.Client, query string) string {
 // login 走完整個登入，回傳 callback 的回應。
 func (e *env) login(t *testing.T, c *http.Client, user map[string]any) *http.Response {
 	t.Helper()
-	q := e.idp.Approve(t, e.startLogin(t, c, "?return_to=/search%3Fq%3Dx"), user)
+	q := e.idp.Approve(t, e.startLogin(t, c, "?next=/search%3Fq%3Dx"), user)
 	return do(t, c, "GET", e.app.URL+"/auth/callback?"+q.Encode())
 }
 
@@ -127,7 +127,7 @@ func TestLoginSuccessCarriesViewerAndGroups(t *testing.T) {
 	c := e.browser(t)
 	resp := e.login(t, c, alice())
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/search?q=x" {
-		t.Fatalf("callback 應導回 return_to，實際 %d %q", resp.StatusCode, resp.Header.Get("Location"))
+		t.Fatalf("callback 應導回 next，實際 %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	var session *http.Cookie
 	for _, ck := range resp.Cookies() {
@@ -355,10 +355,10 @@ func TestReturnToOnlyAllowsLocalPaths(t *testing.T) {
 	} {
 		e := newEnv(t, nil)
 		b := e.browser(t)
-		q := e.idp.Approve(t, e.startLogin(t, b, "?return_to="+url.QueryEscape(in)), alice())
+		q := e.idp.Approve(t, e.startLogin(t, b, "?next="+url.QueryEscape(in)), alice())
 		resp := do(t, b, "GET", e.app.URL+"/auth/callback?"+q.Encode())
 		if got := resp.Header.Get("Location"); got != want {
-			t.Errorf("return_to=%q 導向 %q，應為 %q", in, got, want)
+			t.Errorf("next=%q 導向 %q，應為 %q", in, got, want)
 		}
 	}
 }

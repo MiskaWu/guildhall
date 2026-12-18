@@ -13,6 +13,8 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"guildhall/internal/server/problem"
 )
 
 // Config 是 OIDC 登入的設定，對應設定檔的 auth 區塊。
@@ -138,20 +140,20 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	oc, _, err := s.ready()
 	if err != nil {
 		s.logger.Error("登入無法開始", "err", err)
-		http.Error(w, "登入服務暫時無法使用", http.StatusBadGateway)
+		problem.Write(w, http.StatusBadGateway, "login service unavailable")
 		return
 	}
 	state, err1 := randomToken(32)
 	nonce, err2 := randomToken(32)
 	if err := errors.Join(err1, err2); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		problem.Write(w, http.StatusInternalServerError, "")
 		return
 	}
 	verifier := oauth2.GenerateVerifier()
 	s.pending.put(state, pendingLogin{
 		nonce:    nonce,
 		verifier: verifier,
-		returnTo: safeReturnTo(r.URL.Query().Get("return_to")),
+		next:     safeNext(r.URL.Query().Get("next")),
 		expires:  time.Now().Add(loginTTL),
 	})
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
@@ -172,12 +174,12 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	oc, verifier, err := s.ready()
 	if err != nil {
 		s.logger.Error("登入無法完成", "err", err)
-		http.Error(w, "登入服務暫時無法使用", http.StatusBadGateway)
+		problem.Write(w, http.StatusBadGateway, "login service unavailable")
 		return
 	}
 	fail := func(status int, msg string, err error) {
 		s.logger.Warn("登入失敗", "reason", msg, "err", err)
-		http.Error(w, "登入失敗，請重新登入", status)
+		problem.Write(w, status, "login failed; start again from the login page")
 	}
 	// 登入用的 cookie 一次有效，不論成敗都清掉。
 	c, cerr := r.Cookie(s.loginCookie())
@@ -244,7 +246,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := randomToken(32)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		problem.Write(w, http.StatusInternalServerError, "")
 		return
 	}
 	exp := time.Now().Add(s.cfg.SessionTTL)
@@ -253,7 +255,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, s.sessionCookie(id, int(s.cfg.SessionTTL.Seconds())))
-	http.Redirect(w, r, login.returnTo, http.StatusFound)
+	http.Redirect(w, r, login.next, http.StatusFound)
 }
 
 // Logout 讓目前的工作階段失效並清掉 cookie。沒登入也回 204。
@@ -316,8 +318,8 @@ func groupsClaim(claims map[string]any, key string) []string {
 	return out
 }
 
-// safeReturnTo 只允許站內的相對路徑，避免登入後被導去別的網站。
-func safeReturnTo(p string) string {
+// safeNext 只允許站內的相對路徑，避免登入後被導去別的網站。
+func safeNext(p string) string {
 	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.ContainsAny(p, "\\\r\n") {
 		return "/"
 	}
@@ -334,8 +336,8 @@ func (s *Service) sessionCookie(value string, maxAge int) *http.Cookie {
 }
 
 type pendingLogin struct {
-	nonce, verifier, returnTo string
-	expires                   time.Time
+	nonce, verifier, next string
+	expires               time.Time
 }
 
 type pendingStore struct {

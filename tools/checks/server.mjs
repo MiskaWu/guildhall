@@ -19,13 +19,13 @@ try{
   const web=join(work,'web');mkdirSync(web)
   writeFileSync(join(web,'index.html'),'<!doctype html><title>spa</title>')
   writeFileSync(join(work,'config.yaml'),`listen: 127.0.0.1:${port}
+public_url: http://127.0.0.1:${port}
 web_dir: ${JSON.stringify(web)}
-branding: {name: 檢查用, color: "#123456"}
+branding: {name: 檢查用, colors: {accent: "#123456"}}
 auth:
   issuer: http://127.0.0.1:${dead}
   client_id: check
   client_secret: check-only
-  redirect_url: http://127.0.0.1:${port}/auth/callback
 `)
   child=spawn(bin,['-config',join(work,'config.yaml')],{stdio:['ignore','ignore','pipe']})
   let stderr='';child.stderr.on('data',d=>stderr+=d)
@@ -39,8 +39,11 @@ auth:
   const health=await (await fetch(base+'/healthz')).json()
   assert.deepEqual(health,{status:'ok',version:'check-1.2.3'},'版本應來自 ldflags')
   const branding=await (await fetch(base+'/api/branding')).json()
-  assert.equal(branding.name,'檢查用');assert.equal(branding.color,'#123456')
-  assert.equal((await fetch(base+'/api/me')).status,401)
+  assert.equal(branding.name,'檢查用');assert.equal(branding.colors.accent,'#123456');assert.equal(branding.logoUrl,null)
+  const me=await fetch(base+'/api/me')
+  assert.equal(me.status,401);assert.equal(me.headers.get('content-type'),'application/problem+json')
+  assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Origin:'https://evil.example'}})).status,403)
+  assert.equal((await fetch(base+'/auth/logout',{method:'POST',headers:{Origin:base}})).status,204)
   assert.equal((await fetch(base+'/api/anything/else')).status,401)
   assert.equal((await fetch(base+'/auth/login',{redirect:'manual'})).status,502,'提供者連不上時登入回 502')
   const spa=await fetch(base+'/some/client/route')

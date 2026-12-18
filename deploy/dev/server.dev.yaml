@@ -3,20 +3,22 @@
 # 這裡所有值都是本機假值，不要拿去任何共用或正式環境。
 
 listen: 127.0.0.1:8080
+public_url: http://localhost:8080 # 使用者在瀏覽器看到的網址；改狀態請求的 Origin 必須等於它
+admin_groups: [dev-org/planning] # 屬於其中任一群組的人，/api/me 的 admin 為 true（開發時 alice、carol 是管理者）
 web_dir: web/dist # 前端建置結果；沒建置時 / 回 404，API 照常運作
 
 # 品牌由部署設定決定；repo 內只放中性的預設。
 branding:
   name: Guildhall
   logo_url: ""
-  color: "#3b5bdb"
+  colors: { accent: "#3b5bdb" } # 鍵是 CSS 自訂屬性名（不含 --）
   home_text: 用「誰分享、在哪裡、什麼時候」加關鍵字，找回分享當時的那一版。
 
 auth:
   issuer: http://localhost:8000 # 必須和 Casdoor 的 origin 完全一致
   client_id: guildhall-dev-client
   client_secret: dev-only-client-secret-not-a-real-secret # 本機假值，同 init_data.json
-  redirect_url: http://localhost:8080/auth/callback
+  # redirect_url 不寫時由 public_url 推出：http://localhost:8080/auth/callback
   groups_claim: groups # Casdoor 的 ID token 用 groups；換 Entra 時改成它放群組的 claim
   name_claim: displayName # Casdoor 的 name 是帳號，顯示名稱在 displayName；Entra 用預設的 name
   cookie_name: guildhall_session

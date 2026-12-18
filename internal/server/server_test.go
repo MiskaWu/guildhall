@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,12 +50,12 @@ func newFixture(t *testing.T) *fixture {
 	store := auth.NewMemoryStore()
 	f := &fixture{idp: idp, store: store, web: web, logbuf: &bytes.Buffer{}}
 	logger := slog.New(slog.NewTextHandler(f.logbuf, nil))
+	ts := httptest.NewUnstartedServer(nil)
 	cfg := Config{
 		Listen: ":0", WebDir: web,
-		Branding: Branding{Name: "測試名稱", LogoURL: "/logo.svg", Color: "#336699", HomeText: "歡迎"},
+		PublicURL: "http://" + ts.Listener.Addr().String(), AdminGroups: []string{"admins"},
+		Branding: Branding{Name: "測試名稱", LogoURL: "/logo.svg", Colors: map[string]string{"accent": "#336699"}, HomeText: "歡迎"},
 	}
-	// 回呼網址等 httptest 伺服器起來才知道，先用占位，之後在 login 裡不會用到 cfg。
-	ts := httptest.NewUnstartedServer(nil)
 	cfg.Auth = auth.Config{Issuer: idp.URL, ClientID: "cid", ClientSecret: "csecret", RedirectURL: "http://" + ts.Listener.Addr().String() + "/auth/callback"}
 	a, err := auth.New(cfg.Auth, store, auth.WithLogger(logger))
 	if err != nil {
@@ -81,6 +82,9 @@ func write(t *testing.T, path, body string) {
 func (f *fixture) get(t *testing.T, c *http.Client, method, path string) (*http.Response, string) {
 	t.Helper()
 	req, _ := http.NewRequest(method, f.url+path, nil)
+	if method != "GET" && method != "HEAD" {
+		req.Header.Set("Origin", f.url) // 瀏覽器的改狀態請求都會帶；要測缺少或不符時用 rawSend
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -143,8 +147,8 @@ func TestEveryRouteDeclaresAccessAndIsEnforced(t *testing.T) {
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s 沒登入應回 401，實際 %d", r.Pattern, resp.StatusCode)
 		}
-		if !strings.Contains(body, "unauthenticated") {
-			t.Errorf("%s 的 401 內容不對: %q", r.Pattern, body)
+		if ct := resp.Header.Get("Content-Type"); ct != "application/problem+json" || !strings.Contains(body, `"status":401`) {
+			t.Errorf("%s 的 401 應是 problem+json，實際 %q %q", r.Pattern, ct, body)
 		}
 		resp, _ = f.get(t, session, method, path)
 		if resp.StatusCode == http.StatusUnauthorized {
@@ -170,7 +174,7 @@ func TestUnknownApiPathsRequireLoginToo(t *testing.T) {
 	}
 	c := f.loggedIn(t, map[string]any{"sub": "u1"})
 	resp, body := f.get(t, c, "GET", "/api/nope")
-	if resp.StatusCode != http.StatusNotFound || !strings.Contains(body, "not found") {
+	if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Content-Type") != "application/problem+json" || !strings.Contains(body, `"title":"Not Found"`) {
 		t.Fatalf("登入後的未知 API 路徑應回 JSON 404，實際 %d %q", resp.StatusCode, body)
 	}
 }
@@ -195,12 +199,13 @@ func TestLoginFlowEndToEnd(t *testing.T) {
 	f := newFixture(t)
 	c := f.loggedIn(t, map[string]any{"sub": "u-alice", "name": "Alice", "groups": []string{"企劃組", "全體"}})
 	resp, body := f.get(t, c, "GET", "/api/me")
-	var v auth.Viewer
+	var v map[string]any
 	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &v) != nil {
 		t.Fatalf("/api/me %d %q", resp.StatusCode, body)
 	}
-	if !reflect.DeepEqual(v, auth.Viewer{Subject: "u-alice", Name: "Alice", Groups: []string{"企劃組", "全體"}}) {
-		t.Fatalf("觀看者不對: %+v", v)
+	want := map[string]any{"subject": "u-alice", "name": "Alice", "groups": []any{"企劃組", "全體"}, "admin": false}
+	if !reflect.DeepEqual(v, want) {
+		t.Fatalf("/api/me %v，應為 %v", v, want)
 	}
 	if resp, _ := f.get(t, c, "POST", "/auth/logout"); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("登出 %d", resp.StatusCode)
@@ -217,13 +222,18 @@ func TestHealthzAndBranding(t *testing.T) {
 		t.Fatalf("healthz 沒帶版本: %q", body)
 	}
 	resp, body := f.get(t, anon(), "GET", "/api/branding")
-	var b map[string]string
+	var b map[string]any
 	if err := json.Unmarshal([]byte(body), &b); err != nil || resp.StatusCode != 200 {
 		t.Fatalf("branding %d %q", resp.StatusCode, body)
 	}
-	want := map[string]string{"name": "測試名稱", "logoUrl": "/logo.svg", "color": "#336699", "homeText": "歡迎"}
+	want := map[string]any{"name": "測試名稱", "logoUrl": "/logo.svg", "colors": map[string]any{"accent": "#336699"}, "homeText": "歡迎"}
 	if !reflect.DeepEqual(b, want) {
 		t.Fatalf("branding %v，應為 %v", b, want)
+	}
+	f.srv.cfg.Branding = Branding{Name: "X"}
+	_, body = f.get(t, anon(), "GET", "/api/branding")
+	if !strings.Contains(body, `"logoUrl":null`) || !strings.Contains(body, `"colors":{}`) {
+		t.Fatalf("沒設標誌時 logoUrl 應為 null、colors 應為空物件: %q", body)
 	}
 }
 
@@ -292,6 +302,7 @@ func TestRequestLogOmitsQueryString(t *testing.T) {
 
 func TestConfigParsing(t *testing.T) {
 	c, err := ParseConfig([]byte(`
+public_url: http://App.test:8080
 auth:
   issuer: http://idp
   session_ttl: 90m
@@ -301,14 +312,110 @@ branding:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c.Auth.RedirectURL != "http://app.test:8080/auth/callback" {
+		t.Fatalf("回呼網址應由 public_url 推出: %q", c.Auth.RedirectURL)
+	}
 	if c.Listen != ":8080" || c.WebDir != "web/dist" || c.Auth.SessionTTL != 90*time.Minute || c.Branding.Name != "X" {
 		t.Fatalf("預設值或解析不對: %+v", c)
 	}
-	d, _ := ParseConfig([]byte("listen: ':9'\n"))
+	d, _ := ParseConfig([]byte("listen: ':9'\npublic_url: http://x\n"))
 	if d.Branding.Name != "Guildhall" {
 		t.Fatalf("品牌名稱預設應是中性的 Guildhall，實際 %q", d.Branding.Name)
 	}
-	if _, err := ParseConfig([]byte("listn: ':9'\n")); err == nil {
+	if _, err := ParseConfig([]byte("listn: ':9'\npublic_url: http://x\n")); err == nil {
 		t.Fatal("打錯欄位名稱應報錯")
+	}
+	for _, bad := range []string{"", "app.test", "ftp://app.test", "http://"} {
+		if _, err := ParseConfig([]byte("public_url: " + strconv.Quote(bad) + "\n")); err == nil {
+			t.Fatalf("public_url=%q 應報錯", bad)
+		}
+	}
+}
+
+func TestAdminFlagFollowsConfiguredGroups(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		groups []string
+		want   string
+	}{{[]string{"全體"}, `"admin":false`}, {[]string{"全體", "admins"}, `"admin":true`}} {
+		c := f.loggedIn(t, map[string]any{"sub": "u", "name": "n", "groups": tc.groups})
+		if _, body := f.get(t, c, "GET", "/api/me"); !strings.Contains(body, tc.want) {
+			t.Errorf("群組 %v 的 /api/me 應含 %s，實際 %s", tc.groups, tc.want, body)
+		}
+	}
+}
+
+// rawSend 讓測試完全控制 Origin：origin 為 nil 表示不帶這個標頭。
+func (f *fixture) rawSend(t *testing.T, c *http.Client, method, path string, origin *string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(method, f.url+path, nil)
+	if origin != nil {
+		req.Header.Set("Origin", *origin)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp
+}
+
+func TestStateChangingRequestsNeedMatchingOrigin(t *testing.T) {
+	f := newFixture(t)
+	session := f.loggedIn(t, map[string]any{"sub": "u1", "name": "A"})
+	str := func(s string) *string { return &s }
+	bad := map[string]*string{
+		"缺少 Origin":       nil,
+		"別的網站":            str("https://evil.example"),
+		"同主機不同埠":          str(strings.Replace(f.url, "127.0.0.1:", "127.0.0.1:1", 1)),
+		"null（沙箱 iframe）": str("null"),
+		"空字串":             str(""),
+	}
+	// 對每一條已註冊路由，用它能接受的改狀態方法試；之後新增的路由自動被涵蓋。
+	for _, r := range f.srv.Routes() {
+		method, path := probe(r.Pattern)
+		methods := []string{method}
+		if !strings.Contains(r.Pattern, " ") {
+			methods = []string{"POST", "PUT", "DELETE", "PATCH"}
+		}
+		for _, m := range methods {
+			if m == "GET" {
+				continue
+			}
+			for name, origin := range bad {
+				if resp := f.rawSend(t, session, m, path, origin); resp.StatusCode != http.StatusForbidden {
+					t.Errorf("%s %s（%s）應 403，實際 %d", m, path, name, resp.StatusCode)
+				}
+			}
+			if resp := f.rawSend(t, session, m, path, str(f.url)); resp.StatusCode == http.StatusForbidden {
+				t.Errorf("%s %s Origin 正確卻被拒絕", m, path)
+			}
+		}
+	}
+	// 上面 Origin 正確的那次登出是真的登出了；換一個新的工作階段做後面的檢查。
+	session = f.loggedIn(t, map[string]any{"sub": "u2", "name": "B"})
+	req, _ := http.NewRequest("POST", f.url+"/auth/logout", nil)
+	resp, _ := session.Do(req)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 403 || resp.Header.Get("Content-Type") != "application/problem+json" || !strings.Contains(string(body), `"status":403`) {
+		t.Errorf("403 應是 problem+json: %d %q", resp.StatusCode, body)
+	}
+	// 被擋下的登出不能讓工作階段失效，否則跨站可以強迫別人登出。
+	if resp, _ := f.get(t, session, "GET", "/api/me"); resp.StatusCode != 200 {
+		t.Errorf("跨站登出被擋下後工作階段應仍有效，/api/me=%d", resp.StatusCode)
+	}
+	for _, m := range []string{"GET", "HEAD"} {
+		if resp := f.rawSend(t, session, m, "/api/me", nil); resp.StatusCode != 200 {
+			t.Errorf("%s /api/me 不帶 Origin 應可讀，實際 %d", m, resp.StatusCode)
+		}
+	}
+}
+
+func TestUnauthenticatedWithoutOriginStillGets401(t *testing.T) {
+	// 沒登入的 /api 一律 401，不因為缺 Origin 而改回 403。
+	f := newFixture(t)
+	if resp := f.rawSend(t, anon(), "POST", "/api/captures", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("實際 %d", resp.StatusCode)
 	}
 }

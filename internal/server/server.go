@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"guildhall/internal/auth"
+	"guildhall/internal/server/problem"
 )
 
 // Access 宣告一條路由要不要登入。每條路由註冊時都必須明寫。
@@ -27,6 +28,8 @@ type Server struct {
 	auth    *auth.Service
 	version string
 	logger  *slog.Logger
+	origin  string // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
+	admins  map[string]bool
 	mux     *http.ServeMux
 	routes  []Route
 }
@@ -35,7 +38,11 @@ func New(cfg Config, a *auth.Service, version string, logger *slog.Logger) *Serv
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{cfg: cfg, auth: a, version: version, logger: logger, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, auth: a, version: version, logger: logger, mux: http.NewServeMux(), admins: map[string]bool{}}
+	s.origin, _ = OriginOf(cfg.PublicURL)
+	for _, g := range cfg.AdminGroups {
+		s.admins[g] = true
+	}
 	s.register()
 	return s
 }
@@ -46,19 +53,20 @@ func (s *Server) register() {
 	s.handle("GET /api/branding", Public, s.branding)
 	s.handle("GET /api/me", Authenticated, s.me)
 	// Knowledge 的 API 之後掛在 /api/ 底下；沒有對應的路徑回 JSON 404，不要落到前端頁面。
-	s.handle("/api/", Authenticated, notFoundJSON)
+	s.handle("/api/", Authenticated, notFound)
 
 	s.handle("GET /auth/login", Public, s.auth.Login)
 	s.handle("GET /auth/callback", Public, s.auth.Callback)
 	s.handle("POST /auth/logout", Public, s.auth.Logout)
-	s.handle("/auth/", Public, notFoundJSON)
+	s.handle("/auth/", Public, notFound)
 
 	// 不寫方法：Go 的路由不允許「GET /」和「/api/」並存；方法限制在 staticHandler 裡。
 	s.handle("/", Public, staticHandler(s.cfg.WebDir).ServeHTTP)
 }
 
 func (s *Server) handle(pattern string, access Access, h http.HandlerFunc) {
-	var handler http.Handler = h
+	// 順序：先認身分，沒登入的 /api 一律 401、不透露其他事；再查 Origin；最後才進處理函式。
+	var handler http.Handler = sameOrigin(s.origin, h)
 	if access == Authenticated {
 		handler = requireViewer(handler)
 	}
@@ -77,7 +85,7 @@ func (s *Server) Handler() http.Handler {
 func requireViewer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := auth.ViewerFrom(r.Context()); !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+			problem.Write(w, http.StatusUnauthorized, "login required")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -89,16 +97,36 @@ func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) branding(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.cfg.Branding)
+	b := s.cfg.Branding
+	out := struct {
+		Name     string            `json:"name"`
+		LogoURL  *string           `json:"logoUrl"`
+		Colors   map[string]string `json:"colors"`
+		HomeText string            `json:"homeText"`
+	}{Name: b.Name, Colors: map[string]string{}, HomeText: b.HomeText}
+	if b.LogoURL != "" {
+		out.LogoURL = &b.LogoURL
+	}
+	for k, v := range b.Colors {
+		out.Colors[k] = v
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	v, _ := auth.ViewerFrom(r.Context())
-	writeJSON(w, http.StatusOK, v)
+	admin := false
+	for _, g := range v.Groups {
+		admin = admin || s.admins[g]
+	}
+	writeJSON(w, http.StatusOK, struct {
+		auth.Viewer
+		Admin bool `json:"admin"`
+	}{v, admin})
 }
 
-func notFoundJSON(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+func notFound(w http.ResponseWriter, _ *http.Request) {
+	problem.Write(w, http.StatusNotFound, "")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

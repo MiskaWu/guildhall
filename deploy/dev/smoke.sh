@@ -17,7 +17,7 @@ status() { curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -c "$JAR" "$@"; }
 say "登入前 /api/me → $(status "$APP/api/me")（應為 401）"
 
 # 1. 從應用程式開始登入，拿到導向 Casdoor 的網址（含 state、nonce、PKCE）
-LOC="$(curl -s -o /dev/null -w '%{redirect_url}' -b "$JAR" -c "$JAR" "$APP/auth/login?return_to=/search")"
+LOC="$(curl -s -o /dev/null -w '%{redirect_url}' -b "$JAR" -c "$JAR" "$APP/auth/login?next=/search")"
 query_param() { printf '%s' "$LOC" | tr '?&' '\n\n' | grep "^$1=" | head -1 | cut -d= -f2-; }
 STATE="$(query_param state)"
 
@@ -34,5 +34,6 @@ say "回呼 → ${CB}（應為 302 導向 /search）"
 say "登入後 /api/me →"
 curl -s -b "$JAR" -c "$JAR" "$APP/api/me" | jq -c .
 
-say "登出 → $(status -X POST "$APP/auth/logout")（應為 204）"
+say "跨站登出（Origin 不對）→ $(status -X POST -H 'Origin: https://evil.example' "$APP/auth/logout")（應為 403）"
+say "登出 → $(status -X POST -H "Origin: $APP" "$APP/auth/logout")（應為 204）"
 say "登出後 /api/me → $(status "$APP/api/me")（應為 401）"

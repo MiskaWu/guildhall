@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"runtime/debug"
 	"time"
+
+	"guildhall/internal/server/problem"
 )
 
 type statusRecorder struct {
@@ -56,7 +58,7 @@ func recoverPanics(l *slog.Logger, next http.Handler) http.Handler {
 				panic(rec)
 			}
 			l.Error("panic", "method", r.Method, "path", r.URL.Path, "panic", rec, "stack", string(debug.Stack()))
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+			problem.Write(w, http.StatusInternalServerError, "")
 		}()
 		next.ServeHTTP(w, r)
 	})
@@ -66,6 +68,22 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// sameOrigin 擋下跨站的改狀態請求：非讀取方法的 Origin 必須等於設定的公開網址，缺少也算不符。
+// 只靠 SameSite=Lax 不夠，這是第二道。
+func sameOrigin(origin string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if origin == "" || r.Header.Get("Origin") != origin {
+				problem.Write(w, http.StatusForbidden, "cross-origin request refused")
+				return
+			}
+		}
 		next.ServeHTTP(w, r)
 	})
 }
