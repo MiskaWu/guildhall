@@ -171,7 +171,10 @@ export interface paths {
         };
         /**
          * Download the original bytes of one version
-         * @description Always served as an attachment with X-Content-Type-Options nosniff, never rendered inline.
+         * @description Always served as an attachment, never rendered inline, with
+         *     X-Content-Type-Options nosniff, Cache-Control private, no-store and
+         *     Content-Security-Policy sandbox. Visibility is checked again after the
+         *     bytes are read, so a revoke that lands meanwhile still answers 404.
          */
         get: operations["downloadRaw"];
         put?: never;
@@ -214,9 +217,11 @@ export interface paths {
         /**
          * Upload a file as one sharing
          * @description The uploader must belong to the target group (administrators may use any
-         *     group). A new document is granted on its first capture. Uploading to an
-         *     existing document adds a version unless the bytes equal its latest one;
-         *     a revoked document refuses uploads with 409.
+         *     group), else 403 whatever the document. Without doc a new document is
+         *     created and granted, and the server assigns its ID. With doc the
+         *     document must be one the uploader can see; one that does not exist, is
+         *     revoked or is not visible answers 404 alike and nothing changes. A version
+         *     is added unless bytes, title and author equal the latest one.
          */
         post: operations["capture"];
         delete?: never;
@@ -332,6 +337,16 @@ export interface components {
         /** @description Does not exist or is not visible; the two are indistinguishable */
         NotFound: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Lost repeated races with other writers; retry later */
+        Busy: {
+            headers: {
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -571,6 +586,8 @@ export interface operations {
                 headers: {
                     /** @description attachment; filename*=UTF-8''<name> */
                     "Content-Disposition"?: string;
+                    /** @description The version digest in quotes */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -608,6 +625,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Problem"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
         };
     };
     capture: {
@@ -622,7 +640,7 @@ export interface operations {
                 "multipart/form-data": {
                     /** @description At most 8 MiB */
                     file: string;
-                    /** @description Existing document to add a version to; omit to create a new document whose ID the server assigns */
+                    /** @description Existing document, visible to the uploader, to add a version to; omit to create a new document whose ID the server assigns */
                     doc?: components["schemas"]["DocID"];
                     /** @description Defaults to the file name */
                     title?: string;
@@ -657,9 +675,10 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Problem"];
-            409: components["responses"]["Problem"];
+            404: components["responses"]["NotFound"];
             413: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            503: components["responses"]["Busy"];
         };
     };
 }

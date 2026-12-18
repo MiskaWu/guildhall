@@ -100,6 +100,7 @@ func run(db string, args []string, out io.Writer) error {
 		set.StringVar(&q.Source, "source", "", "source")
 		set.StringVar(&q.From, "from", "", "YYYY-MM-DD")
 		set.StringVar(&q.To, "to", "", "YYYY-MM-DD")
+		set.IntVar(&q.Limit, "limit", 0, "documents to return (0 = at most 100)")
 		if err = set.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -110,8 +111,8 @@ func run(db string, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if results == nil {
-			results = []knowledge.Result{}
+		if results.Docs == nil {
+			results.Docs = []knowledge.Result{}
 		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -136,7 +137,7 @@ func run(db string, args []string, out io.Writer) error {
 			_, err = fmt.Fprintln(out, page.Version.Text)
 			return err
 		}
-		raw, err := lib.Raw(ctx, operator, args[1], n)
+		_, raw, err := lib.Raw(ctx, operator, args[1], n)
 		if err != nil {
 			return err
 		}

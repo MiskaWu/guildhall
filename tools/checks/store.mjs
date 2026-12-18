@@ -84,12 +84,22 @@ const declared = readdirSync('internal/store').filter(f => f.endsWith('_test.go'
   .flatMap(f => [...readFileSync(`internal/store/${f}`, 'utf8').matchAll(/^func (Test\w+)\(/gm)].map(m => m[1]))
 assert.ok(declared.length >= 10, `only ${declared.length} tests declared in internal/store`)
 // Tests that must exist by name: removing one must not go unnoticed.
-for (const name of ['TestLibraryMatchesModel', 'TestTextPostgreSQLRejectsIsInvalid', 'TestOnlyOneConcurrentWriterWins', 'TestCandidatesNeverMissAMatch']) {
+for (const name of ['TestLibraryMatchesModel', 'TestTextPostgreSQLRejectsIsInvalid', 'TestOnlyOneConcurrentWriterWins', 'TestCandidatesNeverMissAMatch',
+  'TestCandidatesPagingSurvivesFalsePositives', 'TestSlowStatementsAreCutOff']) {
   assert.ok(declared.includes(name), `${name} is no longer declared`)
 }
-// The model must really have enumerated histories, not returned early.
+// The model must really have enumerated every history of the configured
+// length, not returned early: sum of A^k for k = 1..L, with A the alphabet size
+// of knowledgetest and L the modelLength constant of the test.
+const alphabet = readFileSync('internal/knowledge/knowledgetest/model.go', 'utf8').match(/^const Alphabet = "(\w+)"/m)?.[1]
+const length = Number(readFileSync('internal/store/library_test.go', 'utf8').match(/^const modelLength = (\d+)/m)?.[1])
+assert.ok(alphabet && length >= 1, 'cannot read the model alphabet or modelLength')
+let histories = 0
+for (let k = 1, n = 1; k <= length; k++) { n *= alphabet.length; histories += n }
 const model = events.find(e => e.Test === 'TestLibraryMatchesModel' && /verified \d+ nonempty histories/.test(e.Output ?? ''))
 assert.ok(model, 'TestLibraryMatchesModel did not enumerate histories')
+assert.ok(model.Output.includes(`verified ${histories} nonempty histories through length ${length}`),
+  `expected ${histories} histories through length ${length}, got: ${model.Output.trim()}`)
 console.log('store:', model.Output.trim())
 const missing = declared.filter(t => !passed.includes(t))
 assert.deepEqual(missing, [], 'tests that did not report a pass')

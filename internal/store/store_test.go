@@ -33,7 +33,7 @@ var schemaSeq struct {
 // newPool returns a pool whose search_path is a fresh schema of its own, so
 // tests never see each other's tables. It skips when no database is given;
 // tools/checks/store.mjs makes sure the skip never goes unnoticed.
-func newPool(t *testing.T) *pgxpool.Pool {
+func newPool(t *testing.T, opts ...store.Option) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv(dsnEnv)
 	if dsn == "" {
@@ -52,7 +52,7 @@ func newPool(t *testing.T) *pgxpool.Pool {
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatalf("create schema: %v", err)
 	}
-	cfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := store.PoolConfig(dsn, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +72,9 @@ func newPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-func newRepo(t *testing.T) (*store.Repository, *pgxpool.Pool) {
+func newRepo(t *testing.T, opts ...store.Option) (*store.Repository, *pgxpool.Pool) {
 	t.Helper()
-	pool := newPool(t)
+	pool := newPool(t, opts...)
 	if err := store.Migrate(context.Background(), pool); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -94,8 +94,18 @@ func sharing(group, source, by, on string, v int) knowledge.Sharing {
 		SharedOn: on, URL: "https://chat.example/m/" + by, Version: v, Recorded: t0}
 }
 
-// stripped is what Load must return for a document saved as d.
+// stripped is what Load must return for a document saved as d: no version
+// texts, no bytes.
 func stripped(d knowledge.Document, rev uint64) knowledge.Document {
+	d = withText(d, rev)
+	for i := range d.Versions {
+		d.Versions[i].Text = ""
+	}
+	return d
+}
+
+// withText is what Candidates must return: version texts, no bytes.
+func withText(d knowledge.Document, rev uint64) knowledge.Document {
 	d.Rev = rev
 	d.Versions = slices.Clone(d.Versions)
 	for i := range d.Versions {
@@ -198,6 +208,19 @@ func TestRoundTripKeepsEverythingButRaw(t *testing.T) {
 		raw, err := repo.Raw(ctx, "hero", n)
 		if err != nil || string(raw) != want {
 			t.Fatalf("Raw(%d) = %q, %v; want %q", n, raw, err, want)
+		}
+	}
+	for n, want := range map[int]string{1: "HERO_07 需要 8 枚碎片", 2: "HERO_07 需要 12 枚碎片"} {
+		if text, err := repo.Text(ctx, "hero", n); err != nil || text != want {
+			t.Fatalf("Text(%d) = %q, %v; want %q", n, text, err, want)
+		}
+	}
+	for _, missing := range []struct {
+		id string
+		n  int
+	}{{"hero", 3}, {"hero", 0}, {"ghost", 1}} {
+		if _, err := repo.Text(ctx, missing.id, missing.n); !errors.Is(err, knowledge.ErrNotFound) {
+			t.Fatalf("Text(%s, %d) = %v; want ErrNotFound", missing.id, missing.n, err)
 		}
 	}
 }
@@ -442,20 +465,53 @@ func seed(t *testing.T, repo *store.Repository) []knowledge.Document {
 	return docs
 }
 
-func candidateIDs(t *testing.T, repo *store.Repository, v knowledge.Viewer, q knowledge.Query) []string {
+// batchSize is small on purpose: the corpus needs several batches per query.
+const batchSize = 3
+
+// readBatches pages through Candidates the way Library does, checks what each
+// batch must satisfy, and returns the batches.
+func readBatches(t *testing.T, repo *store.Repository, v knowledge.Viewer, q knowledge.Query, limit int) [][]knowledge.Document {
 	t.Helper()
-	docs, err := repo.Candidates(context.Background(), v, q)
-	if err != nil {
-		t.Fatalf("Candidates(%+v, %+v): %v", v, q, err)
-	}
-	var ids []string
-	for _, d := range docs {
-		for _, version := range d.Versions {
-			if version.Raw != nil {
-				t.Fatalf("Candidates returned the original bytes of %s v%d", d.ID, version.N)
+	var batches [][]knowledge.Document
+	after := ""
+	for {
+		docs, err := repo.Candidates(context.Background(), v, q, after, limit)
+		if err != nil {
+			t.Fatalf("Candidates(%+v, %+v, %q, %d): %v", v, q, after, limit, err)
+		}
+		if len(docs) > limit {
+			t.Fatalf("Candidates returned %d documents for limit %d", len(docs), limit)
+		}
+		prev := after
+		for _, d := range docs {
+			if d.ID <= prev { // Go compares strings bytewise, as COLLATE "C" does
+				t.Fatalf("Candidates not ascending after %q: %q follows %q", after, d.ID, prev)
+			}
+			prev = d.ID
+			for _, version := range d.Versions {
+				if version.Raw != nil {
+					t.Fatalf("Candidates returned the original bytes of %s v%d", d.ID, version.N)
+				}
 			}
 		}
-		ids = append(ids, d.ID)
+		if len(docs) == 0 {
+			return batches
+		}
+		batches = append(batches, docs)
+		if len(docs) < limit {
+			return batches
+		}
+		after = docs[len(docs)-1].ID
+	}
+}
+
+func candidateIDs(t *testing.T, repo *store.Repository, v knowledge.Viewer, q knowledge.Query) []string {
+	t.Helper()
+	var ids []string
+	for _, batch := range readBatches(t, repo, v, q, batchSize) {
+		for _, d := range batch {
+			ids = append(ids, d.ID)
+		}
 	}
 	return ids
 }
@@ -594,11 +650,74 @@ func TestCandidatesReturnWholeDocuments(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := newRepo(t)
 	docs := seed(t, repo)
-	got, err := repo.Candidates(ctx, viewers[5], knowledge.Query{Terms: "beta"})
+	got, err := repo.Candidates(ctx, viewers[5], knowledge.Query{Terms: "beta"}, "", 10)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("Candidates = %v, %v", got, err)
 	}
-	if want := stripped(docs[1], 1); !reflect.DeepEqual(got[0], want) {
-		t.Fatalf("candidate must be the full document without bytes:\n got %+v\nwant %+v", got[0], want)
+	if want := withText(docs[1], 1); !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("candidate must be the full document with version texts and without bytes:\n got %+v\nwant %+v", got[0], want)
+	}
+	if limited, _ := repo.Candidates(ctx, viewers[5], knowledge.Query{}, "", 0); len(limited) != 0 {
+		t.Fatalf("limit 0 returned %d documents", len(limited))
+	}
+}
+
+// False positives take room in a batch. This corpus is built so that every
+// batch before the real matches holds nothing but false positives: a reader
+// that stopped at the first batch, or at the first short one, would see
+// nothing; paging by the cursor finds every real match.
+func TestCandidatesPagingSurvivesFalsePositives(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := newRepo(t)
+	save := func(id, text string) {
+		d := knowledge.Document{ID: id, Allowed: true, Checked: t0,
+			Versions: []knowledge.Version{version(1, "Filler", text, []byte(id))},
+			Sharings: []knowledge.Sharing{sharing("x", "nas", "a", "2026-12-18", 1)}}
+		if err := repo.Save(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// "xi" holds an i, so a dotless ı passes the SQL test; it is no real match.
+	for i := 0; i < 40; i++ {
+		save(fmt.Sprintf("fp%02d", i), "ıı")
+	}
+	real := []string{"zz1", "zz2", "zz3"}
+	for _, id := range real {
+		save(id, "an XI inside")
+	}
+	save("zz4", "unrelated") // after the real ones, filtered out by SQL
+	viewer, query := knowledge.Viewer{Subject: "x", Groups: []string{"x"}}, knowledge.Query{Terms: "xi"}
+
+	for _, limit := range []int{1, 2, 7, 10, 43, 44, 1000} {
+		batches := readBatches(t, repo, viewer, query, limit)
+		seen := map[string]bool{}
+		falsePositives := 0
+		for bi, batch := range batches {
+			for _, d := range batch {
+				seen[d.ID] = true
+				if strings.HasPrefix(d.ID, "fp") {
+					falsePositives++
+				} else if bi == 0 && limit < 40 {
+					t.Fatalf("limit %d: a real match in the first batch; the corpus no longer fills it with false positives", limit)
+				}
+			}
+		}
+		for _, id := range real {
+			if !seen[id] {
+				t.Errorf("limit %d: paging missed %s (saw %d batches)", limit, id, len(batches))
+			}
+		}
+		if falsePositives != 40 {
+			t.Errorf("limit %d: %d false positives came back, want 40 (the test is meaningless otherwise)", limit, falsePositives)
+		}
+	}
+
+	// And the first batch alone is all noise, which is the point of the cursor.
+	first, err := repo.Candidates(ctx, viewer, query, "", 10)
+	if err != nil || len(first) != 10 || !strings.HasPrefix(first[9].ID, "fp") {
+		t.Fatalf("first batch = %d documents, %v", len(first), err)
+	}
+	if next, _ := repo.Candidates(ctx, viewer, query, "fp39", 10); len(next) != 3 || next[0].ID != "zz1" {
+		t.Fatalf("batch after fp39 = %v; want zz1..zz3", next)
 	}
 }

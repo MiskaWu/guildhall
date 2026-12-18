@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,14 +28,58 @@ type Repository struct {
 
 var _ knowledge.Repository = (*Repository)(nil)
 
+// DefaultStatementTimeout cuts off any single statement that runs longer,
+// lock waits included, so a stuck query cannot hold a request forever.
+const DefaultStatementTimeout = 5 * time.Second
+
+// Option configures a pool made by PoolConfig or Open.
+type Option func(*options)
+
+type options struct{ statementTimeout *time.Duration }
+
+// WithStatementTimeout sets the per-statement time limit; 0 turns it off.
+func WithStatementTimeout(d time.Duration) Option {
+	return func(o *options) { o.statementTimeout = &d }
+}
+
+// PoolConfig parses dsn and sets statement_timeout on every connection:
+// the option if given, else a statement_timeout already in the DSN, else
+// DefaultStatementTimeout.
+func PoolConfig(dsn string, opts ...Option) (*pgxpool.Config, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("store: connection string: %w", err)
+	}
+	if o.statementTimeout == nil {
+		if _, set := cfg.ConnConfig.RuntimeParams["statement_timeout"]; set {
+			return cfg, nil
+		}
+		d := DefaultStatementTimeout
+		o.statementTimeout = &d
+	}
+	if *o.statementTimeout < 0 {
+		return nil, errors.New("store: statement timeout must not be negative")
+	}
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(o.statementTimeout.Milliseconds(), 10)
+	return cfg, nil
+}
+
 // New wraps a pool whose schema is already migrated (see Migrate). The caller
-// keeps ownership of the pool.
+// keeps ownership of the pool and its statement timeout (see PoolConfig).
 func New(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
 // Open connects to dsn, migrates the schema and returns a Repository that owns
 // its pool; release it with Close.
-func Open(ctx context.Context, dsn string) (*Repository, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+func Open(ctx context.Context, dsn string, opts ...Option) (*Repository, error) {
+	cfg, err := PoolConfig(dsn, opts...)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("store: connect: %w", err)
 	}
@@ -59,13 +104,36 @@ func int64Of(name string, v uint64) (int64, error) {
 	return int64(v), nil
 }
 
+// ErrTimeout: a statement ran into the pool's statement timeout and was cancelled.
+var ErrTimeout = errors.New("database statement timed out")
+
+// classified is a database error reduced to a category. Its message is the
+// category only: the database's own text can quote the SQL or the data, and
+// the layers above may show our message to users. The cause stays reachable
+// through errors.As and Unwrap, for logs.
+type classified struct {
+	op    string
+	kind  error
+	cause error
+}
+
+func (e *classified) Error() string        { return "store: " + e.op + ": " + e.kind.Error() }
+func (e *classified) Is(target error) bool { return target == e.kind }
+func (e *classified) Unwrap() error        { return e.cause }
+
 // fail wraps a database error. Text PostgreSQL cannot hold (a NUL character,
-// bytes that are not UTF-8) is the caller's bad input, so it wraps
-// knowledge.ErrInvalid and the API can answer 422 instead of 500.
+// bytes that are not UTF-8) is the caller's bad input and becomes
+// knowledge.ErrInvalid; the domain validates first, so this is the last line
+// of defence. A cancelled statement becomes ErrTimeout.
 func fail(op string, err error) error {
 	var pg *pgconn.PgError
-	if errors.As(err, &pg) && (pg.Code == "22021" /* character_not_in_repertoire */ || pg.Code == "22P05" /* untranslatable_character */) {
-		return fmt.Errorf("store: %s: %w: %w", op, knowledge.ErrInvalid, err)
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "22021", "22P05": // character_not_in_repertoire, untranslatable_character
+			return &classified{op, knowledge.ErrInvalid, err}
+		case "57014": // query_canceled: statement_timeout
+			return &classified{op, ErrTimeout, err}
+		}
 	}
 	return fmt.Errorf("store: %s: %w", op, err)
 }
@@ -79,7 +147,7 @@ func utc(t *time.Time) time.Time {
 
 // Load implements knowledge.Repository.
 func (r *Repository) Load(ctx context.Context, id string) (knowledge.Document, error) {
-	docs, err := r.query(ctx, `doc.id = $1`, id)
+	docs, err := r.query(ctx, false, ` WHERE doc.id = $1`, id)
 	if err != nil {
 		return knowledge.Document{}, err
 	}
@@ -89,18 +157,43 @@ func (r *Repository) Load(ctx context.Context, id string) (knowledge.Document, e
 	return docs[0], nil
 }
 
-// selectDocs reads whole documents, minus the original bytes, in one
-// statement: versions and sharings come back as JSON arrays, so a document is
-// one consistent snapshot and one round trip however many children it has.
-const selectDocs = `SELECT doc.id, doc.rev, doc.epoch, doc.allowed, doc.missing, doc.restored, doc.checked,
+// Text implements knowledge.Repository.
+func (r *Repository) Text(ctx context.Context, id string, n int) (string, error) {
+	var text string
+	err := r.pool.QueryRow(ctx, `SELECT body FROM versions WHERE doc = $1 AND n = $2`, id, n).Scan(&text)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", knowledge.ErrNotFound
+	}
+	if err != nil {
+		return "", fail("text", err)
+	}
+	return text, nil
+}
+
+// selectDocs builds the statement that reads whole documents, minus the
+// original bytes, in one go: versions and sharings come back as JSON arrays,
+// so a document is one consistent snapshot and one round trip however many
+// children it has. Version texts are included only on request.
+func selectDocs(withText bool) string {
+	text := ""
+	if withText {
+		text = `, 'text', v.body`
+	}
+	return `SELECT doc.id, doc.rev, doc.epoch, doc.allowed, doc.missing, doc.restored, doc.checked,
 	coalesce((SELECT json_agg(json_build_object('n', v.n, 'digest', v.digest, 'title', v.title,
-		'author', v.author, 'name', v.name, 'text', v.body, 'captured', v.captured) ORDER BY v.n)
+		'author', v.author, 'name', v.name, 'captured', v.captured` + text + `) ORDER BY v.n)
 		FROM versions v WHERE v.doc = doc.id), '[]'::json),
 	coalesce((SELECT json_agg(json_build_object('group', s.grp, 'source', s.source, 'channel', s.channel,
 		'sharedBy', s.shared_by, 'sharedOn', s.shared_on, 'url', s.url, 'version', s.version,
 		'recorded', s.recorded) ORDER BY s.pos)
 		FROM sharings s WHERE s.doc = doc.id), '[]'::json)
-	FROM documents doc WHERE `
+	FROM documents doc`
+}
+
+var (
+	selectBare     = selectDocs(false)
+	selectWithText = selectDocs(true)
+)
 
 type jsonVersion struct {
 	N        int       `json:"n"`
@@ -123,9 +216,14 @@ type jsonSharing struct {
 	Recorded time.Time `json:"recorded"`
 }
 
-// query returns the documents matching the SQL condition, ordered by ID.
-func (r *Repository) query(ctx context.Context, condition string, args ...any) ([]knowledge.Document, error) {
-	rows, err := r.pool.Query(ctx, selectDocs+condition+` ORDER BY doc.id COLLATE "C"`, args...)
+// query returns the documents selected by tail (a WHERE, ORDER BY and LIMIT
+// clause on the alias doc), with version texts when withText is set.
+func (r *Repository) query(ctx context.Context, withText bool, tail string, args ...any) ([]knowledge.Document, error) {
+	sql := selectBare
+	if withText {
+		sql = selectWithText
+	}
+	rows, err := r.pool.Query(ctx, sql+tail, args...)
 	if err != nil {
 		return nil, fail("read", err)
 	}

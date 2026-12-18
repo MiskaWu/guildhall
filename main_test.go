@@ -25,11 +25,14 @@ func TestWorkflow(t *testing.T) {
 	}
 	search := func(args ...string) []knowledge.Result {
 		t.Helper()
-		var rs []knowledge.Result
-		if err := json.Unmarshal([]byte(command(nil, append([]string{"search"}, args...)...)), &rs); err != nil {
+		var res knowledge.Results
+		if err := json.Unmarshal([]byte(command(nil, append([]string{"search"}, args...)...)), &res); err != nil {
 			t.Fatal(err)
 		}
-		return rs
+		if res.Docs == nil || res.Truncated {
+			t.Fatalf("search %v: want a list and no truncation, got %+v", args, res)
+		}
+		return res.Docs
 	}
 	command(nil, "apply", "testdata/demo.json")
 
@@ -53,8 +56,8 @@ func TestWorkflow(t *testing.T) {
 		t.Errorf("營地 belongs to 小芳's sharing: %+v", rs)
 	}
 	for _, args := range [][]string{{"search", "-by", "小明", "-source", "nas"}, {"search", "-by", "企劃甲"}, {"search", "-by", "小明", "-from", "2026-12-01"}} {
-		if command(nil, args...) != "[]" {
-			t.Errorf("false match %v", args)
+		if rs := search(args[1:]...); len(rs) != 0 {
+			t.Errorf("false match %v: %+v", args, rs)
 		}
 	}
 	if !strings.Contains(command(nil, "read", "hero", "1"), "8 枚") {
@@ -79,7 +82,7 @@ func TestWorkflow(t *testing.T) {
 	command(nil, "apply", "testdata/revoke.json")
 	command(knowledge.ErrDenied, "apply", "testdata/late.json")
 	command(knowledge.ErrDenied, "apply", "testdata/demo.json") // old batch must not re-enable history on partial failure
-	if command(nil, "search") != "[]" {
+	if len(search()) != 0 {
 		t.Fatal("document visible after revoke")
 	}
 	command(knowledge.ErrNotFound, "read", "hero", "1")

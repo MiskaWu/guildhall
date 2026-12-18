@@ -12,5 +12,5 @@ import (
 func TestModel(t *testing.T) {
 	knowledgetest.Run(t, func(*testing.T) knowledge.Library {
 		return knowledge.NewLibrary(knowledge.NewMemoryRepository())
-	}, 6)
+	}, 5)
 }

@@ -55,7 +55,7 @@ paths:
         - name: next
           in: query
           description: Same-origin path to return to after login. Anything else is ignored.
-          schema: { type: string, pattern: "^/(?!/)" }
+          schema: { type: string, pattern: "^/(?![/\\\\])[^\\x00-\\x1f\\x7f\\\\]*$" }
         - name: prompt
           in: query
           description: login forces the identity provider to ask for credentials again, to switch accounts. Other values are ignored.
@@ -162,7 +162,11 @@ paths:
       operationId: downloadRaw
       tags: [knowledge]
       summary: Download the original bytes of one version
-      description: Always served as an attachment with X-Content-Type-Options nosniff, never rendered inline.
+      description: |
+        Always served as an attachment, never rendered inline, with
+        X-Content-Type-Options nosniff, Cache-Control private, no-store and
+        Content-Security-Policy sandbox. Visibility is checked again after the
+        bytes are read, so a revoke that lands meanwhile still answers 404.
       parameters:
         - $ref: "#/components/parameters/DocID"
         - $ref: "#/components/parameters/VersionN"
@@ -171,6 +175,7 @@ paths:
           description: Original file
           headers:
             Content-Disposition: { schema: { type: string }, description: "attachment; filename*=UTF-8''<name>" }
+            ETag: { schema: { type: string }, description: The version digest in quotes }
           content:
             application/octet-stream:
               schema: { type: string, contentMediaType: application/octet-stream }
@@ -198,6 +203,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Busy" }
   /api/captures:
     post:
       operationId: capture
@@ -205,9 +211,11 @@ paths:
       summary: Upload a file as one sharing
       description: |
         The uploader must belong to the target group (administrators may use any
-        group). A new document is granted on its first capture. Uploading to an
-        existing document adds a version unless the bytes equal its latest one;
-        a revoked document refuses uploads with 409.
+        group), else 403 whatever the document. Without doc a new document is
+        created and granted, and the server assigns its ID. With doc the
+        document must be one the uploader can see; one that does not exist, is
+        revoked or is not visible answers 404 alike and nothing changes. A version
+        is added unless bytes, title and author equal the latest one.
       requestBody:
         required: true
         content:
@@ -217,7 +225,7 @@ paths:
               required: [file, group, source, sharedOn]
               properties:
                 file: { type: string, contentMediaType: application/octet-stream, description: At most 8 MiB }
-                doc: { $ref: "#/components/schemas/DocID", description: "Existing document to add a version to; omit to create a new document whose ID the server assigns" }
+                doc: { $ref: "#/components/schemas/DocID", description: "Existing document, visible to the uploader, to add a version to; omit to create a new document whose ID the server assigns" }
                 title: { type: string, maxLength: 200, description: Defaults to the file name }
                 author: { type: string, maxLength: 200 }
                 group: { type: string }
@@ -240,9 +248,10 @@ paths:
                   created: { type: boolean, description: A new version was stored }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Problem" }
-        "409": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Busy" }
 security:
   - session: []
 components:
@@ -251,6 +260,7 @@ components:
       type: apiKey
       in: cookie
       name: guildhall_session
+      description: Named __Host-guildhall_session when the public URL is https, which also forces Secure.
   parameters:
     DocID:
       name: id
@@ -275,6 +285,13 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     NotFound:
       description: Does not exist or is not visible; the two are indistinguishable
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Busy:
+      description: Lost repeated races with other writers; retry later
+      headers:
+        Retry-After: { schema: { type: integer } }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }

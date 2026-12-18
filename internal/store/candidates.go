@@ -10,8 +10,11 @@ import (
 
 // Candidates implements knowledge.Repository.
 //
-// The filter is deliberately coarse: it may return documents Library will
-// reject, never the reverse. Three rules keep it that way.
+// It reads in ID order (byte order, COLLATE "C") from the cursor `after`, at
+// most limit documents, each with its version texts. The filter is
+// deliberately coarse: it may let a document through that Library rejects
+// (a false positive takes room in a batch, which is why the caller pages),
+// never the reverse. Three rules keep it that way.
 //   - Only rules the contract states without room for interpretation are
 //     applied in SQL: the document is granted; some sharing is in one of the
 //     viewer's groups (or the viewer is an administrator); date bounds;
@@ -23,9 +26,15 @@ import (
 //     (İ ı ſ and the Kelvin sign) pass the case-insensitive test of any value
 //     containing the letter they fold to (i, s, k), so a Library that folds
 //     them cannot be contradicted.
-func (r *Repository) Candidates(ctx context.Context, v knowledge.Viewer, q knowledge.Query) ([]knowledge.Document, error) {
+func (r *Repository) Candidates(ctx context.Context, v knowledge.Viewer, q knowledge.Query, after string, limit int) ([]knowledge.Document, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
 	sql, args := candidateSQL(v, q)
-	return r.query(ctx, "doc.id IN ("+sql+")", args...)
+	args = append(args, after, limit)
+	n := len(args)
+	return r.query(ctx, true, fmt.Sprintf(` WHERE doc.id COLLATE "C" > $%d AND doc.id IN (%s)
+		ORDER BY doc.id COLLATE "C" LIMIT $%d`, n-1, sql, n), args...)
 }
 
 // foldEscape is the SQL " OR <expr> ~ '[...]'" tail that lets the non-ASCII

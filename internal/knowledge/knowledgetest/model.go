@@ -8,8 +8,9 @@
 // Histories are enumerated by increasing length over a fixed alphabet, so the
 // first failure is a shortest counterexample within that alphabet. Every
 // prefix of a history is itself an enumerated history, so observations are
-// checked once, at the end of each history; Apply's acceptance is checked at
-// every step. Set GUILDHALL_TRACE to a history to replay only that one.
+// checked once, at the end of each history; every step's acceptance and
+// receipt are checked as they happen. Set GUILDHALL_TRACE to a history to
+// replay only that one.
 package knowledgetest
 
 import (
@@ -28,45 +29,58 @@ import (
 
 // Alphabet of the enumerated histories.
 //
-//	G  grant
-//	R  revoke
-//	A  capture text A, shared by 小明 on discord for group x
-//	B  capture text B, shared by 小芳 on nas for group y
-//	C  capture text A, shared by 小芳 on nas for group y
+//	G  a source grants the document
+//	R  a source revokes it
+//	A  a source captures text A, shared by 小明 on discord for group x
+//	B  a source captures the long text B, shared by 小芳 on nas for group y
+//	C  a source captures text A, shared by 小芳 on nas for group y
 //	M  the source reports the document missing
-//	L  capture text B shared like A, scheduled under a stale epoch
-const Alphabet = "GRABCML"
+//	L  like B but shared like A, scheduled under a stale epoch
+//	T  like A but under another title
+//	S  like M, scheduled under a stale epoch
+//	U  a viewer of group y uploads text A to the document for group y
+const Alphabet = "GRABCMLTSU"
 
 const (
 	doc    = "hero"
 	title  = "角色升星設計"
+	title2 = "角色升星設計（修訂）"
 	author = "企劃甲"
 	name   = "spec.md"
 	textA  = "HERO_07 需要 8 枚碎片"
-	textB  = "HERO_07 需要 12 枚碎片 營地確認"
 )
 
+// textB is long enough that its snippet starts mid-text and is cut short.
+var textB = "HERO_07  升星需求整理\n\n" + strings.Repeat("一星到五星的碎片數量、金幣成本與等級門檻都列在下方表格。", 3) +
+	"最後決議：需要 12 枚碎片，營地確認後生效。" + strings.Repeat("附錄記錄了每次討論的時間與參與者。", 4)
+
 var (
-	ming = knowledge.Sharing{Group: "x", Source: "discord", Channel: "玩法設計", SharedBy: "小明", SharedOn: "2026-11-18", URL: "https://chat.example/m/1"}
-	fang = knowledge.Sharing{Group: "y", Source: "nas", Channel: "企劃目錄", SharedBy: "小芳", SharedOn: "2026-12-02"}
-	base = time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	ming     = knowledge.Sharing{Group: "x", Source: "discord", Channel: "玩法設計", SharedBy: "小明", SharedOn: "2026-11-18", URL: "https://chat.example/m/1"}
+	fang     = knowledge.Sharing{Group: "y", Source: "nas", Channel: "企劃目錄", SharedBy: "小芳", SharedOn: "2026-12-02"}
+	uploader = knowledge.Viewer{Subject: "uploader-y", Groups: []string{"y"}}
+	base     = time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 )
 
 type step struct {
 	action  knowledge.Action
 	text    string
+	title   string
 	sharing knowledge.Sharing
 	late    bool
+	upload  bool
 }
 
 var steps = map[byte]step{
 	'G': {action: knowledge.Grant},
 	'R': {action: knowledge.Revoke},
-	'A': {action: knowledge.Capture, text: textA, sharing: ming},
-	'B': {action: knowledge.Capture, text: textB, sharing: fang},
-	'C': {action: knowledge.Capture, text: textA, sharing: fang},
+	'A': {action: knowledge.Capture, text: textA, title: title, sharing: ming},
+	'B': {action: knowledge.Capture, text: textB, title: title, sharing: fang},
+	'C': {action: knowledge.Capture, text: textA, title: title, sharing: fang},
 	'M': {action: knowledge.Missing},
-	'L': {action: knowledge.Capture, text: textB, sharing: ming, late: true},
+	'L': {action: knowledge.Capture, text: textB, title: title, sharing: ming, late: true},
+	'T': {action: knowledge.Capture, text: textA, title: title2, sharing: ming},
+	'S': {action: knowledge.Missing, late: true},
+	'U': {action: knowledge.Capture, text: textA, title: title, sharing: fang, upload: true},
 }
 
 var viewers = []knowledge.Viewer{
@@ -81,6 +95,8 @@ var queries = []knowledge.Query{
 	{},
 	{Terms: "營地"},
 	{Terms: "8 枚"},
+	{Terms: "spec 營地"},
+	{Terms: "修訂"},
 	{SharedBy: "小明"},
 	{SharedBy: "小明", Terms: "營地"},
 	{Source: "DISCORD", Terms: "hero_07"},
@@ -122,6 +138,7 @@ func Run(t *testing.T, open func(t *testing.T) knowledge.Library, maxLen int) {
 
 type version struct {
 	text     string
+	title    string
 	captured time.Time
 }
 
@@ -135,15 +152,23 @@ type model struct {
 	checked  time.Time
 }
 
-func (m *model) denies(s step) bool {
-	switch s.action {
-	case knowledge.Capture, knowledge.Missing:
-		return !m.allowed || s.late
+// refusal returns the error the step must be refused with, or nil.
+func (m *model) refusal(s step) error {
+	switch {
+	case s.upload:
+		if len(m.visible(uploader)) == 0 {
+			return knowledge.ErrNotFound
+		}
+	case s.action == knowledge.Capture || s.action == knowledge.Missing:
+		if !m.allowed || s.late {
+			return knowledge.ErrDenied
+		}
 	}
-	return false
+	return nil
 }
 
-func (m *model) apply(s step, at time.Time) {
+// apply folds an accepted step and returns the receipt of a capture.
+func (m *model) apply(s step, at time.Time) knowledge.Receipt {
 	switch s.action {
 	case knowledge.Grant:
 		if !m.allowed {
@@ -163,8 +188,9 @@ func (m *model) apply(s step, at time.Time) {
 		m.checked = at
 	case knowledge.Capture:
 		n := len(m.versions)
-		if n == 0 || m.versions[n-1].text != s.text {
-			m.versions = append(m.versions, version{s.text, at})
+		created := n == 0 || m.versions[n-1].text != s.text || m.versions[n-1].title != s.title
+		if created {
+			m.versions = append(m.versions, version{s.text, s.title, at})
 			n++
 		}
 		sh := s.sharing
@@ -175,7 +201,9 @@ func (m *model) apply(s step, at time.Time) {
 		}
 		m.missing, m.restored = false, false
 		m.checked = at
+		return knowledge.Receipt{Doc: doc, Version: n, Created: created}
 	}
+	return knowledge.Receipt{}
 }
 
 func sameSharing(a, b knowledge.Sharing) bool {
@@ -193,27 +221,44 @@ func replay(t *testing.T, lib knowledge.Library, history string) {
 			t.Fatalf("GUILDHALL_TRACE=%s: unknown step %q", history, history[i])
 		}
 		at := base.Add(time.Duration(i+1) * time.Second)
-		c := knowledge.Change{Doc: doc, Action: s.action, At: at}
-		if s.action == knowledge.Capture || s.action == knowledge.Missing {
-			c.Epoch = m.epoch
-			if s.late {
-				c.Epoch = 0
-				if m.epoch > 2 {
-					c.Epoch = m.epoch - 2
+		want := m.refusal(s)
+		var err error
+		var got knowledge.Receipt
+		if s.upload {
+			got, err = lib.Upload(ctx, uploader, knowledge.Upload{Doc: doc, At: at, Title: s.title, Author: author,
+				Name: name, Raw: []byte(s.text), Text: s.text, Sharing: s.sharing})
+		} else {
+			c := knowledge.Change{Doc: doc, Action: s.action, At: at}
+			if s.action == knowledge.Capture || s.action == knowledge.Missing {
+				c.Epoch = m.epoch
+				if s.late {
+					c.Epoch = 0
+					if m.epoch > 2 {
+						c.Epoch = m.epoch - 2
+					}
 				}
 			}
+			if s.action == knowledge.Capture {
+				c.Title, c.Author, c.Name = s.title, author, name
+				c.Raw, c.Text, c.Sharing = []byte(s.text), s.text, s.sharing
+			}
+			err = lib.Apply(ctx, c)
 		}
-		if s.action == knowledge.Capture {
-			c.Title, c.Author, c.Name = title, author, name
-			c.Raw, c.Text, c.Sharing = []byte(s.text), s.text, s.sharing
+		if want != nil {
+			if !errors.Is(err, want) {
+				t.Fatalf("GUILDHALL_TRACE=%s at %s: want %v, got %v", history, history[:i+1], want, err)
+			}
+			if s.upload && got != (knowledge.Receipt{}) {
+				t.Fatalf("GUILDHALL_TRACE=%s at %s: refused upload returned receipt %+v", history, history[:i+1], got)
+			}
+			continue
 		}
-		err := lib.Apply(ctx, c)
-		denied := m.denies(s)
-		if denied != errors.Is(err, knowledge.ErrDenied) || (!denied && err != nil) {
-			t.Fatalf("GUILDHALL_TRACE=%s at %s: apply denied=%v, got %v", history, history[:i+1], denied, err)
+		if err != nil {
+			t.Fatalf("GUILDHALL_TRACE=%s at %s: want success, got %v", history, history[:i+1], err)
 		}
-		if !denied {
-			m.apply(s, at)
+		receipt := m.apply(s, at)
+		if s.upload && got != receipt {
+			t.Fatalf("GUILDHALL_TRACE=%s at %s: receipt want %+v, got %+v", history, history[:i+1], receipt, got)
 		}
 	}
 	observe(t, lib, history, &m)
@@ -233,7 +278,10 @@ func observe(t *testing.T, lib knowledge.Library, history string, m *model) {
 			if err != nil {
 				fail("viewer %s search %+v: %v", v.Subject, q, err)
 			}
-			if want, have := renderResults(m.search(seen, q)), renderResults(got); want != have {
+			if got.Truncated {
+				fail("viewer %s search %+v: truncated with one document", v.Subject, q)
+			}
+			if want, have := renderResults(m.search(seen, q)), renderResults(got.Docs); want != have {
 				fail("viewer %s search %+v\nwant:\n%shave:\n%s", v.Subject, q, want, have)
 			}
 		}
@@ -244,21 +292,27 @@ func observe(t *testing.T, lib knowledge.Library, history string, m *model) {
 				pos = opens[len(opens)-1]
 			}
 			page, err := lib.Open(ctx, v, doc, n)
-			raw, rawErr := lib.Raw(ctx, v, doc, n)
+			meta, raw, rawErr := lib.Raw(ctx, v, doc, n)
 			if !slices.Contains(opens, pos) {
 				if !errors.Is(err, knowledge.ErrNotFound) || page.Doc != "" || page.Version.Title != "" || len(page.Sharings) != 0 {
 					fail("viewer %s open v%d: want not found, got %v %+v", v.Subject, n, err, page)
 				}
-				if !errors.Is(rawErr, knowledge.ErrNotFound) || len(raw) != 0 {
-					fail("viewer %s raw v%d: want not found, got %v (%d bytes)", v.Subject, n, rawErr, len(raw))
+				if !errors.Is(rawErr, knowledge.ErrNotFound) || len(raw) != 0 || meta.N != 0 || meta.Title != "" {
+					fail("viewer %s raw v%d: want not found, got %v (%d bytes, %+v)", v.Subject, n, rawErr, len(raw), meta)
 				}
 				continue
 			}
 			if err != nil || rawErr != nil {
 				fail("viewer %s open v%d: %v / raw: %v", v.Subject, n, err, rawErr)
 			}
-			if want, have := renderPage(m.page(seen, opens, pos)), renderPage(page); want != have {
-				fail("viewer %s open v%d\nwant:\n%shave:\n%s", v.Subject, n, want, have)
+			want := m.page(seen, opens, pos)
+			if have := renderPage(page); renderPage(want) != have {
+				fail("viewer %s open v%d\nwant:\n%shave:\n%s", v.Subject, n, renderPage(want), have)
+			}
+			wantMeta := want.Version
+			wantMeta.Text = ""
+			if renderVersion(wantMeta) != renderVersion(meta) {
+				fail("viewer %s raw v%d metadata\nwant: %s\nhave: %s", v.Subject, n, renderVersion(wantMeta), renderVersion(meta))
 			}
 			if string(raw) != m.versions[pos-1].text {
 				fail("viewer %s raw v%d: got %q", v.Subject, n, raw)
@@ -306,6 +360,29 @@ func versionsOf(seen []knowledge.Sharing) []int {
 	return ns
 }
 
+// expectSnippet restates the Snippet rule of port.go over runes.
+func expectSnippet(text string, terms []string) string {
+	line := []rune(strings.Join(strings.Fields(text), " "))
+	lower := []rune(strings.ToLower(string(line)))
+	start := 0
+	for _, term := range terms {
+		if at := runeIndex(lower, []rune(term)); at >= 0 {
+			start = max(0, at-24)
+			break
+		}
+	}
+	return string(line[start:min(start+96, len(line))])
+}
+
+func runeIndex(s, sub []rune) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if slices.Equal(s[i:i+len(sub)], sub) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (m *model) search(seen []knowledge.Sharing, q knowledge.Query) []knowledge.Result {
 	terms := strings.Fields(strings.ToLower(q.Terms))
 	var matches []knowledge.Match
@@ -317,12 +394,12 @@ func (m *model) search(seen []knowledge.Sharing, q knowledge.Query) []knowledge.
 			q.To != "" && s.SharedOn > q.To {
 			continue
 		}
-		text := m.versions[s.Version-1].text
-		corpus := strings.ToLower(strings.Join([]string{doc, title, author, name, text}, "\n"))
+		v := m.versions[s.Version-1]
+		corpus := strings.ToLower(strings.Join([]string{doc, v.title, author, name, v.text}, "\n"))
 		if slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(corpus, term) }) {
 			continue
 		}
-		matches = append(matches, knowledge.Match{Sharing: s, Title: title, Author: author, Snippet: strings.Join(strings.Fields(text), " ")})
+		matches = append(matches, knowledge.Match{Sharing: s, Title: v.title, Author: author, Snippet: expectSnippet(v.text, terms)})
 	}
 	if len(matches) == 0 {
 		return nil
@@ -336,7 +413,7 @@ func (m *model) page(seen []knowledge.Sharing, opens []int, n int) knowledge.Pag
 	return knowledge.Page{
 		Doc: doc,
 		Version: knowledge.Version{N: n, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(v.text))),
-			Title: title, Author: author, Name: name, Text: v.text, Captured: v.captured},
+			Title: v.title, Author: author, Name: name, Text: v.text, Captured: v.captured},
 		Versions: opens, Sharings: seen,
 		Missing: m.missing, Restored: m.restored, Checked: m.checked,
 	}
@@ -365,11 +442,15 @@ func renderResults(rs []knowledge.Result) string {
 	return b.String()
 }
 
+func renderVersion(v knowledge.Version) string {
+	return fmt.Sprintf("v%d digest=%s title=%s author=%s name=%s captured=%s text=%q raw=%d",
+		v.N, v.Digest, v.Title, v.Author, v.Name, stamp(v.Captured), v.Text, len(v.Raw))
+}
+
 func renderPage(p knowledge.Page) string {
 	var b strings.Builder
-	v := p.Version
 	fmt.Fprintf(&b, "doc=%s versions=%v missing=%v restored=%v checked=%s\n", p.Doc, p.Versions, p.Missing, p.Restored, stamp(p.Checked))
-	fmt.Fprintf(&b, "  open v%d digest=%s title=%s author=%s name=%s captured=%s text=%q\n", v.N, v.Digest, v.Title, v.Author, v.Name, stamp(v.Captured), v.Text)
+	fmt.Fprintf(&b, "  open %s\n", renderVersion(p.Version))
 	for _, s := range p.Sharings {
 		fmt.Fprintf(&b, "  %s\n", renderSharing(s))
 	}
