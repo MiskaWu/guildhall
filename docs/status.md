@@ -4,14 +4,15 @@
 
 ## 現況
 
-- M1 骨架已併進 main，並依第一次程式碼審查改過（介面第二版）；服務已掛上知識路由，前端還只對假資料跑過：
+- 第一版端到端接通（2026-12-18）：登入、群組可見、上傳、搜尋、打開分享當時那一版、下載原檔、管理者撤下，在真伺服器上由瀏覽器測試走過。畫面還是骨架，等負責人挑設計方向後重做。
   - 領域規則：`internal/knowledge` 照 `port.go` 實作。登入者走 `Upload`（帶觀看者），來源走 `Apply`；搜尋上限 100 份、候選依編號分批；讀取不帶全文。獨立預期模型 `knowledgetest`（字母表 GRABCMLTSU）在記憶體版跑 111,110 條歷史，十種故意錯誤都抓得到。
   - 儲存：`internal/store` 的 PostgreSQL 版 Repository 與 `migrations/`，查詢逾時預設 5 秒；同一套預期模型在 PostgreSQL 上跑長度 2（110 條）。
-  - 服務與登入：`cmd/server`、`internal/server`、`internal/auth`，本機 Casdoor 在 `deploy/dev/`。群組變動 10 分鐘內生效（refresh token），登入中的狀態放在加密 cookie。知識路由已掛上：錯誤對照表只有一張，每個請求與回應都對照 `api/openapi.yaml` 驗；記憶體儲存可載入 `deploy/dev/seed/` 的合成資料。
-  - 前端：`web/`，型別由 `api/openapi.yaml` 產生；假資料只是固定回應，不實作規則。Playwright（只用 Chromium）在假資料模式跑 16 條，含組字中的 Enter 與 Escape；Windows 微軟注音與 macOS 中文輸入法上線前要人工各複測一次。
-- 驗收 `node tools/verify.mjs` 約 2 到 4 分鐘（本機實測 110 到 235 秒，看機器忙不忙）。CI 用 PostgreSQL 服務容器，瀏覽器在 CI 連系統函式庫一起裝。
-- 進行中：服務實連 PostgreSQL 跑完整情境、讓 Playwright 能對真服務跑（需要不上線的測試用登入提供者）。
-- 等負責人：畫面方向（設計稿三版）。
+  - 服務與登入：`cmd/server`、`internal/server`、`internal/auth`。群組變動 10 分鐘內生效（refresh token），登入中的狀態放在加密 cookie。錯誤對照表只有一張，每個請求與回應都對照 `api/openapi.yaml` 驗。`tools/checks/server.mjs` 在記憶體加種子資料與真 PostgreSQL 各跑一次完整故事。
+  - 開發與測試：本機 Casdoor 在 `deploy/dev/`；測試用登入提供者 `cmd/devidp` 只聽本機、只導回本機，正式伺服器不連進它（`cmd/server` 的測試檢查依賴樹）。
+  - 前端：`web/`，型別由 `api/openapi.yaml` 產生；假資料只是固定回應，不實作規則。Playwright（只用 Chromium）跑兩種：假資料模式 16 條（輸入法、固定連結、上傳畫面操作），真伺服器 17 條（alice／bob 的權限、舊版、上傳新版、登出、下載）。Windows 微軟注音與 macOS 中文輸入法上線前要人工各複測一次。
+- 驗收 `node tools/verify.mjs` 約 2 到 4 分鐘（本機實測 137 到 279 秒，看機器忙不忙）。CI 用 PostgreSQL 服務容器，瀏覽器在 CI 連系統函式庫一起裝；CI 還沒實跑過（公開 repo 還沒建立）。
+- 等負責人：畫面方向（設計稿三版）；建立公開 repo 並推送。
+- 畫面重做時一併處理：群組下拉顯示的是原始代號（如 `dev-org/planning`），要由部署設定給顯示名稱；來源（`discord`、`nas`、`chat`）沒有中文名稱對照。
 - 已知取捨：身分提供者連續 10 分鐘以上連不到時，所有人會被登出（安全優先）。版本號整份文件共用，看得出別組有版本。
 
 ## 已定案
@@ -39,7 +40,7 @@
 | 工作 | 負責的目錄 |
 |---|---|
 | 負責人：規格、預期模型、介面、API 契約、CI、驗收主程式、整合 | `docs/`、`api/`、`internal/knowledge/port.go`、`internal/knowledge/knowledgetest/`、`.github/`、`tools/verify.mjs` |
-| 後端骨架與登入 | `cmd/server/`、`internal/server/`、`internal/auth/`、`deploy/dev/`、`tools/checks/server.mjs` |
+| 後端骨架與登入 | `cmd/server/`、`cmd/devidp/`、`internal/server/`、`internal/auth/`、`deploy/dev/`、`tools/checks/server.mjs`、`tools/checks/serverdb/` |
 | 前端骨架 | `web/`、`tools/checks/web.mjs` |
 | 領域實作（M1 期間也負責命令列與突變檢查） | `internal/knowledge/`（不含 `port.go` 與 `knowledgetest/`）、根目錄 `main.go` 與 `main_test.go`、`tools/mutation.mjs` |
 | 儲存層 | `internal/store/`、`migrations/`、`tools/checks/store.mjs` |
