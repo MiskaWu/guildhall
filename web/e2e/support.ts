@@ -21,10 +21,13 @@ export class Ime {
     await this.cdp.send('Input.insertText', {text})
   }
 
-  /** 輸入法吃掉的按鍵：key 為 Process、keyCode 229（Safari 的組字結束那一次就是這樣）。 */
-  async processKey(): Promise<void> {
-    await this.cdp.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'Process', code: 'Enter', windowsVirtualKeyCode: 229})
-    await this.cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Process', code: 'Enter', windowsVirtualKeyCode: 229})
+  /**
+   * 輸入法吃掉的 Enter：key 仍是 Enter、keyCode 是 229（Safari 組字結束的那一次就是這樣，isComposing 已是 false）。
+   * 一定要 key=Enter：防護是看 Enter 才動作，key 是別的字的話，把防護拿掉測試照樣會過。
+   */
+  async processEnter(): Promise<void> {
+    await this.cdp.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229})
+    await this.cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229})
   }
 }
 

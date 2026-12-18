@@ -79,3 +79,36 @@ test.describe('收錄頁', () => {
     await expect(page.getByText(`替「${seed.doc.title}」上傳新版`)).toBeVisible()
   })
 })
+
+test.describe('離開前的提示', () => {
+  test('填過東西後按取消：先問；選留下就留在原地，欄位還在；選離開才走', async ({page}) => {
+    await page.goto('/capture')
+    await page.getByLabel(/頻道或資料夾/).fill('還沒送出')
+    const seen: {type: string; message: string}[] = []
+    page.once('dialog', (d) => {
+      seen.push({type: d.type(), message: d.message()})
+      void d.dismiss()
+    })
+    await page.getByRole('link', {name: '取消'}).click()
+    await expect.poll(() => seen.length).toBe(1)
+    expect(seen[0]!.type).toBe('confirm')
+    expect(seen[0]!.message).toContain('還有沒送出的內容')
+    await expect(page).toHaveURL(/\/capture$/)
+    await expect(page.getByLabel(/頻道或資料夾/)).toHaveValue('還沒送出')
+    page.once('dialog', (d) => void d.accept())
+    await page.getByRole('link', {name: '取消'}).click()
+    await expect(page).toHaveURL(/\/$/)
+  })
+
+  test('什麼都沒填就離開，不會有任何提示', async ({page}) => {
+    let asked = false
+    page.on('dialog', (d) => {
+      asked = true
+      void d.dismiss()
+    })
+    await page.goto('/capture')
+    await page.getByRole('link', {name: '取消'}).click()
+    await expect(page).toHaveURL(/\/$/)
+    expect(asked).toBe(false)
+  })
+})

@@ -99,3 +99,16 @@ test.describe('版本參數不合法', () => {
     await expect(page.getByRole('alert')).toHaveCount(0)
   })
 })
+
+test('「← 回搜尋」回到原本的搜尋條件；直接貼網址進來則帶回最近一次的條件', async ({page}) => {
+  await page.goto(`/search?q=${encodeURIComponent(seed.v1.query)}`)
+  await page.getByRole('link', {name: seed.doc.title}).first().click()
+  await expect(page).toHaveURL(/\/docs\//)
+  await page.getByRole('link', {name: '← 回搜尋'}).click()
+  await expect(page).toHaveURL(/\/search\?/)
+  await expect(page.getByRole('searchbox', {name: /關鍵字/})).toHaveValue(seed.v1.query)
+  // 沒有上一頁（新分頁貼網址）：同一個分頁記得最近一次的條件
+  await page.goto(`/docs/${seed.doc.id}?v=1`)
+  await page.getByRole('link', {name: '← 回搜尋'}).click()
+  await expect(page.getByRole('searchbox', {name: /關鍵字/})).toHaveValue(seed.v1.query)
+})

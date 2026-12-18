@@ -1,4 +1,4 @@
-import {getRouteApi, Link} from '@tanstack/react-router'
+import {getRouteApi, Link, useRouter} from '@tanstack/react-router'
 import {useState} from 'react'
 import {ApiError, type Page, type Sharing} from '../api/index.ts'
 import {isDocId} from '../core/docId.ts'
@@ -15,6 +15,7 @@ import {useApi} from './apiContext.tsx'
 import {DocLink} from './DocLink.tsx'
 import {DocUnavailable} from './DocUnavailable.tsx'
 import styles from './features.module.css'
+import {lastSearch} from './lastSearch.ts'
 import {usePage} from './queries.ts'
 import {StatusBanners} from './StatusNotes.tsx'
 
@@ -22,8 +23,16 @@ const route = getRouteApi('/docs/$id')
 
 const place = (s: Sharing) => placeLabel(s.source, s.channel)
 
+/** 「已複製」「兩版並排」這些頁面狀態以「文件＋版本」為範圍：換文件或換版本，內容元件整個重建，狀態不會帶過去。 */
 export function DocPage() {
+  const {id} = route.useParams()
+  const query = route.useSearch()
+  return <DocContent key={`${id}:${query.v ?? ''}`} />
+}
+
+function DocContent() {
   const api = useApi()
+  const router = useRouter()
   const {id} = route.useParams()
   const query = route.useSearch()
   // v 有給卻不合法：不發請求，和「找不到」同一個畫面（見 core/docQuery.ts）。
@@ -71,7 +80,17 @@ export function DocPage() {
   return (
     <>
       <div>
-        <Link to="/search" className={styles.lnk}>
+        {/* 有上一頁就走上一頁（搜尋條件、捲動位置都還在）；沒有（直接貼網址進來）才帶回最近一次的條件，沒有就是空搜尋。 */}
+        <Link
+          to="/search"
+          search={lastSearch()}
+          className={styles.lnk}
+          onClick={(e) => {
+            if (!router.history.canGoBack()) return
+            e.preventDefault()
+            router.history.back()
+          }}
+        >
           ← 回搜尋
         </Link>
       </div>

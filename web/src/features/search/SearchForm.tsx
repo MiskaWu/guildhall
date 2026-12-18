@@ -1,8 +1,7 @@
-import {useState, type FormEvent, type KeyboardEvent} from 'react'
-import {shouldBlockEscape, shouldSubmitOnEnter} from '../../core/ime.ts'
+import {useState, type FormEvent} from 'react'
 import {compactSearch, dateRangeError, type SearchQuery} from '../../core/search.ts'
 import {isSource, sourceLabels, sourceList} from '../../core/sources.ts'
-import {Button, SelectField, TextField} from '../../ui/index.ts'
+import {Button, Form, SelectField, TextField} from '../../ui/index.ts'
 import styles from '../features.module.css'
 
 // home：首頁的大表單；page：搜尋頁頂端；bar：其他頁面標頭裡只有關鍵字的一列。
@@ -16,12 +15,6 @@ export function SearchForm({initial, onSubmit, variant}: Props) {
   const set = (key: keyof SearchQuery) => (value: string) => setQ((prev) => ({...prev, [key]: value}))
   const rangeError = dateRangeError(q)
 
-  // 組字中：Enter 是選字、不送出；Escape 是取消組字、不能順便清空欄位。
-  const guardIme = (e: KeyboardEvent<HTMLFormElement>) => {
-    if (!(e.target instanceof HTMLInputElement)) return
-    const k = e.nativeEvent
-    if ((e.key === 'Enter' && !shouldSubmitOnEnter(k)) || shouldBlockEscape(k)) e.preventDefault()
-  }
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (rangeError) return
@@ -30,15 +23,15 @@ export function SearchForm({initial, onSubmit, variant}: Props) {
 
   if (variant === 'bar') {
     return (
-      <form className={styles.barForm} role="search" onSubmit={submit} onKeyDown={guardIme}>
+      <Form className={styles.barForm} role="search" onSubmit={submit}>
         <TextField label="關鍵字" type="search" value={q.q} onChange={set('q')} placeholder="搜尋文件" autoComplete="off" inline />
         <Button type="submit">搜尋</Button>
-      </form>
+      </Form>
     )
   }
 
   return (
-    <form className={`${styles.card} ${styles.form}`} role="search" onSubmit={submit} onKeyDown={guardIme}>
+    <Form className={`${styles.card} ${styles.form}`} role="search" onSubmit={submit}>
       {variant === 'home' ? <p className={styles.formTitle}>你記得什麼？</p> : null}
       <div className={styles.sentence}>
         <TextField label="誰分享的" value={q.sharedBy} onChange={set('sharedBy')} placeholder="誰都可以" size={9} inline />
@@ -76,6 +69,6 @@ export function SearchForm({initial, onSubmit, variant}: Props) {
         </Button>
         {moreOpen ? <TextField label="頻道或資料夾" value={q.channel} onChange={set('channel')} placeholder="例如：玩法設計" /> : null}
       </div>
-    </form>
+    </Form>
   )
 }

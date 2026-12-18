@@ -1,7 +1,9 @@
 import {getRouteApi, useNavigate} from '@tanstack/react-router'
+import {useEffect} from 'react'
 import {withDefaults} from '../../core/search.ts'
 import {Badge, Button} from '../../ui/index.ts'
 import styles from '../features.module.css'
+import {rememberSearch} from '../lastSearch.ts'
 import {useSearch} from '../queries.ts'
 import {SearchForm} from './SearchForm.tsx'
 import {ShareRow} from './ShareRow.tsx'
@@ -12,6 +14,8 @@ export function SearchPage() {
   const raw = route.useSearch()
   const navigate = useNavigate()
   const query = withDefaults(raw)
+  const rawKey = JSON.stringify(raw)
+  useEffect(() => rememberSearch(JSON.parse(rawKey) as typeof raw), [rawKey])
   const result = useSearch(query)
   const list = result.data?.results ?? []
   const shares = list.flatMap((r) => r.matches.map((m) => ({result: r, match: m})))

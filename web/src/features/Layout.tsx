@@ -14,9 +14,17 @@ import {navigateTo} from './navigation.ts'
 import {useBranding, useMe} from './queries.ts'
 import {SearchForm} from './search/SearchForm.tsx'
 import {SessionContext} from './session.tsx'
-import {hasUnsaved} from './unsaved.ts'
+import {UnsavedProvider, useHasUnsaved} from './unsaved.tsx'
 
 export function Layout() {
+  return (
+    <UnsavedProvider>
+      <LayoutInner />
+    </UnsavedProvider>
+  )
+}
+
+function LayoutInner() {
   const qc = useQueryClient()
   const api = useApi()
   const me = useMe()
@@ -26,7 +34,10 @@ export function Layout() {
   const navigate = useNavigate()
   // 首頁與搜尋頁自己有搜尋表單；其他頁面在標頭放一列關鍵字。
   const headerSearch = !!me.data && pathname !== '/' && pathname !== '/search'
-  const [expired, setExpired] = useState(false)
+  // 最近一次收到 401 的時間；之後 me 又問成功（dataUpdatedAt 比它新），就不算失效了。
+  const [expiredAt, setExpiredAt] = useState<number | null>(null)
+  const expired = expiredAt !== null && me.dataUpdatedAt <= expiredAt
+  const unsaved = useHasUnsaved()
   // 品牌讀不到時用中性預設，不擋住整個畫面。
   const branding = brandingQuery.data ?? defaultBranding
 
@@ -41,11 +52,10 @@ export function Layout() {
   }, [branding])
 
   // 任何請求回 401：沒有未送出的內容就直接去登入；有的話留在原地，由使用者決定。
-  useEffect(() => onUnauthenticated(() => setExpired(true)), [])
+  useEffect(() => onUnauthenticated(() => setExpiredAt(Date.now())), [])
   useEffect(() => {
-    if (expired && !hasUnsaved()) navigateTo(loginUrl({next: href}))
-  }, [expired, href])
-
+    if (expired && !unsaved) navigateTo(loginUrl({next: href}))
+  }, [expired, unsaved, href])
   // 換了身分：內容的快取以身分分開（見 queries.ts），這裡再把別人的清掉；畫面用 key 整個重建。
   const subject = me.data?.subject
   useEffect(() => {
@@ -76,7 +86,7 @@ export function Layout() {
         <Fragment key={me.data.subject}>
           {expired ? (
             <div className={`${styles.state} ${styles.stateError}`} role="alert">
-              <p>登入已失效。{hasUnsaved() ? '這一頁還有沒送出的內容，離開前請先留意。' : '正在前往登入…'}</p>
+              <p>登入已失效。{unsaved ? '這一頁還有沒送出的內容，離開前請先留意。' : '正在前往登入…'}</p>
               <Button onClick={() => navigateTo(loginUrl({next: href}))}>前往登入</Button>
             </div>
           ) : null}

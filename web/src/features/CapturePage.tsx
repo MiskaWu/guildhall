@@ -1,19 +1,19 @@
 import {useMutation, useQueryClient} from '@tanstack/react-query'
 import {getRouteApi, Link} from '@tanstack/react-router'
-import {useEffect, useState, type FormEvent} from 'react'
+import {useState, type FormEvent} from 'react'
 import {ApiError} from '../api/index.ts'
 import type {CaptureResult} from '../api/index.ts'
 import type {Source} from '../core/sources.ts'
 import {blankCapture, isCaptureDirty, validateCapture, type CaptureForm} from '../core/capture.ts'
 import {isSource, sourceLabels, sourceList} from '../core/sources.ts'
-import {Button, FileDrop, SelectField, TextField} from '../ui/index.ts'
+import {Button, FileDrop, Form, SelectField, TextField} from '../ui/index.ts'
 import {AccessPanel} from './AccessPanel.tsx'
 import {useApi} from './apiContext.tsx'
 import {DocLink} from './DocLink.tsx'
 import styles from './features.module.css'
 import {usePage} from './queries.ts'
 import {useSession} from './session.tsx'
-import {setUnsaved} from './unsaved.ts'
+import {useUnsavedGuard} from './unsaved.tsx'
 
 const route = getRouteApi('/capture')
 const sourceOptions = sourceList.map((s) => ({value: s, label: sourceLabels[s]}))
@@ -32,18 +32,8 @@ export function CapturePage() {
   // 畫面顯示群組名稱，送出的是群組 id。
   const groupOptions = me.groups.map((g) => ({value: g.id, label: g.name}))
 
-  // 有填過東西就不讓人無聲地離開（關閉分頁、整頁導向登入時瀏覽器會提示）。
-  const dirty = isCaptureDirty(form)
-  useEffect(() => {
-    setUnsaved('capture', dirty)
-    if (!dirty) return
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => {
-      window.removeEventListener('beforeunload', warn)
-      setUnsaved('capture', false)
-    }
-  }, [dirty])
+  // 有填過東西就不讓人無聲地離開：站內導覽、關閉分頁、整頁導向都走同一個出口（見 unsaved.tsx）。
+  useUnsavedGuard(isCaptureDirty(form))
 
   const send = useMutation({
     mutationFn: () => {
@@ -91,7 +81,7 @@ export function CapturePage() {
           <Link to="/capture">改成收錄新文件</Link>
         </p>
       ) : null}
-      <form key={formKey} className={styles.capture} onSubmit={submit} noValidate>
+      <Form key={formKey} className={styles.capture} onSubmit={submit} noValidate>
         <FileDrop label="檔案" hint="Markdown、純文字、CSV、PPTX、XLSX，單檔 8 MiB 以內" file={form.file} onChange={set('file')} error={err('file')} />
         <div className={`${styles.card} ${styles.sentenceCard}`}>
           <div className={styles.sentence}>
@@ -128,7 +118,7 @@ export function CapturePage() {
             取消
           </Link>
         </div>
-      </form>
+      </Form>
       {done ? (
         <p className={styles.success} role="status">
           {done.created ? `已收錄為第 ${done.version} 版。` : `內容和最新版相同，沒有新增版本；這次分享記在第 ${done.version} 版。`}{' '}

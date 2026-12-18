@@ -4,7 +4,9 @@ import {act, cleanup, fireEvent, screen, waitFor, within} from '@testing-library
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {ApiError} from './api/index.ts'
 import {createFakeApi, type FakeApi} from './api/fake.ts'
-import {setUnsaved} from './features/unsaved.ts'
+import {notifyUnauthenticated} from './features/authEvents.ts'
+import {rememberSearch} from './features/lastSearch.ts'
+import {leaveMessage} from './features/unsaved.tsx'
 import {renderAt} from './test-utils.tsx'
 
 const nav = vi.hoisted(() => ({navigateTo: vi.fn()}))
@@ -13,7 +15,8 @@ vi.mock('./features/navigation.ts', () => nav)
 beforeEach(() => nav.navigateTo.mockClear())
 afterEach(() => {
   cleanup()
-  setUnsaved('capture', false)
+  sessionStorage.clear()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -196,6 +199,37 @@ describe('文件頁', () => {
     expect(await screen.findByText(/之後還有 1 版可以看，最新是第 3 版/)).toBeTruthy()
   })
 
+  it('「已複製」與「兩版並排」跟著文件與版本走：換版本後都回到初始', async () => {
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: vi.fn().mockResolvedValue(undefined)}, configurable: true})
+    renderAt('/docs/hero?v=1')
+    fireEvent.click(await screen.findByRole('button', {name: '兩版並排'}))
+    await screen.findByRole('region', {name: '較早 · 第 1 版'})
+    fireEvent.click(screen.getByRole('link', {name: '第 2 版（最新）'}))
+    await waitFor(() => expect(screen.getByRole('button', {name: '兩版並排'}).getAttribute('aria-pressed')).toBe('false'))
+    fireEvent.click(await screen.findByRole('button', {name: '複製固定連結'}))
+    expect(await screen.findByText('已複製')).toBeTruthy()
+    fireEvent.click(screen.getByRole('link', {name: '第 1 版'}))
+    await screen.findByText(/這不是最新版/)
+    expect(screen.queryByText('已複製')).toBeNull()
+  })
+
+  it('「← 回搜尋」：有上一頁就走上一頁（條件原樣在）', async () => {
+    const {router} = renderAt('/search?q=8+枚')
+    fireEvent.click(await screen.findByRole('link', {name: '角色升星設計'}))
+    fireEvent.click(await screen.findByRole('link', {name: '← 回搜尋'}))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/search'))
+    expect(router.state.location.search).toMatchObject({q: '8 枚'})
+  })
+
+  it('「← 回搜尋」：沒有上一頁（直接貼網址進來）就帶回最近一次的條件，沒有就是空搜尋', async () => {
+    renderAt('/docs/hero?v=1')
+    expect((await screen.findByRole('link', {name: '← 回搜尋'})).getAttribute('href')).toBe('/search')
+    cleanup()
+    rememberSearch({q: '升星', sharedBy: '小明'})
+    renderAt('/docs/hero?v=1')
+    expect((await screen.findByRole('link', {name: '← 回搜尋'})).getAttribute('href')).toBe('/search?q=%E5%8D%87%E6%98%9F&sharedBy=%E5%B0%8F%E6%98%8E')
+  })
+
   it('沒有固定版本的定位參數不會出現在頁面上', async () => {
     renderAt('/docs/hero?page=3')
     await screen.findByLabelText('文件內容')
@@ -287,11 +321,40 @@ describe('收錄頁', () => {
     expect(screen.queryByText(/收錄後成為第/)).toBeNull() // 不預告版本號，以回應為準
   })
 
-  it('離開前提示：有填過東西就登記為未送出', async () => {
-    const {hasUnsaved} = await import('./features/unsaved.ts')
-    renderAt('/capture')
-    fireEvent.change(await screen.findByLabelText(/頻道或資料夾/), {target: {value: '玩法設計'}})
-    await waitFor(() => expect(hasUnsaved()).toBe(true))
+  it('填過東西後，按取消或頁首連結離開都要先問；選留下就留在原地，欄位還在', async () => {
+    const {router} = renderAt('/capture')
+    const channel = (await screen.findByLabelText(/頻道或資料夾/)) as HTMLInputElement
+    fireEvent.change(channel, {target: {value: '玩法設計'}})
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    fireEvent.click(screen.getByRole('link', {name: '取消'}))
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(leaveMessage))
+    expect(router.state.location.pathname).toBe('/capture')
+    expect(channel.value).toBe('玩法設計')
+    fireEvent.click(screen.getByRole('link', {name: /知識入口/}))
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2))
+    expect(router.state.location.pathname).toBe('/capture')
+    confirm.mockReturnValue(true)
+    fireEvent.click(screen.getByRole('link', {name: '取消'}))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+  })
+
+  it('什麼都沒填就離開，不會問', async () => {
+    const {router} = renderAt('/capture')
+    const confirm = vi.spyOn(window, 'confirm')
+    fireEvent.click(await screen.findByRole('link', {name: '取消'}))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('收錄頁的「頻道或資料夾」組字中按 Enter 不會送出表單', async () => {
+    const api = createFakeApi(0)
+    renderAt('/capture', api)
+    const channel = await screen.findByLabelText(/頻道或資料夾/)
+    // fireEvent 回傳 false 表示 keydown 被 preventDefault（瀏覽器就不會做隱含送出）
+    expect(fireEvent.keyDown(channel, {key: 'Enter', isComposing: true, keyCode: 229})).toBe(false)
+    expect(fireEvent.keyDown(channel, {key: 'Enter', isComposing: false, keyCode: 229})).toBe(false)
+    expect(fireEvent.keyDown(channel, {key: 'Enter', isComposing: false, keyCode: 13})).toBe(true)
+    expect(fireEvent.keyDown(channel, {key: 'Escape', isComposing: true, keyCode: 229})).toBe(false)
   })
 })
 
@@ -309,12 +372,25 @@ describe('登入失效與身分', () => {
   })
 
   it('有未送出的內容時不自動離開，改成提示並讓使用者決定', async () => {
-    setUnsaved('capture', true)
-    renderAt('/search?q=升星', expiringApi())
+    renderAt('/capture')
+    fireEvent.change(await screen.findByLabelText(/頻道或資料夾/), {target: {value: '玩法設計'}})
+    await act(async () => notifyUnauthenticated())
     expect((await screen.findByText(/還有沒送出的內容/)).textContent).toContain('登入已失效')
     expect(nav.navigateTo).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', {name: '前往登入'}))
     expect(nav.navigateTo).toHaveBeenCalledOnce()
+  })
+
+  it('401 之後 me 又問成功：「登入已失效」消失，不會留著等下一次導覽把人整頁帶走', async () => {
+    const {qc} = renderAt('/capture')
+    fireEvent.change(await screen.findByLabelText(/頻道或資料夾/), {target: {value: '玩法設計'}})
+    await act(async () => notifyUnauthenticated())
+    await screen.findByText(/登入已失效/)
+    await act(async () => {
+      await qc.invalidateQueries({queryKey: ['me']})
+    })
+    await waitFor(() => expect(screen.queryByText(/登入已失效/)).toBeNull())
+    expect(nav.navigateTo).not.toHaveBeenCalled()
   })
 
   it('換了身分：已輸入的內容、上一個人的快取都清掉', async () => {
