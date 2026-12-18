@@ -11,7 +11,7 @@ import {useApi} from './apiContext.tsx'
 import {onUnauthenticated} from './authEvents.ts'
 import styles from './features.module.css'
 import {navigateTo} from './navigation.ts'
-import {useBranding, useMe} from './queries.ts'
+import {useBranding, useMe, useVersion} from './queries.ts'
 import {SearchForm} from './search/SearchForm.tsx'
 import {SessionContext} from './session.tsx'
 import {UnsavedProvider, useHasUnsaved} from './unsaved.tsx'
@@ -29,6 +29,7 @@ function LayoutInner() {
   const api = useApi()
   const me = useMe()
   const brandingQuery = useBranding()
+  const version = useVersion()
   const href = useRouterState({select: (s) => s.location.href})
   const pathname = useRouterState({select: (s) => s.location.pathname})
   const navigate = useNavigate()
@@ -126,6 +127,13 @@ function LayoutInner() {
         ) : null}
         {body}
       </main>
+      {version.data ? (
+        <footer className={styles.footer}>
+          <small data-testid="build-version">
+            {branding.name} {version.data}
+          </small>
+        </footer>
+      ) : null}
     </div>
   )
 }

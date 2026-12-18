@@ -19,6 +19,12 @@ describe('real api against the contract paths', () => {
     expect(url.searchParams.get('q')).toBe('碎片')
   })
 
+  it('版本從 /healthz 的 version 讀', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json({status: 'ok', version: 'v0.1.0'})))
+    expect(await makeRealApi(fetchMock).health()).toEqual({status: 'ok', version: 'v0.1.0'})
+    expect(urlOf(fetchMock, 0).pathname).toBe('/healthz')
+  })
+
   it('opens latest and pinned pages on their own paths', async () => {
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(json({})))
     const real = makeRealApi(fetchMock)

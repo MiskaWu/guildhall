@@ -18,7 +18,7 @@ describe('statusNotes', () => {
 describe('「收錄副本」只說系統確實知道的事', () => {
   it('不暗示檢查過原連結：系統從來不檢查原連結還開不開得了', () => {
     const ok = statusNotes({missing: false, restored: false})[0]!
-    expect(ok.label + ok.detail).not.toMatch(/還能開|能開|檢查|正常|有效/)
+    expect(ok.label + ok.detail).not.toMatch(/還能開|能開|檢查|確認|正常|有效/)
     expect(ok.detail).toContain('收錄時')
     expect(ok.detail).toContain('不會跟著變')
   })

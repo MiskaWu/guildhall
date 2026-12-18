@@ -1,8 +1,10 @@
 // 後端檢查：實際編出 cmd/server 與 cmd/devidp（假登入服務），用設定檔啟動真的行程，從 Node 用 HTTP 打。
 //   一、提供者連不上時：服務照常起來，只有登入回 502；版本、品牌、未登入的 401、前端路由。
 //   二、記憶體儲存加種子資料：走完整的故事（見 story）。
-//   三、PostgreSQL：同一個故事，再重啟伺服器確認資料還在。資料庫在伺服器上自己建一個，不和儲存層的測試共用。
-//   四、啟動規則：database.url 與 seed 同時設定拒絕啟動；沒有 ldflags 的建置，版本來自 git。
+//   三、PostgreSQL：同一個故事，再重啟伺服器確認資料還在；工作階段也在資料庫裡：重啟後同一個 cookie 仍是登入狀態，
+//       兩個行程共用同一個資料庫與金鑰時，在甲登入、乙認得，在乙登出、甲跟著失效；金鑰換掉就讀不回來。
+//       資料庫在伺服器上自己建一個，不和儲存層的測試共用。
+//   四、啟動規則：database.url 與 seed 同時設定拒絕啟動；工作階段金鑰的各種錯誤；沒有 ldflags 的建置，版本來自 git。
 // PostgreSQL 來源：設了 GUILDHALL_PG_DSN 就用它（CI 的服務容器）；否則用 podman 起一次性的（隨機本機埠，結束時移除），做法同 store.mjs。
 import {spawn,spawnSync} from 'node:child_process'
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs'
@@ -24,8 +26,8 @@ const today=new Date().toISOString().slice(0,10)
 
 // ---- 啟動與關閉 ----
 
-function launch(bin,args){
-  const child=spawn(bin,args,{stdio:['ignore','ignore','pipe']})
+function launch(bin,args,env=process.env){
+  const child=spawn(bin,args,{stdio:['ignore','ignore','pipe'],env})
   children.add(child)
   let stderr='';child.stderr.on('data',d=>stderr+=d)
   const exited=new Promise(r=>child.once('exit',(c,s)=>r(c??s)))
@@ -50,7 +52,10 @@ const logoBytes=Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0
 const logoFile=join(work,'logo.png')
 writeFileSync(logoFile,logoBytes)
 
-async function startServer(bin,name,{extra='',issuer,storage='memory',colors='{primary: "#0a1b2c", accent: "#123456"}',branding,listen=true,expectUp=true}={}){
+// 工作階段金鑰：storage 是 postgres 就一定要有，由環境變數 GUILDHALL_SESSION_KEY 交給行程（和正式部署一樣不寫進設定檔）；
+// key 給字串就用它，給 null 就不設。memory 預設不設。authExtra 是補在 auth 區塊的行（要縮排兩格）。
+const sessionKey=randomBytes(32).toString('base64')
+async function startServer(bin,name,{extra='',authExtra='',issuer,storage='memory',key=storage==='postgres'?sessionKey:null,colors='{primary: "#0a1b2c", accent: "#123456"}',branding,listen=true,expectUp=true}={}){
   const port=await freePort()
   const web=join(work,'web');mkdirSync(web,{recursive:true})
   writeFileSync(join(web,'index.html'),'<!doctype html><title>spa</title>')
@@ -69,8 +74,8 @@ auth:
   client_secret: dev-only-client-secret-not-a-real-secret
   groups_claim: groups
   name_claim: displayName
-${extra}`)
-  const p=launch(bin,['-config',cfg])
+${key===null?'':'  session_key_env: GUILDHALL_SESSION_KEY\n'}${authExtra}${extra}`)
+  const p=launch(bin,['-config',cfg],key===null?process.env:{...process.env,GUILDHALL_SESSION_KEY:key})
   const base=`http://127.0.0.1:${port}`
   if(!expectUp)return {...p,base}
   await waitUp(base+'/healthz',p,'server')
@@ -331,10 +336,36 @@ try{
     console.log(`  PostgreSQL：${given?'用 GUILDHALL_PG_DSN':'一次性容器'}，資料庫 ${dbName} 已建立（${since(t0)}）`)
     const config=`database: {url: ${JSON.stringify(dsn)}}\n`
     let s=await startServer(bin,'postgres',{issuer:idpURL,storage:'postgres',extra:config})
+    assert.match(s.stderr(),/工作階段.*PostgreSQL|PostgreSQL.*工作階段/,'啟動紀錄應說明工作階段存在資料庫')
     const {mark,doc}=await story(s.base,'PostgreSQL',{seeded:false})
+
+    // 工作階段在資料庫裡。keep 用來測「兩個行程共用」，survivor 用來測「重啟後仍登入」。
+    const keep=new Session(s.base),survivor=new Session(s.base)
+    await keep.login('alice');await survivor.login('carol')
+    const meOf=async x=>x.fetch('/api/me')
+    const keepMe=await (await meOf(keep)).json()
+    const survivorMe=await (await meOf(survivor)).json()
+    assert.equal(survivorMe.name,'Carol（企劃兼美術）')
+    // 第二個行程：同一個資料庫、同一把金鑰，另一個埠（等於兩台伺服器）。
+    const second=await startServer(bin,'postgres-second',{issuer:idpURL,storage:'postgres',extra:config})
+    const keepOnSecond=new Session(second.base);keepOnSecond.cookies=new Map(keep.cookies)
+    const seenBySecond=await meOf(keepOnSecond)
+    assert.equal(seenBySecond.status,200,'在甲登入，拿同一個 cookie 打乙應為登入狀態')
+    assert.equal((await seenBySecond.json()).subject,keepMe.subject,'乙看到的是同一個人')
+    const out=await keepOnSecond.fetch('/auth/logout',{method:'POST'})
+    assert.equal(out.status,204,'在乙登出')
+    assert.equal((await meOf(keep)).status,401,'在乙登出後，甲拿同一個 cookie 應為 401')
+    assert.equal((await meOf(keepOnSecond)).status,401,'乙自己也是 401')
+    assert.equal((await meOf(survivor)).status,200,'登出的只是 keep 那一個，別人的登入不受影響')
+    await stop(second)
     await stop(s)
+
     // 重啟後資料還在：證明資料真的在資料庫裡，不是記憶體。
     s=await startServer(bin,'postgres-again',{issuer:idpURL,storage:'postgres',extra:config})
+    const survivorAfter=new Session(s.base);survivorAfter.cookies=new Map(survivor.cookies)
+    const stillIn=await meOf(survivorAfter)
+    assert.equal(stillIn.status,200,'重啟後同一個 cookie 仍是登入狀態，不必重新登入')
+    assert.equal((await stillIn.json()).subject,survivorMe.subject)
     const alice=new Session(s.base),bob=new Session(s.base)
     await alice.login('alice');await bob.login('bob')
     const search=async(x)=>JSON.parse(await (await x.fetch('/api/search?q='+mark)).text())
@@ -343,6 +374,15 @@ try{
     assert.equal((await search(bob)).results.length,0,'重啟後 bob 仍看不到')
     const page=JSON.parse(await (await alice.fetch(`/api/docs/${doc}`)).text())
     assert.deepEqual(page.versions,[1,2],'兩個版本都還在')
+    await stop(s)
+
+    // 對照：金鑰換掉，舊的工作階段讀不回來（使用者要重新登入），紀錄說得出原因；資料本身不受影響。
+    s=await startServer(bin,'postgres-other-key',{issuer:idpURL,storage:'postgres',extra:config,key:randomBytes(32).toString('base64')})
+    const survivorOtherKey=new Session(s.base);survivorOtherKey.cookies=new Map(survivor.cookies)
+    assert.equal((await meOf(survivorOtherKey)).status,401,'金鑰不同的伺服器讀不回舊的工作階段')
+    assert.match(s.stderr(),/解不開/,'紀錄應說明有工作階段解不開')
+    const fresh=new Session(s.base);await fresh.login('alice')
+    assert.equal((await meOf(fresh)).status,200,'重新登入就好')
     await stop(s)
     console.log(`  PostgreSQL：重啟後資料仍在；這一段共 ${since(t0)}`)
   }
@@ -367,6 +407,12 @@ try{
     await refuse('logo-file-missing',{branding:`{name: X, logo_file: ${JSON.stringify(join(work,'none.png'))}}`},/logo_file/)
     await refuse('logo-wrong-type',{branding:`{name: X, logo_file: ${JSON.stringify(join(work,'web','index.html'))}}`},/logo_file/)
     await refuse('no-listen',{listen:false},/listen/)
+    // 工作階段金鑰：postgres 必填、夠長、不和 login_state_key 相同；memory 不能寫。
+    const goodKey=randomBytes(32).toString('base64')
+    await refuse('postgres-no-session-key',{storage:'postgres',key:null,extra:db},/必須設工作階段金鑰/)
+    await refuse('postgres-short-session-key',{storage:'postgres',key:'too-short',extra:db},/session_key 太短/)
+    await refuse('postgres-session-key-is-login-state-key',{storage:'postgres',key:goodKey,authExtra:`  login_state_key: ${JSON.stringify(goodKey)}\n`,extra:db},/login_state_key/)
+    await refuse('memory-with-session-key',{key:goodKey},/storage 是 memory，卻設了工作階段金鑰/)
     // 資料庫連得上、卻永遠不回應：要在 connect_timeout 內以非 0 結束，並說「連不上」，不能卡住。
     const silent=createServer(()=>{});silent.on('connection',c=>c.on('error',()=>{}))
     await new Promise(r=>silent.listen(0,'127.0.0.1',r))

@@ -37,6 +37,7 @@ export function makeRealApi(fetchImpl?: typeof fetch): Api {
   return {
     me: (signal) => call(() => http.GET('/api/me', {signal})),
     branding: (signal) => call(() => http.GET('/api/branding', {signal})),
+    health: (signal) => call(() => http.GET('/healthz', {signal})),
     search: (query, signal) => call(() => http.GET('/api/search', {params: {query: nonEmpty(query)}, signal})),
     page: (id, version, signal) =>
       call(() =>

@@ -89,6 +89,10 @@ export function createFakeApi(delayMs = 120): FakeApi {
       await wait(delayMs, signal)
       return {name: '知識入口', homeText: ''}
     },
+    async health(signal) {
+      await wait(delayMs, signal)
+      return {status: 'ok', version: 'dev'}
+    },
     async search(query, signal) {
       await wait(delayMs, signal)
       return searches.get(key(query)) ?? {results: [], truncated: false}

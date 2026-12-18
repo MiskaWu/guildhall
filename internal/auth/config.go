@@ -37,7 +37,18 @@ type Config struct {
 	// LoginStateKey 用來加密「等待完成的登入」cookie。沒設就在啟動時隨機產生
 	// （重啟時進行中的登入會作廢；多個實例要共用同一個值）。設了就至少要 MinLoginStateKey 個位元組。
 	LoginStateKey string `yaml:"login_state_key"`
+
+	// SessionKey 是資料庫版工作階段用來加密 refresh token 的金鑰；storage 是 postgres 時必填，是 memory 時不能寫。
+	// 與 client secret 一樣有三種來源（設定檔本身、環境變數、檔案），只能擇一，公開網站不准寫在設定檔裡；
+	// server 解析設定時把讀到的值填進 SessionKey。不能和 login_state_key 相同，至少 MinSessionKey 個位元組。
+	// 多台伺服器共用同一個資料庫時，每台的金鑰必須一致，否則讀不回別台寫的工作階段，使用者會隨機被登出。
+	SessionKey     string `yaml:"session_key"`
+	SessionKeyEnv  string `yaml:"session_key_env"`
+	SessionKeyFile string `yaml:"session_key_file"`
 }
+
+// MinSessionKey 是工作階段金鑰的最短長度（位元組），與資料庫版儲存要求的相同。
+const MinSessionKey = 32
 
 // MinLoginStateKey 是 login_state_key 的最短長度（位元組）：它是加密 cookie 的金鑰來源，太短等於沒有。
 const MinLoginStateKey = 32

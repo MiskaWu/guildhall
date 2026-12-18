@@ -1,9 +1,10 @@
 # 現況與下一步
 
-更新：2026-12-18。這是唯一的交接文件，內容過時就直接改這份。
+更新：2026-12-19。這是唯一的交接文件，內容過時就直接改這份。
 
 ## 現況
 
+- 第一版 v0.1.0 完成：負責人 2026-12-19 看過六步示範截圖後簽收。獨立驗收沒有重大問題，其餘都已修。
 - 第一版端到端接通，畫面照設計稿 C，兩輪獨立審查的問題都已修（2026-12-18）：登入、群組可見、上傳、搜尋、打開分享當時那一版、下載原檔、管理者撤下，在真伺服器上由瀏覽器測試走過。
   - 領域規則：`internal/knowledge` 照 `port.go`（介面第三版）實作。登入者走 `Upload`（帶觀看者），來源走 `Apply`（帶收錄者）；每筆分享記下 `SharedBy`（原本誰分享的，自由填）與 `RecordedBy`（實際收錄的人，程式庫填）。來源清單只在領域層定義一次。上傳只和上傳者打得開的最新版比。搜尋上限 100 份、候選依編號分批、每個版本只算一次。獨立預期模型 `knowledgetest`（字母表 GRABCMLTSU）在記憶體版跑 111,110 條歷史，十三種故意錯誤都抓得到。
   - 儲存：`internal/store` 的 PostgreSQL 版 Repository 與 `migrations/`，查詢逾時預設 5 秒，逾時回 503；同一套預期模型在 PostgreSQL 上跑長度 2（110 條）。遷移在檔頭宣告會不會破壞舊版。
@@ -36,8 +37,9 @@
 
 開工前要先做的（第二輪獨立審查提出，2026-12-18）：
 
-- 公司試用前：工作階段改存 PostgreSQL。現在存在單一行程的記憶體裡，伺服器重啟所有人都會被登出，也開不了第二個實例。
-- 公司試用前：健康檢查與畫面看得到線上是哪一版（建置時帶入 git tag），之後只部署打了 tag 的 commit，每版在 `CHANGELOG.md` 記一段。
+- 公司試用前已完成（2026-12-19）：`storage: postgres` 時工作階段存在資料庫，重啟不登出、可以開多台；行為規格在 `internal/auth/sessiontest`，記憶體版與資料庫版跑同一套；資料庫裡工作階段 ID 只存雜湊、refresh token 加密，金鑰 `auth.session_key` 與 `login_state_key` 分開，多台的兩把金鑰都要一致。頁尾顯示品牌名與版本（讀 `/healthz`，建置時帶入 git tag）；之後只部署打了 tag 的 commit，每版在 `CHANGELOG.md` 記一段。
+- 公司試用前還要：一次專找「不該看的人看到了」的權限對抗審查（換一個沒參與過的模型）；負責人在 Windows 微軟注音與 macOS 中文輸入法各試一次搜尋框；定好部署的機器、對內網址、HTTPS 與每日備份。
+- 之後再排：管理者撤下要手打編號、自己又看不到文件；等試用有人真的要撤時再改入口。
 - M3 開工前：定好服務身分的形狀，也就是機器人代表哪位使用者收錄、權限只到收錄，並在 `port.go` 寫成規則。跨站防護只套在用 cookie 認證的請求。
 - 資料量變大前：PostgreSQL 的搜尋欄位與索引照儲存層的量測結果調整；遷移只加不破，舊版遇到會破壞它的遷移才拒絕啟動。
 
@@ -47,7 +49,7 @@
 
 | 工作 | 負責的目錄 |
 |---|---|
-| 負責人：規格、預期模型、介面、API 契約、CI、驗收主程式、整合 | `docs/`、`api/`、`internal/knowledge/port.go`、`internal/knowledge/knowledgetest/`、`.github/`、`tools/verify.mjs` |
+| 負責人：規格、預期模型、介面、API 契約、CI、驗收主程式、整合 | `docs/`、`api/`、`internal/knowledge/port.go`、`internal/knowledge/knowledgetest/`、`internal/auth/sessiontest/`、`.github/`、`tools/verify.mjs` |
 | 後端骨架與登入 | `cmd/server/`、`cmd/devidp/`、`internal/server/`、`internal/auth/`、`deploy/dev/`、`tools/checks/server.mjs`、`tools/checks/serverdb/` |
 | 前端骨架 | `web/`、`tools/checks/web.mjs` |
 | 領域實作（M1 期間也負責命令列與突變檢查） | `internal/knowledge/`（不含 `port.go` 與 `knowledgetest/`）、根目錄 `main.go` 與 `main_test.go`、`tools/mutation.mjs` |

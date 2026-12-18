@@ -162,12 +162,12 @@ func TestMaxLengthCountsCharactersNotBytes(t *testing.T) {
 
 // 種子資料的每一筆收錄都帶收錄者（subject seed）。
 func TestSeedRecordsCarryTheSeedRecorder(t *testing.T) {
-	lib, closeFn, err := OpenLibrary(context.Background(), Config{Storage: StorageMemory, Seed: "../../testdata/demo.json"}, quietLogger())
+	st, err := OpenStorage(context.Background(), Config{Storage: StorageMemory, Seed: "../../testdata/demo.json"}, quietLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeFn()
-	res, err := lib.Search(context.Background(), adminViewer, knowledge.Query{})
+	defer st.Close()
+	res, err := st.Library.Search(context.Background(), adminViewer, knowledge.Query{})
 	if err != nil {
 		t.Fatal(err)
 	}

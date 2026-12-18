@@ -218,38 +218,75 @@ func (c Config) checkStorage(local bool) error {
 	return nil
 }
 
-// resolveSecret 把 client secret 從三種來源（設定檔本身、環境變數、檔案）擇一讀出來。
-func (c *Config) resolveSecret() (inline bool, err error) {
-	a := &c.Auth
+// resolveSource 把一個祕密值從三種來源（設定檔本身、環境變數、檔案）擇一讀出來。
+// field 是設定鍵的名稱（例如 client_secret），三種來源的鍵就是 field、field_env、field_file。
+// 回傳讀到的值，以及它是不是直接寫在設定檔裡；三個都沒設就回空字串。
+func resolveSource(field, inline, env, file string) (value string, wasInline bool, err error) {
 	n := 0
-	for _, set := range []bool{a.ClientSecret != "", a.ClientSecretEnv != "", a.ClientSecretFile != ""} {
+	for _, set := range []bool{inline != "", env != "", file != ""} {
 		if set {
 			n++
 		}
 	}
 	if n > 1 {
-		return false, fmt.Errorf("auth.client_secret、client_secret_env、client_secret_file 只能設一個")
+		return "", false, fmt.Errorf("auth.%[1]s、%[1]s_env、%[1]s_file 只能設一個", field)
 	}
 	switch {
-	case a.ClientSecretEnv != "":
-		v, ok := os.LookupEnv(a.ClientSecretEnv)
+	case env != "":
+		v, ok := os.LookupEnv(env)
 		if !ok || strings.TrimSpace(v) == "" {
-			return false, fmt.Errorf("auth.client_secret_env 指的環境變數 %s 沒有設或是空的", a.ClientSecretEnv)
+			return "", false, fmt.Errorf("auth.%s_env 指的環境變數 %s 沒有設或是空的", field, env)
 		}
-		a.ClientSecret = strings.TrimSpace(v)
-	case a.ClientSecretFile != "":
-		raw, err := os.ReadFile(a.ClientSecretFile)
+		return strings.TrimSpace(v), false, nil
+	case file != "":
+		raw, err := os.ReadFile(file)
 		if err != nil {
-			return false, fmt.Errorf("讀不到 auth.client_secret_file: %w", err)
+			return "", false, fmt.Errorf("讀不到 auth.%s_file: %w", field, err)
 		}
 		if strings.TrimSpace(string(raw)) == "" {
-			return false, fmt.Errorf("auth.client_secret_file %s 是空的", a.ClientSecretFile)
+			return "", false, fmt.Errorf("auth.%s_file %s 是空的", field, file)
 		}
-		a.ClientSecret = strings.TrimSpace(string(raw))
-	default:
-		return a.ClientSecret != "", nil
+		return strings.TrimSpace(string(raw)), false, nil
 	}
-	return false, nil
+	return inline, inline != "", nil
+}
+
+// resolveSecret 把 client secret 讀出來填進 Auth.ClientSecret。
+func (c *Config) resolveSecret() (inline bool, err error) {
+	a := &c.Auth
+	a.ClientSecret, inline, err = resolveSource("client_secret", a.ClientSecret, a.ClientSecretEnv, a.ClientSecretFile)
+	return inline, err
+}
+
+// checkSessionKey 檢查工作階段金鑰：postgres 必填且要夠長、不能和 login_state_key 相同、公開網站不能寫在設定檔；
+// memory 不能寫（寫了代表以為工作階段會存進資料庫，其實重啟就全沒）。讀到的值填進 Auth.SessionKey。
+func (c *Config) checkSessionKey(local bool) error {
+	a := &c.Auth
+	written := a.SessionKey != "" || a.SessionKeyEnv != "" || a.SessionKeyFile != ""
+	if c.Storage == StorageMemory {
+		if written {
+			return errors.New("storage 是 memory，卻設了工作階段金鑰（auth.session_key、session_key_env 或 session_key_file）：記憶體儲存的工作階段重啟就消失，用不到金鑰；要存進資料庫就寫 storage: postgres，要用記憶體就拿掉金鑰")
+		}
+		return nil
+	}
+	if !written {
+		return errors.New("storage 是 postgres，必須設工作階段金鑰：auth.session_key_env（環境變數名稱）或 auth.session_key_file（檔案路徑），本機開發可直接寫 auth.session_key；請用隨機產生的值，例如 openssl rand -base64 32；多台伺服器共用同一個資料庫時，每台的金鑰要一致")
+	}
+	key, inline, err := resolveSource("session_key", a.SessionKey, a.SessionKeyEnv, a.SessionKeyFile)
+	if err != nil {
+		return err
+	}
+	a.SessionKey = key
+	if inline && !local {
+		return errors.New("public_url 不是本機時，工作階段金鑰不能寫在設定檔裡：改用 auth.session_key_env 或 auth.session_key_file")
+	}
+	if len(key) < auth.MinSessionKey {
+		return fmt.Errorf("auth.session_key 太短（%d 個位元組），至少要 %d 個；請用隨機產生的值，例如 openssl rand -base64 32", len(key), auth.MinSessionKey)
+	}
+	if key == a.LoginStateKey {
+		return errors.New("auth.session_key 不能和 auth.login_state_key 相同：兩把金鑰各管各的，其中一把外洩時不該連累另一把")
+	}
+	return nil
 }
 
 // checkAuth 檢查登入設定中「設錯了也能啟動、卻不安全」的部分；必填欄位由 auth.Config.Validate 管。
@@ -275,7 +312,10 @@ func (c *Config) checkAuth(local bool) error {
 			return fmt.Errorf("auth.issuer 不是本機，必須用 https（實際為 %q）：http 的登入服務會讓授權碼與 token 明文經過網路", c.Auth.Issuer)
 		}
 	}
-	return c.Auth.CheckLoginStateKey()
+	if err := c.Auth.CheckLoginStateKey(); err != nil {
+		return err
+	}
+	return c.checkSessionKey(local)
 }
 
 // isLocalHost 判斷主機名稱是不是本機：localhost 或迴路位址。

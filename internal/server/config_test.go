@@ -15,10 +15,11 @@ import (
 func TestConfigRejectsUnsafeSettings(t *testing.T) {
 	const goodSecretEnv = "GUILDHALL_TEST_CLIENT_SECRET"
 	t.Setenv(goodSecretEnv, "a-long-random-secret-from-the-environment")
+	useSessionKeyEnv(t)
 	good := map[string]string{
 		"本機開發":       localYAML("http://localhost:8080") + "auth: {issuer: 'http://localhost:8000', client_secret: dev-only}\n",
-		"公開網站":       publicYAML("https://wiki.example") + "auth: {issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + "}\n",
-		"公開網站（非預設埠）": publicYAML("https://wiki.example:8443") + "auth: {issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + "}\n",
+		"公開網站":       publicYAML("https://wiki.example") + "auth: {issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + ", session_key_env: " + sessionKeyEnv + "}\n",
+		"公開網站（非預設埠）": publicYAML("https://wiki.example:8443") + "auth: {issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + ", session_key_env: " + sessionKeyEnv + "}\n",
 	}
 	for name, y := range good {
 		if _, err := ParseConfig([]byte(y)); err != nil {
@@ -26,7 +27,7 @@ func TestConfigRejectsUnsafeSettings(t *testing.T) {
 		}
 	}
 	publicAuth := func(auth string) string { return publicYAML("https://wiki.example") + "auth: {" + auth + "}\n" }
-	okAuth := "issuer: 'https://login.example', client_secret_env: " + goodSecretEnv
+	okAuth := "issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + ", session_key_env: " + sessionKeyEnv
 	secretFile := filepath.Join(t.TempDir(), "secret")
 	if err := os.WriteFile(secretFile, []byte("secret-from-a-file\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -79,7 +80,7 @@ func TestConfigRejectsUnsafeSettings(t *testing.T) {
 	}
 
 	// secret 從檔案讀：去掉頭尾空白，進到 Auth.ClientSecret。
-	c, err := ParseConfig([]byte(publicAuth("issuer: 'https://login.example', client_secret_file: '" + secretFile + "'")))
+	c, err := ParseConfig([]byte(publicAuth("issuer: 'https://login.example', session_key_env: " + sessionKeyEnv + ", client_secret_file: '" + secretFile + "'")))
 	if err != nil || c.Auth.ClientSecret != "secret-from-a-file" {
 		t.Errorf("從檔案讀 secret: %q %v", c.Auth.ClientSecret, err)
 	}

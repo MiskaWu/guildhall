@@ -14,18 +14,33 @@ import (
 	"strconv"
 	"time"
 
+	"guildhall/internal/auth"
 	"guildhall/internal/knowledge"
 	"guildhall/internal/store"
 )
 
-// OpenLibrary 依設定的 storage 選儲存並回傳領域的 Library。規則全在 knowledge.NewLibrary 裡，這裡只決定放哪裡：
-// postgres 用 database.url（啟動時跑 migration）；memory 用記憶體，並可用 seed 灌開發資料。
-// 回傳的函式釋放儲存（關閉連線池）。設定的組合是否合法由 ParseConfig 把關，這裡對沒經過它的 Config 再擋一次。
-func OpenLibrary(ctx context.Context, cfg Config, logger *slog.Logger) (knowledge.Library, func(), error) {
+// Storage 是依設定打開的儲存：知識庫與登入的工作階段。postgres 時兩者共用同一個連線池，一次關閉；
+// memory 時各自在記憶體裡。
+type Storage struct {
+	Library  knowledge.Library
+	Sessions auth.SessionStore
+	// Close 釋放儲存（關閉連線池）。
+	Close func()
+}
+
+// OpenStorage 依設定的 storage 選儲存。知識庫的規則全在 knowledge.NewLibrary 裡，這裡只決定放哪裡：
+// postgres 用 database.url（啟動時跑 migration），工作階段也存進同一個資料庫、refresh token 用 auth.session_key 加密；
+// memory 用記憶體，並可用 seed 灌開發資料，工作階段也在記憶體裡（重啟後所有人要重新登入）。
+// 設定的組合是否合法由 ParseConfig 把關，這裡對沒經過它的 Config 再擋一次。
+func OpenStorage(ctx context.Context, cfg Config, logger *slog.Logger) (Storage, error) {
 	switch cfg.Storage {
 	case StoragePostgres:
 		if cfg.Database.URL == "" || cfg.Seed != "" {
-			return nil, nil, errors.New("storage: postgres 必須設 database.url，而且不能設 seed")
+			return Storage{}, errors.New("storage: postgres 必須設 database.url，而且不能設 seed")
+		}
+		// 金鑰在連線之前檢查：設錯了不必等連線逾時才知道。
+		if len(cfg.Auth.SessionKey) < auth.MinSessionKey {
+			return Storage{}, fmt.Errorf("storage: postgres 必須設 auth.session_key，至少 %d 個位元組", auth.MinSessionKey)
 		}
 		timeout := cmp.Or(cfg.Database.ConnectTimeout, DefaultConnectTimeout)
 		// 連線之前先寫一行：之後卡住時，紀錄至少說得出卡在連哪一台。只印主機與埠，不印使用者與密碼。
@@ -36,30 +51,38 @@ func OpenLibrary(ctx context.Context, cfg Config, logger *slog.Logger) (knowledg
 		if err != nil {
 			// 錯誤訊息不含連線字串，免得密碼進紀錄。
 			if errors.Is(openCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-				return nil, nil, fmt.Errorf("資料庫連不上：%s 內沒有完成連線與遷移（主機 %s）；檢查位址、網路與防火牆，或調整 database.connect_timeout: %w",
+				return Storage{}, fmt.Errorf("資料庫連不上：%s 內沒有完成連線與遷移（主機 %s）；檢查位址、網路與防火牆，或調整 database.connect_timeout: %w",
 					timeout, dbHost(cfg.Database.URL), err)
 			}
-			return nil, nil, fmt.Errorf("開啟資料庫失敗: %w", err)
+			return Storage{}, fmt.Errorf("開啟資料庫失敗: %w", err)
 		}
-		logger.Info("儲存：PostgreSQL")
-		return knowledge.NewLibrary(repo), repo.Close, nil
+		sessions, err := repo.Sessions([]byte(cfg.Auth.SessionKey), store.WithSessionLogger(logger))
+		if err != nil {
+			repo.Close()
+			return Storage{}, fmt.Errorf("工作階段儲存: %w", err)
+		}
+		logger.Info("儲存：PostgreSQL（知識庫與工作階段共用同一個連線池）")
+		return Storage{Library: knowledge.NewLibrary(repo), Sessions: sessions, Close: repo.Close}, nil
 	case StorageMemory:
 		if cfg.Database.URL != "" {
-			return nil, nil, errors.New("storage: memory 不能設 database.url")
+			return Storage{}, errors.New("storage: memory 不能設 database.url")
+		}
+		if cfg.Auth.SessionKey != "" {
+			return Storage{}, errors.New("storage: memory 不能設工作階段金鑰")
 		}
 	default:
-		return nil, nil, fmt.Errorf("storage 必須是 %s 或 %s，實際為 %q", StorageMemory, StoragePostgres, cfg.Storage)
+		return Storage{}, fmt.Errorf("storage 必須是 %s 或 %s，實際為 %q", StorageMemory, StoragePostgres, cfg.Storage)
 	}
 	lib := knowledge.NewLibrary(knowledge.NewMemoryRepository())
-	logger.Warn("儲存：記憶體（重啟後資料全部消失，只供開發與測試）")
+	logger.Warn("儲存：記憶體（重啟後資料與登入全部消失，只供開發與測試）")
 	if cfg.Seed != "" {
 		n, err := ApplySeed(ctx, lib, cfg.Seed)
 		if err != nil {
-			return nil, nil, fmt.Errorf("套用 seed %s 失敗: %w", cfg.Seed, err)
+			return Storage{}, fmt.Errorf("套用 seed %s 失敗: %w", cfg.Seed, err)
 		}
 		logger.Warn("已套用開發用 seed", "file", cfg.Seed, "events", n)
 	}
-	return lib, func() {}, nil
+	return Storage{Library: lib, Sessions: auth.NewMemoryStore(), Close: func() {}}, nil
 }
 
 // SeedRecorder 是 seed 檔所有收錄的收錄者：種子資料不是哪個人收錄的，事後查得到它是種子。

@@ -533,13 +533,14 @@ func TestViewerOfIsTheOnlyIdentityResolution(t *testing.T) {
 }
 
 func TestCookieSecureFollowsPublicURL(t *testing.T) {
+	useSessionKeyEnv(t)
 	for _, tc := range []struct {
 		yaml   string
 		secure bool
 	}{
 		{localYAML("http://localhost:8080"), false},
-		{publicYAML("https://wiki.example"), true},
-		{publicYAML("https://wiki.example") + "auth: {cookie_secure: true}\n", true},
+		{publicYAML("https://wiki.example") + "auth: {session_key_env: " + sessionKeyEnv + "}\n", true},
+		{publicYAML("https://wiki.example") + "auth: {cookie_secure: true, session_key_env: " + sessionKeyEnv + "}\n", true},
 		{localYAML("http://localhost:8080") + "auth: {cookie_secure: true}\n", true},
 		{localYAML("http://localhost:8080") + "auth: {cookie_secure: false}\n", false},
 	} {
@@ -568,6 +569,14 @@ func TestConfigGroupNames(t *testing.T) {
 }
 
 // 設定的最小可用寫法：本機開發（記憶體）與公開網站（資料庫）。其餘規則的反例都從這兩個開始改一處。
+// sessionKeyEnv 是測試設定裡放工作階段金鑰的環境變數；用 useSessionKeyEnv 設值。
+const sessionKeyEnv = "GUILDHALL_TEST_SESSION_KEY"
+
+func useSessionKeyEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv(sessionKeyEnv, testSessionKey+"-from-the-environment")
+}
+
 func localYAML(publicURL string) string {
 	return "listen: 127.0.0.1:8080\npublic_url: " + publicURL + "\nstorage: memory\n"
 }

@@ -15,6 +15,14 @@ test('首頁顯示部署設定的名稱與首頁文字，並顯示登入的人',
   await expect(page).toHaveTitle(brand.brandName)
 })
 
+test('頁尾看得到線上是哪一版，和 /healthz 回的一致', async ({page, request}) => {
+  const {version} = (await (await request.get('/healthz')).json()) as {version: string}
+  // 版本的格式由契約（不得為空）與 cmd/server 的 versionFrom 測試管；打了 tag 又有未提交修改時是 v0.1.0+dirty。這裡只驗頁尾照實顯示。
+  expect(version).not.toBe('')
+  await page.goto('/')
+  await expect(page.getByTestId('build-version')).toHaveText(`${brand.brandName} ${version}`)
+})
+
 test('搜尋找得到企劃組的文件，一次分享一列，分清每次分享與版本', async ({page}) => {
   await page.goto('/')
   await page.getByRole('searchbox', {name: /關鍵字/}).fill(seed.rules.keyword)

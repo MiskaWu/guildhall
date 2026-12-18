@@ -40,21 +40,25 @@ func run(configPath string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	authSvc, err := auth.New(cfg.Auth, auth.NewMemoryStore(), auth.WithLogger(logger))
-	if err != nil {
+	// 登入設定缺東西要馬上說，不必等資料庫連上（連不上時最久等 database.connect_timeout）。
+	if err := cfg.Auth.WithDefaults().Validate(); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	lib, closeStore, err := server.OpenLibrary(ctx, cfg, logger)
+	storage, err := server.OpenStorage(ctx, cfg, logger)
 	if err != nil {
 		return err
 	}
-	defer closeStore()
+	defer storage.Close()
+	authSvc, err := auth.New(cfg.Auth, storage.Sessions, auth.WithLogger(logger))
+	if err != nil {
+		return err
+	}
 	v := buildVersion()
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           server.New(cfg, authSvc, lib, v, logger).Handler(),
+		Handler:           server.New(cfg, authSvc, storage.Library, v, logger).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

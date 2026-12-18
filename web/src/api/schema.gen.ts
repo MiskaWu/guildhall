@@ -415,7 +415,7 @@ export interface operations {
                     "application/json": {
                         /** @constant */
                         status: "ok";
-                        /** @description Release tag or commit of the running build */
+                        /** @description Release tag or commit of the running build: a tag such as v0.1.0 (v0.1.0+dirty when built with uncommitted changes), dev-<12 hex>[-dirty] for an untagged commit, or dev. The exact shapes are pinned by the server's versionFrom tests; clients show it as given and never parse it. */
                         version: string;
                     };
                 };

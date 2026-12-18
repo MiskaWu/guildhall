@@ -9,8 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"guildhall/internal/auth"
 	"guildhall/internal/knowledge"
 )
+
+// testSessionKey 是測試用的工作階段金鑰（32 個位元組，剛好是下限）。
+const testSessionKey = "test-session-key-0123456789-abcd"
 
 var adminViewer = knowledge.Viewer{Subject: "seed-check", Admin: true}
 
@@ -26,7 +30,7 @@ func TestConfigStorageAndSeedCombinations(t *testing.T) {
 	}{
 		"memory":          {"storage: memory\n", true},
 		"memory 加 seed":   {"storage: memory\nseed: ../../testdata/demo.json\n", true},
-		"postgres 加連線":    {"storage: postgres\ndatabase: {url: 'postgres://u@h/db'}\n", true},
+		"postgres 加連線":    {"storage: postgres\ndatabase: {url: 'postgres://u@h/db'}\nauth: {session_key: '" + testSessionKey + "'}\n", true},
 		"沒寫 storage":      {"", false},
 		"沒寫 storage 但有連線": {"database: {url: 'postgres://u@h/db'}\n", false},
 		"storage 打錯":      {"storage: mem\n", false},
@@ -39,25 +43,26 @@ func TestConfigStorageAndSeedCombinations(t *testing.T) {
 			t.Errorf("%s：ok=%v，錯誤 %v", name, tc.ok, err)
 		}
 	}
-	// OpenLibrary 自己也擋：不靠 ParseConfig 的單一道防線。
+	// OpenStorage 自己也擋：不靠 ParseConfig 的單一道防線。
 	for name, cfg := range map[string]Config{
 		"沒寫 storage":      {},
 		"postgres 加 seed": {Storage: StoragePostgres, Database: Database{URL: "postgres://u@h/db"}, Seed: "x.json"},
 		"memory 卻設連線":     {Storage: StorageMemory, Database: Database{URL: "postgres://u@h/db"}},
 		"postgres 沒連線":    {Storage: StoragePostgres},
 	} {
-		if _, _, err := OpenLibrary(context.Background(), cfg, quietLogger()); err == nil {
-			t.Errorf("OpenLibrary：%s 應報錯", name)
+		if _, err := OpenStorage(context.Background(), cfg, quietLogger()); err == nil {
+			t.Errorf("OpenStorage：%s 應報錯", name)
 		}
 	}
 }
 
 func TestApplySeedLoadsDemoEvents(t *testing.T) {
-	lib, closeFn, err := OpenLibrary(context.Background(), Config{Storage: StorageMemory, Seed: "../../testdata/demo.json"}, quietLogger())
+	st, err := OpenStorage(context.Background(), Config{Storage: StorageMemory, Seed: "../../testdata/demo.json"}, quietLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeFn()
+	defer st.Close()
+	lib := st.Library
 	res, err := lib.Search(context.Background(), adminViewer, knowledge.Query{Terms: "升星"})
 	if err != nil {
 		t.Fatal(err)
@@ -119,9 +124,9 @@ func TestApplySeedRejectsBadFiles(t *testing.T) {
 	}
 }
 
-func TestOpenLibraryDatabaseErrorDoesNotLeakPassword(t *testing.T) {
+func TestOpenStorageDatabaseErrorDoesNotLeakPassword(t *testing.T) {
 	// 埠 1 連不上，一定失敗；密碼不可出現在錯誤訊息裡。
-	_, _, err := OpenLibrary(context.Background(), Config{Storage: StoragePostgres, Database: Database{URL: "postgres://guild:s3cret-pw@127.0.0.1:1/db?sslmode=disable&connect_timeout=2"}}, quietLogger())
+	_, err := OpenStorage(context.Background(), Config{Storage: StoragePostgres, Auth: auth.Config{SessionKey: testSessionKey}, Database: Database{URL: "postgres://guild:s3cret-pw@127.0.0.1:1/db?sslmode=disable&connect_timeout=2"}}, quietLogger())
 	if err == nil {
 		t.Fatal("連不上的資料庫應報錯")
 	}

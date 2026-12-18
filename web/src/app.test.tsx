@@ -464,3 +464,28 @@ describe('品牌標誌', () => {
     await waitFor(() => expect(document.querySelectorAll('img[src="/brand/logo.svg"]').length).toBe(2))
   })
 })
+
+describe('線上版本', () => {
+  it('頁尾寫品牌名稱與版本；假資料模式也有版本值', async () => {
+    renderAt('/')
+    const line = await screen.findByTestId('build-version')
+    expect(line.textContent).toBe('知識入口 dev')
+  })
+  it('版本讀不到就不顯示，頁面照常可用', async () => {
+    const api = createFakeApi(0)
+    api.health = async () => {
+      throw new Error('down')
+    }
+    renderAt('/', api)
+    await screen.findByText('你記得什麼？')
+    expect(screen.queryByTestId('build-version')).toBeNull()
+  })
+})
+
+describe('文件頁的時間字眼', () => {
+  it('寫「最後收錄」，不寫「最後確認」：這個時間是最近一次收錄，不是系統去原處檢查', async () => {
+    renderAt('/docs/hero')
+    expect(await screen.findByText(/最後收錄：/)).toBeTruthy()
+    expect(screen.queryByText(/最後確認/)).toBeNull()
+  })
+})

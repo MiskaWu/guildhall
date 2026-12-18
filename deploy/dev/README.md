@@ -40,7 +40,7 @@ Casdoor 只綁 `127.0.0.1:8000`（要換埠：`CASDOOR_PORT=8001`，並把 `serv
 升星規則（企劃組，兩個版本）、配色參考（美術組）、新人手冊（全體）。alice 看得到升星規則與手冊，bob 看得到配色與手冊。
 記憶體儲存重啟就清空，所以每次啟動資料都是同一份乾淨的起點。
 
-- **`storage` 必須明寫**：`memory`（記憶體，重啟就沒了，只給開發；可搭 `seed`）或 `postgres`（要設 `database.url`，啟動時自動建表，不准設 `seed`）。沒寫、寫錯、或和 `database.url`／`seed` 搭錯都拒絕啟動，不會默默退回記憶體。
+- **`storage` 必須明寫**：`memory`（記憶體，重啟就沒了，只給開發；可搭 `seed`）或 `postgres`（要設 `database.url`，啟動時自動建表，不准設 `seed`，而且必須有工作階段金鑰 `auth.session_key*`，見下方「設定的啟動規則」）。沒寫、寫錯、或和 `database.url`／`seed` 搭錯都拒絕啟動，不會默默退回記憶體。
 - 想換成自己的資料：複製 `deploy/dev/seed/` 改檔案，格式與 `testdata/demo.json` 相同（先 `grant`，再一筆一筆 `capture`；群組要寫成 Casdoor 發出的值，例如 `dev-org/planning`）。
 - 上傳、撤下都在記憶體裡，重啟後消失。
 - **來源只收固定清單** `discord`、`nas`、`drive`、`other`：清單只在領域層定義一份（`knowledge.Sources()`），契約的 `Source` 照抄，測試逐項比對。上傳不在清單裡回 422（要完全相符，大小寫不同也不行），搜尋時回 400（搜尋不分大小寫）；seed 檔裡的來源也要在清單內（測試會檢查）。
@@ -115,6 +115,7 @@ Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`�
 - `storage` 不能是 `memory`（重啟資料全沒），要用 `postgres`。
 - `auth.issuer` 不是本機就必須是 https。
 - `auth.login_state_key` 有設的話至少 32 個位元組（例如 `openssl rand -base64 32`）；不設就每次啟動隨機產生。
+- 工作階段金鑰（`storage: postgres` 時必填）：登入的工作階段存在資料庫裡，重啟後同一個 cookie 仍是登入狀態；refresh token 用這把金鑰加密後才存，金鑰不在資料庫裡。來源和 `client_secret` 一樣有三種、只能設一個：`auth.session_key_env`（環境變數名稱）、`auth.session_key_file`（檔案路徑，內容去掉頭尾空白），或直接寫 `auth.session_key`（只有本機開發准）。至少 32 個位元組（例如 `openssl rand -base64 32`），**不能和 `auth.login_state_key` 相同**（兩把金鑰各管各的）。`storage: memory` 時寫了就拒絕啟動，記憶體裡的工作階段用不到金鑰。**兩台伺服器共用同一個資料庫時，兩台的這把金鑰都要一致**，不然一台寫的工作階段另一台解不開，使用者會隨機被登出（紀錄會有一行「工作階段的 refresh token 解不開」）。換金鑰等於讓所有人重新登入，資料不受影響。兩台之間 `auth.login_state_key` 也建議設成一致，否則登入從一台開始、回呼落在另一台就會失敗。
 - `listen` 必須明寫（例如 `127.0.0.1:8080` 只聽本機、`:8080` 聽所有網卡），沒寫就拒絕啟動，不會默默聽所有網卡。
 - `branding.logo_file` 指向部署者提供的標誌圖檔（png、svg、webp、jpg；上限 1 MiB）。伺服器在固定路徑 `/branding/logo.<副檔名>` 送出它，`/api/branding` 的 `logoUrl` 就是那個路徑，沒設是 `null`。檔案不存在、副檔名不在清單或內容不是那種格式都拒絕啟動。舊的 `logo_url` 已移除（頁面的 CSP 只載入本站的圖片，外部網址會被擋成空白），寫了會拒絕啟動並提示改用 `logo_file`。
 - `database.connect_timeout`（例如 `30s`，預設 30 秒）是啟動時連上資料庫並完成遷移的時間上限；超過就以非 0 結束並說「連不上」。連線之前紀錄會先寫一行正在連哪一台（只有主機與埠，沒有密碼）。啟動紀錄也會列出管理者群組：`admin_groups` 若寫成一般內容群組，那個群組的所有成員都會變成管理者，伺服器分不出來，請在紀錄裡核對。
@@ -124,7 +125,7 @@ Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`�
 
 - 回呼出現「登入失敗」：看 server 的紀錄，原因在 `reason` 欄位（登入用 cookie 無效或過期、nonce 不符、token 驗證失敗、提供者沒發 refresh token 等）。
 - 寫入（POST、PUT）全部回 403：`public_url` 與瀏覽器實際的網址不同，確認用的是上表對應的那份設定。
-- 重啟 server 後被登出：工作階段放在記憶體，重啟就沒了，這是預期的。
+- 重啟 server 後被登出：`storage: memory` 的工作階段放在記憶體，重啟就沒了，這是預期的。`storage: postgres` 不該被登出；若還是被登出，看紀錄有沒有「工作階段的 refresh token 解不開」：有就是 `auth.session_key` 換過，或兩台伺服器的金鑰不一致。
 - 登出後再登入又自動進去同一個帳號：這是 Casdoor 自己的單一登入還在。要換帳號，先到 Casdoor 管理介面登出，或把登入網址加 `?prompt=login`（server 會轉送給 Casdoor；Casdoor 是否照辦還沒實測）。
 - `StartLdapServer() failed ... permission denied`：Casdoor 想開 389 埠被 rootless 擋下，與登入無關，可忽略。
 - 啟動就失敗並說 `storage` 的事：照訊息改。開發用 `storage: memory` 加 `seed`，正式用 `storage: postgres` 加 `database.url`。

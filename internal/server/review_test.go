@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"guildhall/internal/auth"
 )
 
 // ---- 1. 品牌標誌 ----
@@ -154,7 +156,7 @@ func TestDatabaseConnectGivesUpAndSaysSo(t *testing.T) {
 	addr := silentListener(t)
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	cfg := Config{Storage: StoragePostgres, Database: Database{
+	cfg := Config{Storage: StoragePostgres, Auth: auth.Config{SessionKey: testSessionKey}, Database: Database{
 		URL: "postgres://guild:s3cret-pw@" + addr + "/db?sslmode=disable", ConnectTimeout: 400 * time.Millisecond}}
 	type result struct {
 		err error
@@ -163,7 +165,7 @@ func TestDatabaseConnectGivesUpAndSaysSo(t *testing.T) {
 	out := make(chan result, 1)
 	go func() {
 		start := time.Now()
-		_, _, err := OpenLibrary(context.Background(), cfg, logger)
+		_, err := OpenStorage(context.Background(), cfg, logger)
 		out <- result{err, time.Since(start)}
 	}()
 	select {
@@ -181,7 +183,7 @@ func TestDatabaseConnectGivesUpAndSaysSo(t *testing.T) {
 			t.Errorf("密碼不能出現在錯誤或紀錄裡:\n%v\n%s", r.err, logs.String())
 		}
 	case <-time.After(15 * time.Second):
-		t.Fatal("OpenLibrary 卡住了：沒有在上限內結束")
+		t.Fatal("OpenStorage 卡住了：沒有在上限內結束")
 	}
 	// 連線之前就寫了一行紀錄，說正在連哪一台；不含使用者與密碼。
 	if !strings.Contains(logs.String(), "連線資料庫") || !strings.Contains(logs.String(), addr) || strings.Contains(logs.String(), "guild:") {
@@ -190,7 +192,8 @@ func TestDatabaseConnectGivesUpAndSaysSo(t *testing.T) {
 }
 
 func TestDatabaseConnectTimeoutConfig(t *testing.T) {
-	base := publicYAML("https://wiki.example") + "auth: {client_secret_env: GUILDHALL_TEST_SECRET_ENV}\n"
+	useSessionKeyEnv(t)
+	base := publicYAML("https://wiki.example") + "auth: {client_secret_env: GUILDHALL_TEST_SECRET_ENV, session_key_env: " + sessionKeyEnv + "}\n"
 	t.Setenv("GUILDHALL_TEST_SECRET_ENV", "x-long-random-secret-value")
 	c, err := ParseConfig([]byte(strings.Replace(base, "database: {url: 'postgres://u@h/db'}", "database: {url: 'postgres://u@h/db', connect_timeout: 7s}", 1)))
 	if err != nil || c.Database.ConnectTimeout != 7*time.Second {

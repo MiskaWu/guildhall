@@ -18,6 +18,7 @@
 .linkButton { font: inherit; font-weight: 600; min-height: var(--control-height); padding: 0 16px; border-radius: var(--radius); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 .linkButton:hover { color: var(--color-text); }
 .linkButtonOn { background: var(--color-tint); border-color: var(--color-primary); }
+.footer { max-width: var(--content-width); width: 100%; margin: 0 auto; padding: 0 var(--space-4) var(--space-3); color: var(--color-muted); font-size: 12px; }
 .main { width: 100%; max-width: var(--content-width); margin: 0 auto; padding: var(--space-4) var(--space-4) 56px; flex: 1; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .state { padding: var(--space-6); color: var(--color-muted); text-align: center; }
 .stateError { color: var(--color-danger); }

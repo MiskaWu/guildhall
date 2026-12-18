@@ -5,6 +5,7 @@ import type {components, operations} from './schema.gen.ts'
 type S = components['schemas']
 export type Branding = S['Branding']
 export type Me = S['Me']
+export type Health = operations['health']['responses'][200]['content']['application/json']
 export type Group = S['Group']
 export type Sharing = S['Sharing']
 export type Result = S['Result']
@@ -23,6 +24,8 @@ export type SearchParams = SearchQuery
 export interface Api {
   me(signal?: AbortSignal): Promise<Me>
   branding(signal?: AbortSignal): Promise<Branding>
+  /** GET /healthz：線上是哪一版（公開，不需登入）。 */
+  health(signal?: AbortSignal): Promise<Health>
   search(query: SearchParams, signal?: AbortSignal): Promise<SearchResult>
   /** version 為 null 時開最新版。 */
   page(id: string, version: number | null, signal?: AbortSignal): Promise<Page>

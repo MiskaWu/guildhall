@@ -38,6 +38,12 @@ export const useBranding = () => {
   return useQuery({queryKey: ['branding'], queryFn: ({signal}) => api.branding(signal).then(resolveBranding), staleTime: Infinity})
 }
 
+/** 線上的版本。讀不到就是 undefined，畫面不顯示，也不重試、不擋頁面。 */
+export const useVersion = () => {
+  const api = useApi()
+  return useQuery({queryKey: ['version'], queryFn: ({signal}) => api.health(signal).then((h) => h.version), staleTime: Infinity, retry: false})
+}
+
 export const useSearch = (query: SearchQuery) => {
   const api = useApi()
   const {subject} = useSession()

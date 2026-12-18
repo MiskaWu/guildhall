@@ -34,7 +34,7 @@ export function StatusBanners({status, originalUrl}: {status: Status; originalUr
           ) : null}
         </div>
       ))}
-      {status.checked ? <p className={`${styles.muted} ${styles.small}`}>最後確認：{formatCapturedAt(status.checked)}</p> : null}
+      {status.checked ? <p className={`${styles.muted} ${styles.small}`}>最後收錄：{formatCapturedAt(status.checked)}</p> : null}
     </div>
   )
 }
