@@ -40,3 +40,7 @@
 .radios { display: flex; gap: var(--space-4); border: 0; padding: 0; margin: 0; }
 .radios legend { font-size: .85rem; color: var(--color-muted); padding: 0; margin-bottom: var(--space-1); }
 .success { background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface)); border: 1px solid var(--color-primary); border-radius: var(--radius); padding: var(--space-3) var(--space-4); }
+.notes { list-style: none; padding: 0; margin: var(--space-2) 0; display: grid; gap: var(--space-1); }
+.matches { list-style: none; padding: 0; margin: var(--space-3) 0 0; display: grid; gap: var(--space-3); }
+.matches > li { border-top: 1px solid var(--color-border); padding-top: var(--space-3); }
+.admin { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--color-border); max-width: 640px; display: grid; gap: var(--space-3); }

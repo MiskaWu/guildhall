@@ -3,7 +3,7 @@ import {withDefaults} from '../../core/search.ts'
 import {Button} from '../../ui/index.ts'
 import styles from '../features.module.css'
 import {useSearch} from '../queries.ts'
-import {ResultItem} from './ResultItem.tsx'
+import {ResultCard} from './ResultCard.tsx'
 import {SearchForm} from './SearchForm.tsx'
 
 const route = getRouteApi('/search')
@@ -13,6 +13,7 @@ export function SearchPage() {
   const navigate = useNavigate()
   const query = withDefaults(raw)
   const result = useSearch(query)
+  const list = result.data?.results ?? []
 
   return (
     <>
@@ -27,13 +28,13 @@ export function SearchPage() {
             <Button onClick={() => void result.refetch()}>重試</Button>
           </div>
         ) : null}
-        {result.data && result.data.items.length === 0 ? <p className={styles.state}>沒有符合的分享紀錄。</p> : null}
-        {result.data && result.data.items.length > 0 ? (
+        {result.data && list.length === 0 ? <p className={styles.state}>沒有符合的分享紀錄。</p> : null}
+        {list.length > 0 ? (
           <>
-            <p role="status">共 {result.data.items.length} 筆分享紀錄</p>
+            <p role="status">共 {list.length} 份文件{result.data?.truncated ? '（符合的超過 100 份，只顯示前 100 份，請加上條件縮小範圍）' : ''}</p>
             <ul className={styles.results}>
-              {result.data.items.map((hit) => (
-                <ResultItem key={hit.share.id} hit={hit} q={query.q} />
+              {list.map((r) => (
+                <ResultCard key={r.doc} result={r} q={query.q} />
               ))}
             </ul>
           </>

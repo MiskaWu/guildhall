@@ -2,7 +2,7 @@ import {useQueryClient} from '@tanstack/react-query'
 import {Link, Outlet} from '@tanstack/react-router'
 import {useEffect, useRef} from 'react'
 import {ApiError} from '../api/index.ts'
-import {brandingCssVars, defaultBranding, resolveBranding} from '../core/branding.ts'
+import {brandingCssVars, defaultBranding} from '../core/branding.ts'
 import {Button} from '../ui/index.ts'
 import styles from './features.module.css'
 import {useBranding, useMe} from './queries.ts'
@@ -12,7 +12,7 @@ export function Layout() {
   const me = useMe()
   const brandingQuery = useBranding()
   // 品牌讀不到時用中性預設，不擋住整個畫面。
-  const branding = brandingQuery.data ?? resolveBranding(defaultBranding)
+  const branding = brandingQuery.data ?? defaultBranding
 
   useEffect(() => {
     const root = document.documentElement
@@ -26,7 +26,7 @@ export function Layout() {
 
   // 換了身分就清掉舊身分的查詢快取（ADR-001）。
   const lastUser = useRef<string | null>(null)
-  const userId = me.data?.id ?? null
+  const userId = me.data?.subject ?? null
   useEffect(() => {
     if (!userId) return
     if (lastUser.current && lastUser.current !== userId) qc.removeQueries({predicate: (q) => q.queryKey[0] !== 'me'})
@@ -56,7 +56,7 @@ export function Layout() {
           <Link to="/search">搜尋</Link>
           <Link to="/capture">收錄</Link>
         </nav>
-        {me.data ? <span className={styles.user}>{me.data.name}</span> : null}
+        {me.data ? <span className={styles.user}>{me.data.name}{me.data.admin ? '（管理者）' : ''}</span> : null}
       </header>
       <main className={styles.main}>{body}</main>
     </div>

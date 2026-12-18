@@ -1,64 +1,41 @@
-// 暫定型別。等 api/openapi.yaml 進 main，改成由契約產生。
-import type {Branding} from '../core/branding.ts'
+// 型別來自 api/openapi.yaml（schema.gen.ts 由 `pnpm run gen:api` 產生，不手改）。
 import type {SearchQuery} from '../core/search.ts'
+import type {components, operations} from './schema.gen.ts'
 
-export type {Branding, SearchQuery}
-
-export type Group = {id: string; name: string}
-export type Me = {id: string; name: string; groups: Group[]}
-
-/** 一筆「分享」：誰、在哪裡、哪天分享了哪一版；收錄時間是系統記下的另一個時間。 */
-export type ShareRecord = {
-  id: string
-  sharedBy: string
-  source: string
-  channel: string
-  sharedAt: string // 日曆日 YYYY-MM-DD
-  capturedAt: string // ISO 時間點
-  version: number // 這次分享的是第幾版
-  originalUrl?: string
-  groupId: string
-}
-
-export type SearchHit = {
-  docId: string
-  title: string
-  author: string // 文件作者，不是分享者
-  share: ShareRecord
-  latestVersion: number
-  snippet: string
-}
-export type SearchResult = {items: SearchHit[]}
-
-export type VersionInfo = {n: number; capturedAt: string; contentType: string; fileName: string}
-export type DocDetail = {
-  id: string
-  title: string
-  author: string
-  latestVersion: number
-  versions: VersionInfo[]
-  shares: ShareRecord[]
-}
-export type DocVersion = VersionInfo & {text?: string}
+type S = components['schemas']
+export type Branding = S['Branding']
+export type Me = S['Me']
+export type Sharing = S['Sharing']
+export type Result = S['Result']
+export type Version = S['Version']
+export type Page = S['Page']
+export type Problem = S['Problem']
+export type SearchResult = operations['search']['responses'][200]['content']['application/json']
 
 export type CaptureInput = {
   file: File
+  group: string
   source: string
-  channel: string
-  sharedBy: string
-  sharedAt: string
-  originalUrl?: string
-  groupId: string
-  target: {kind: 'new'} | {kind: 'version'; docId: string}
+  sharedOn: string
+  channel?: string
+  sharedBy?: string
+  url?: string
+  /** 沒給就是新文件，由伺服器指定編號。 */
+  doc?: string
+  title?: string
+  author?: string
 }
-export type CaptureResult = {docId: string; version: number}
+export type CaptureResult = {doc: string; version: number; created: boolean}
+
+export type SearchParams = SearchQuery
 
 export interface Api {
   me(signal?: AbortSignal): Promise<Me>
   branding(signal?: AbortSignal): Promise<Branding>
-  search(query: SearchQuery, signal?: AbortSignal): Promise<SearchResult>
-  doc(id: string, signal?: AbortSignal): Promise<DocDetail>
-  version(id: string, n: number, signal?: AbortSignal): Promise<DocVersion>
+  search(query: SearchParams, signal?: AbortSignal): Promise<SearchResult>
+  /** version 為 null 時開最新版。 */
+  page(id: string, version: number | null, signal?: AbortSignal): Promise<Page>
   rawUrl(id: string, n: number): string
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
+  setAccess(id: string, allowed: boolean, signal?: AbortSignal): Promise<void>
 }

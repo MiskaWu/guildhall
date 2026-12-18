@@ -2,37 +2,36 @@ import {getRouteApi, Link} from '@tanstack/react-router'
 import {useState} from 'react'
 import {api} from '../api/index.ts'
 import {pinnedLink} from '../core/docQuery.ts'
+import {isDocId} from '../core/docId.ts'
 import {sourceLabel} from '../core/sources.ts'
 import {formatCapturedAt} from '../core/time.ts'
 import {Badge, Button} from '../ui/index.ts'
 import {DocumentViewer} from '../viewers/DocumentViewer.tsx'
 import styles from './features.module.css'
-import {useDoc, useVersion} from './queries.ts'
+import {usePage} from './queries.ts'
+import {StatusNotes} from './StatusNotes.tsx'
 
 const route = getRouteApi('/docs/$id')
-
-function Failure({message, onRetry}: {message: string; onRetry: () => void}) {
-  return (
-    <div className={`${styles.state} ${styles.stateError}`} role="alert">
-      <p>{message}</p>
-      <Button onClick={onRetry}>重試</Button>
-    </div>
-  )
-}
 
 export function DocPage() {
   const {id} = route.useParams()
   const query = route.useSearch()
-  const doc = useDoc(id)
-  const n = doc.data ? (query.v ? Number(query.v) : doc.data.latestVersion) : null
-  const version = useVersion(id, n)
+  const page = usePage(id, query.v ? Number(query.v) : null)
   const [copied, setCopied] = useState(false)
 
-  if (doc.isPending) return <p className={styles.state}>載入中…</p>
-  if (doc.error) return <Failure message={doc.error.message} onRetry={() => void doc.refetch()} />
-  const d = doc.data
-  const current = n as number
-  const link = location.origin + pinnedLink(d.id, current, query)
+  if (!isDocId(id)) return <p className={`${styles.state} ${styles.stateError}`} role="alert">文件編號的格式不對。</p>
+  if (page.isPending) return <p className={styles.state}>載入中…</p>
+  if (page.error)
+    return (
+      <div className={`${styles.state} ${styles.stateError}`} role="alert">
+        <p>{page.error.message}</p>
+        <Button onClick={() => void page.refetch()}>重試</Button>
+      </div>
+    )
+  const p = page.data
+  const current = p.version.n
+  const latest = Math.max(...p.versions)
+  const link = location.origin + pinnedLink(p.doc, current, query)
 
   const copy = async () => {
     try {
@@ -47,21 +46,21 @@ export function DocPage() {
     <>
       <div className={styles.docHead}>
         <div>
-          <h1>{d.title}</h1>
+          <h1>{p.version.title}</h1>
           <p className={styles.meta}>
-            <span>文件作者：{d.author}</span>
-            <span>最新是第 {d.latestVersion} 版</span>
+            <span>文件作者：{p.version.author || '未標示'}</span>
+            <span>文件編號：{p.doc}</span>
+            <span>收錄時間：{formatCapturedAt(p.version.captured)}</span>
           </p>
         </div>
-        <div>
-          {query.v ? <Badge tone="strong">固定在第 {current} 版</Badge> : <Badge tone="warn">目前最新版（第 {current} 版）</Badge>}
-        </div>
+        <div>{query.v ? <Badge tone="strong">固定在第 {current} 版</Badge> : <Badge tone="warn">目前最新版（第 {current} 版）</Badge>}</div>
       </div>
+      <StatusNotes status={p} />
 
       <nav className={styles.versions} aria-label="版本">
-        {d.versions.map((v) => (
-          <Link key={v.n} to="/docs/$id" params={{id: d.id}} search={{v: String(v.n)}} aria-current={v.n === current ? 'page' : undefined}>
-            第 {v.n} 版
+        {p.versions.map((n) => (
+          <Link key={n} to="/docs/$id" params={{id: p.doc}} search={{v: String(n)}} aria-current={n === current ? 'page' : undefined}>
+            第 {n} 版{n === latest ? '（最新）' : ''}
           </Link>
         ))}
       </nav>
@@ -76,19 +75,24 @@ export function DocPage() {
         <p className={styles.meta}>定位：{query.page ? `第 ${query.page} 頁` : `工作表 ${query.sheet} 的 ${query.cell}`}（文字檢視器還不能跳到定位）</p>
       ) : null}
 
-      {version.isPending ? <p className={styles.state}>載入這一版…</p> : null}
-      {version.error ? <Failure message={version.error.message} onRetry={() => void version.refetch()} /> : null}
-      {version.data ? <DocumentViewer version={version.data} rawUrl={api.rawUrl(d.id, current)} /> : null}
+      <DocumentViewer version={p.version} rawUrl={api.rawUrl(p.doc, current)} />
+      <p>
+        <a href={api.rawUrl(p.doc, current)} download={p.version.name}>
+          下載原檔
+        </a>
+      </p>
 
       <h2 style={{marginTop: 24}}>分享紀錄</h2>
       <ul className={styles.shares}>
-        {d.shares.map((s) => (
-          <li key={s.id} data-current={s.version === current ? '' : undefined}>
-            <strong>第 {s.version} 版</strong> {s.sharedBy} 在 {sourceLabel(s.source)} #{s.channel} 分享（{s.sharedAt}）
+        {p.sharings.map((s, i) => (
+          <li key={i} data-current={s.version === current ? '' : undefined}>
+            <strong>第 {s.version} 版</strong> {s.sharedBy} 在 {sourceLabel(s.source)}
+            {s.channel ? ` #${s.channel}` : ''} 分享（{s.sharedOn}）
             <span className={styles.meta}>
-              <span>收錄時間：{formatCapturedAt(s.capturedAt)}</span>
-              {s.originalUrl ? (
-                <a href={s.originalUrl} target="_blank" rel="noreferrer noopener">
+              <span>群組：{s.group}</span>
+              <span>收錄時間：{formatCapturedAt(s.recorded)}</span>
+              {/^https?:\/\//i.test(s.url) ? (
+                <a href={s.url} target="_blank" rel="noreferrer noopener">
                   原連結
                 </a>
               ) : null}
@@ -96,9 +100,6 @@ export function DocPage() {
           </li>
         ))}
       </ul>
-      <a href={api.rawUrl(d.id, current)} download>
-        下載原檔
-      </a>
     </>
   )
 }

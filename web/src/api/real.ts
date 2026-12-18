@@ -1,28 +1,56 @@
-import {searchToParams} from '../core/search.ts'
-import {request} from './client.ts'
-import type {Api, CaptureInput} from './types.ts'
+import createClient from 'openapi-fetch'
+import {call} from './client.ts'
+import type {paths} from './schema.gen.ts'
+import type {Api, CaptureInput, SearchParams} from './types.ts'
 
 const enc = encodeURIComponent
-
-export const realApi: Api = {
-  me: (signal) => request('/api/me', {signal}),
-  branding: (signal) => request('/api/branding', {signal}),
-  search: (query, signal) => request('/api/search', {query: searchToParams(query), signal}),
-  doc: (id, signal) => request(`/api/docs/${enc(id)}`, {signal}),
-  version: (id, n, signal) => request(`/api/docs/${enc(id)}/versions/${n}`, {signal}),
-  rawUrl: (id, n) => `/api/docs/${enc(id)}/versions/${n}/raw`,
-  capture: (input, signal) => request('/api/captures', {method: 'POST', body: captureForm(input), signal}),
-}
 
 export function captureForm(input: CaptureInput): FormData {
   const form = new FormData()
   form.set('file', input.file)
+  form.set('group', input.group)
   form.set('source', input.source)
-  form.set('channel', input.channel)
-  form.set('sharedBy', input.sharedBy)
-  form.set('sharedAt', input.sharedAt)
-  form.set('groupId', input.groupId)
-  if (input.originalUrl) form.set('originalUrl', input.originalUrl)
-  if (input.target.kind === 'version') form.set('docId', input.target.docId)
+  form.set('sharedOn', input.sharedOn)
+  for (const key of ['channel', 'sharedBy', 'url', 'doc', 'title', 'author'] as const) {
+    const value = input[key]
+    if (value) form.set(key, value)
+  }
   return form
 }
+
+function nonEmpty(q: SearchParams): Partial<SearchParams> {
+  return Object.fromEntries(Object.entries(q).filter(([, v]) => v !== '')) as Partial<SearchParams>
+}
+
+export function makeRealApi(fetchImpl?: typeof fetch): Api {
+  const http = createClient<paths>({
+    baseUrl: globalThis.location?.origin ?? 'http://localhost',
+    ...(fetchImpl ? {fetch: fetchImpl} : {}),
+  })
+  return {
+    me: (signal) => call(() => http.GET('/api/me', {signal})),
+    branding: (signal) => call(() => http.GET('/api/branding', {signal})),
+    search: (query, signal) => call(() => http.GET('/api/search', {params: {query: nonEmpty(query)}, signal})),
+    page: (id, version, signal) =>
+      call(() =>
+        version === null
+          ? http.GET('/api/docs/{id}', {params: {path: {id}}, signal})
+          : http.GET('/api/docs/{id}/versions/{n}', {params: {path: {id, n: version}}, signal}),
+      ),
+    rawUrl: (id, n) => `/api/docs/${enc(id)}/versions/${n}/raw`,
+    capture: (input, signal) =>
+      call(() =>
+        http.POST('/api/captures', {
+          // 契約的欄位由 captureForm 組成 multipart；body 在這裡只是型別所需。
+          body: {} as never,
+          bodySerializer: () => captureForm(input),
+          signal,
+        }),
+      ),
+    setAccess: async (id, allowed, signal) => {
+      await call(() => http.PUT('/api/docs/{id}/access', {params: {path: {id}}, body: {allowed}, signal}))
+    },
+  }
+}
+
+export const realApi: Api = makeRealApi()

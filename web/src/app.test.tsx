@@ -31,13 +31,15 @@ describe('主要流程（假資料）', () => {
     fireEvent.submit(box.closest('form')!)
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/search'))
-    const item = await screen.findByRole('listitem')
+    const card = await screen.findByRole('heading', {name: '角色升星設計'})
+    const item = card.closest('li')!
     expect(within(item).getByText(/分享者：小明/)).toBeTruthy()
+    expect(within(item).getByText(/分享日期：2026-11-18/)).toBeTruthy()
     expect(within(item).getByText(/文件作者：企劃甲/)).toBeTruthy()
     expect(within(item).getByText('這次分享的是第 1 版')).toBeTruthy()
-    expect(within(item).getByText('目前最新是第 2 版')).toBeTruthy()
+    expect(within(item).getByText(/之後有新版（目前最新是第 2 版）/)).toBeTruthy()
 
-    fireEvent.click(within(item).getByRole('link', {name: '角色升星設計'}))
+    fireEvent.click(within(item).getAllByRole('link', {name: '角色升星設計'}).at(-1)!)
     expect(await screen.findByLabelText('文件內容')).toBeTruthy()
     expect(screen.getByLabelText('文件內容').textContent).toContain('8 枚碎片')
     expect((screen.getByLabelText('固定連結') as HTMLInputElement).value).toMatch(/\/docs\/hero\?v=1$/)
@@ -51,10 +53,25 @@ describe('主要流程（假資料）', () => {
     expect((screen.getByLabelText('固定連結') as HTMLInputElement).value).toMatch(/\/docs\/hero\?v=2$/)
   })
 
-  it('Office 檔提供下載原檔', async () => {
+  it('Office 檔提供下載原檔，來源失效單獨標出', async () => {
     renderAt('/docs/balance?v=1')
     expect(await screen.findByText(/還不能預覽/)).toBeTruthy()
     expect(screen.getAllByRole('link', {name: '下載原檔'}).length).toBeGreaterThan(0)
+    const notes = screen.getByLabelText('文件狀態')
+    expect(within(notes).getByText('來源已失效')).toBeTruthy()
+    expect(within(notes).queryByText('授權已恢復，待重新確認')).toBeNull()
+  })
+
+  it('已恢復待確認和來源失效分開顯示', async () => {
+    renderAt('/search')
+    const legacy = (await screen.findByRole('heading', {name: '舊任務表'})).closest('li')!
+    expect(within(legacy).getByText('授權已恢復，待重新確認')).toBeTruthy()
+    expect(within(legacy).queryByText('來源已失效')).toBeNull()
+  })
+
+  it('文件編號格式不對時不發請求，直接說明', async () => {
+    renderAt('/docs/' + encodeURIComponent('bad id'))
+    expect((await screen.findByRole('alert')).textContent).toContain('格式不對')
   })
 
   it('日期區間顛倒時擋住送出並說明', async () => {
@@ -67,7 +84,7 @@ describe('主要流程（假資料）', () => {
     renderAt('/capture')
     fireEvent.click(await screen.findByRole('button', {name: '送出收錄'}))
     expect(await screen.findByText('請選一個檔案')).toBeTruthy()
-    expect(screen.getByText('請填分享者')).toBeTruthy()
+    expect(screen.getByText('請選來源')).toBeTruthy()
     expect(screen.getByText('請選群組')).toBeTruthy()
   })
 })

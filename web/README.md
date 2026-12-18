@@ -9,5 +9,6 @@ corepack pnpm --dir web dev
 
 - 資料來源由環境變數 `VITE_API_MODE` 選：`fake`（記憶體內的假資料）或 `real`。沒設時，`dev` 用 `fake`、`build` 用 `real`。
 - 接真後端：`VITE_API_MODE=real GUILDHALL_API=http://localhost:8080 corepack pnpm --dir web dev`，dev server 會把 `/api` 與 `/auth` 轉過去。
+- 型別由 `../api/openapi.yaml` 產生到 `src/api/schema.gen.ts`（進版控）；契約改了就跑 `corepack pnpm --dir web run gen:api`，檢查會比對兩者是否一致。
 - 檢查：`lint`、`typecheck`、`test`、`build`；整套由 `tools/checks/web.mjs` 在 `node tools/verify.mjs` 裡執行。
 - `src/core/target.test.mts` 用 Node 內建測試跑（`node --test`），Vitest 不收它。

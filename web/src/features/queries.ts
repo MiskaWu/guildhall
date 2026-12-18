@@ -1,6 +1,7 @@
 import {QueryClient, useQuery} from '@tanstack/react-query'
 import {api, ApiError} from '../api/index.ts'
 import {resolveBranding} from '../core/branding.ts'
+import {isDocId} from '../core/docId.ts'
 import type {SearchQuery} from '../core/search.ts'
 
 export function makeQueryClient(): QueryClient {
@@ -23,7 +24,6 @@ export const useBranding = () =>
 export const useSearch = (query: SearchQuery) =>
   useQuery({queryKey: ['search', query], queryFn: ({signal}) => api.search(query, signal)})
 
-export const useDoc = (id: string) => useQuery({queryKey: ['doc', id], queryFn: ({signal}) => api.doc(id, signal)})
-
-export const useVersion = (id: string, n: number | null) =>
-  useQuery({queryKey: ['version', id, n], queryFn: ({signal}) => api.version(id, n as number, signal), enabled: n !== null})
+/** version 為 null 時開最新版。編號格式不對就不發請求。 */
+export const usePage = (id: string, version: number | null) =>
+  useQuery({queryKey: ['page', id, version], queryFn: ({signal}) => api.page(id, version, signal), enabled: isDocId(id)})

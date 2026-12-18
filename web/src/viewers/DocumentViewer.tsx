@@ -1,11 +1,13 @@
-import type {DocVersion} from '../api/index.ts'
+import type {Version} from '../api/index.ts'
 import styles from './viewers.module.css'
 
-type Props = {version: DocVersion; rawUrl: string}
+// 這些副檔名直接當文字顯示；其他（Office、PDF…）先提供下載原檔，之後再加預覽。
+const textFile = /\.(md|markdown|txt|csv|json|log)$/i
 
-/** 文字檢視器。Office 檔先提供下載原檔，之後再加預覽。 */
+type Props = {version: Version; rawUrl: string}
+
 export function DocumentViewer({version, rawUrl}: Props) {
-  if (version.text !== undefined) {
+  if (textFile.test(version.name)) {
     return (
       <article className={styles.text} aria-label="文件內容">
         {version.text}
@@ -14,10 +16,16 @@ export function DocumentViewer({version, rawUrl}: Props) {
   }
   return (
     <div className={styles.download} role="status">
-      <p>這個格式（{version.fileName}）目前還不能預覽。</p>
-      <a href={rawUrl} download={version.fileName}>
+      <p>這個格式（{version.name}）目前還不能預覽。</p>
+      <a href={rawUrl} download={version.name}>
         下載原檔
       </a>
+      {version.text ? (
+        <details className={styles.extracted}>
+          <summary>搜尋用的擷取文字</summary>
+          <pre>{version.text}</pre>
+        </details>
+      ) : null}
     </div>
   )
 }

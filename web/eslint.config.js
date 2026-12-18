@@ -13,7 +13,7 @@ const noArk = [
 ]
 
 export default tseslint.config(
-  {ignores: ['dist', 'node_modules', 'coverage']},
+  {ignores: ['dist', 'node_modules', 'coverage', 'src/api/schema.gen.ts']},
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

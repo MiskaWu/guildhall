@@ -1,8 +1,9 @@
-/* 設計變數與基底樣式。品牌色由 /api/branding 覆寫 --color-primary 等變數。 */
+/* 設計變數與基底樣式。 */
 :root {
-  --color-primary: #2f5d8a;
-  --color-on-primary: #ffffff;
-  --color-accent: #b45309;
+  /* 品牌色來自 /api/branding 的 colors：--primary、--accent、--on-primary。 */
+  --color-primary: var(--primary, #2f5d8a);
+  --color-on-primary: var(--on-primary, #ffffff);
+  --color-accent: var(--accent, #b45309);
   --color-bg: #f7f8fa;
   --color-surface: #ffffff;
   --color-text: #1f2937;
