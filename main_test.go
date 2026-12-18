@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"guildhall/internal/knowledge"
 	"os"
@@ -22,12 +23,34 @@ func TestWorkflow(t *testing.T) {
 		}
 		return strings.TrimSpace(out.String())
 	}
-	command(nil, "apply", "testdata/demo.json")
-	got := command(nil, "search", "-q", "升星 hero_07", "-source", "discord", "-by", "小明", "-channel", "玩法設計", "-from", "2026-11-01", "-to", "2026-11-30")
-	for _, s := range []string{"stale", "企劃甲", "12 枚", "小明"} {
-		if !strings.Contains(got, s) {
-			t.Errorf("missing %s: %s", s, got)
+	search := func(args ...string) []knowledge.Result {
+		t.Helper()
+		var rs []knowledge.Result
+		if err := json.Unmarshal([]byte(command(nil, append([]string{"search"}, args...)...)), &rs); err != nil {
+			t.Fatal(err)
 		}
+		return rs
+	}
+	command(nil, "apply", "testdata/demo.json")
+
+	// The handover story: what 小明 shared is the version he shared, not the latest one.
+	rs := search("-q", "升星 hero_07", "-source", "discord", "-by", "小明", "-channel", "玩法設計", "-from", "2026-11-01", "-to", "2026-11-30")
+	if len(rs) != 1 || len(rs[0].Matches) != 1 {
+		t.Fatalf("want one document with one sharing, got %+v", rs)
+	}
+	m := rs[0].Matches[0]
+	if !rs[0].Missing || rs[0].Latest != 2 || m.Sharing.Version != 1 || m.Sharing.SharedBy != "小明" || m.Sharing.Group != "design" ||
+		m.Author != "企劃甲" || !strings.Contains(m.Snippet, "8 枚") || strings.Contains(m.Snippet, "12 枚") {
+		t.Errorf("wrong handover result: %+v", rs)
+	}
+	if rs = search("-by", "小明"); len(rs) != 1 || len(rs[0].Matches) != 1 || rs[0].Matches[0].Sharing.Version != 1 || !strings.Contains(rs[0].Matches[0].Snippet, "8 枚") {
+		t.Errorf("小明 must find version 1 (8 枚): %+v", rs)
+	}
+	if rs = search("-by", "小明", "-q", "營地"); len(rs) != 0 {
+		t.Errorf("小明 + 營地 must be empty, got %+v", rs)
+	}
+	if rs = search("-q", "營地"); len(rs) != 1 || len(rs[0].Matches) != 1 || rs[0].Matches[0].Sharing.SharedBy != "小芳" {
+		t.Errorf("營地 belongs to 小芳's sharing: %+v", rs)
 	}
 	for _, args := range [][]string{{"search", "-by", "小明", "-source", "nas"}, {"search", "-by", "企劃甲"}, {"search", "-by", "小明", "-from", "2026-12-01"}} {
 		if command(nil, args...) != "[]" {
@@ -40,6 +63,8 @@ func TestWorkflow(t *testing.T) {
 	if !strings.Contains(command(nil, "read", "hero"), "12 枚") {
 		t.Error("wrong latest version")
 	}
+	command(knowledge.ErrNotFound, "read", "hero", "3")
+	command(knowledge.ErrInvalid, "search", "-from", "2026-13-01")
 	path := filepath.Join(dir, "export.md")
 	command(nil, "export", "hero", "1", path)
 	ref, err := os.ReadFile("testdata/v1.md")
@@ -57,9 +82,9 @@ func TestWorkflow(t *testing.T) {
 	if command(nil, "search") != "[]" {
 		t.Fatal("document visible after revoke")
 	}
-	command(knowledge.ErrDenied, "read", "hero", "1")
-	command(knowledge.ErrDenied, "read", "hero")
-	command(knowledge.ErrDenied, "export", "hero", "1", filepath.Join(dir, "denied.md"))
+	command(knowledge.ErrNotFound, "read", "hero", "1")
+	command(knowledge.ErrNotFound, "read", "hero")
+	command(knowledge.ErrNotFound, "export", "hero", "1", filepath.Join(dir, "denied.md"))
 }
 
 func TestRemovedSourceAndFailedImport(t *testing.T) {
@@ -70,7 +95,7 @@ func TestRemovedSourceAndFailedImport(t *testing.T) {
 	if err := os.WriteFile(src, []byte("independent copy"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	batch := "[{\"ID\":\"a\",\"Action\":\"grant\"},{\"ID\":\"a\",\"Action\":\"capture\",\"Title\":\"demo\",\"Epoch\":1,\"File\":\"source.md\",\"Source\":\"nas\",\"Date\":\"2026-12-18\"}]"
+	batch := "[{\"ID\":\"a\",\"Action\":\"grant\"},{\"ID\":\"a\",\"Action\":\"capture\",\"Title\":\"demo\",\"Epoch\":1,\"File\":\"source.md\",\"Group\":\"g\",\"Source\":\"nas\",\"Date\":\"2026-12-18\"}]"
 	var out bytes.Buffer
 	do := func(payload string) error {
 		if err := os.WriteFile(manifest, []byte(payload), 0600); err != nil {
@@ -81,6 +106,10 @@ func TestRemovedSourceAndFailedImport(t *testing.T) {
 	if err := do(batch); err != nil {
 		t.Fatal(err)
 	}
+	noGroup := strings.ReplaceAll(batch, "\"Group\":\"g\",", "")
+	if err := do(noGroup); !errors.Is(err, knowledge.ErrInvalid) {
+		t.Errorf("a capture without a group must be invalid, got %v", err)
+	}
 	if err := os.Remove(src); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +117,7 @@ func TestRemovedSourceAndFailedImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{batch, strings.ReplaceAll(batch, "source.md", "../escape.md"), batch + "[]"} {
+	for _, p := range []string{batch, strings.ReplaceAll(batch, "source.md", "../escape.md"), batch + "[]", noGroup} {
 		if do(p) == nil {
 			t.Error("unexpected import success")
 		}
@@ -100,5 +129,11 @@ func TestRemovedSourceAndFailedImport(t *testing.T) {
 	out.Reset()
 	if err := run(db, []string{"read", "a"}, &out); err != nil || out.String() != "independent copy\n" {
 		t.Fatal("lost copy", err)
+	}
+	if err := os.WriteFile(db, []byte(`{"a":{"Allowed":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(db, []string{"search"}, &out); err == nil {
+		t.Error("a catalog in the old layout must be refused")
 	}
 }

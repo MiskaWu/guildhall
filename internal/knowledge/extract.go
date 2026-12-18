@@ -21,25 +21,25 @@ var supportedPart = regexp.MustCompile("^(ppt/slides/slide[0-9]+|xl/(worksheets/
 
 // Extract is for explicitly granted local fixtures only. Hidden sheets and
 // slides may be indexed. Never evaluate embedded code, formulas or external links.
-func Extract(name string, raw []byte) (Revision, error) {
-	v := Revision{Name: filepath.Base(name), Raw: raw}
+func Extract(name string, raw []byte) (Version, error) {
+	v := Version{Name: filepath.Base(name), Raw: raw}
 	if len(raw) == 0 || len(raw) > MaxBytes {
-		return Revision{}, errors.New("expected 1 byte to 8 MiB")
+		return Version{}, errors.New("expected 1 byte to 8 MiB")
 	}
 	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {
 	case ".txt", ".md", ".csv":
 		if !utf8.Valid(raw) || bytes.Contains(raw, []byte{0}) {
-			return Revision{}, errors.New("expected UTF-8 text")
+			return Version{}, errors.New("expected UTF-8 text")
 		}
 		v.Text = string(raw)
 	case ".xlsx", ".pptx":
 		z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 		if err != nil {
-			return Revision{}, err
+			return Version{}, err
 		}
 		if len(z.File) > 4096 {
-			return Revision{}, errors.New("too many archive entries")
+			return Version{}, errors.New("too many archive entries")
 		}
 		budget := int64(maxExpanded)
 		var b strings.Builder
@@ -52,16 +52,16 @@ func Extract(name string, raw []byte) (Revision, error) {
 				}
 				r, err := f.Open()
 				if err != nil {
-					return Revision{}, err
+					return Version{}, err
 				}
 				content, err := io.ReadAll(io.LimitReader(r, budget+1))
 				r.Close()
 				if err != nil {
-					return Revision{}, err
+					return Version{}, err
 				}
 				budget -= int64(len(content))
 				if budget < 0 {
-					return Revision{}, errors.New("expanded XML exceeds limit")
+					return Version{}, errors.New("expanded XML exceeds limit")
 				}
 				if shared {
 					pool, err = sharedStrings(content)
@@ -69,16 +69,16 @@ func Extract(name string, raw []byte) (Revision, error) {
 					err = appendPart(&b, f.Name, content, pool, ext == ".xlsx")
 				}
 				if err != nil {
-					return Revision{}, fmt.Errorf("%s: %w", f.Name, err)
+					return Version{}, fmt.Errorf("%s: %w", f.Name, err)
 				}
 			}
 		}
 		if b.Len() == 0 {
-			return Revision{}, errors.New("no searchable text")
+			return Version{}, errors.New("no searchable text")
 		}
 		v.Text = b.String()
 	default:
-		return Revision{}, fmt.Errorf("unsupported type %s", ext)
+		return Version{}, fmt.Errorf("unsupported type %s", ext)
 	}
 	return v, nil
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,6 +15,27 @@ import (
 	"time"
 )
 
+// The command line acts as an administrator: it sees every group.
+var operator = knowledge.Viewer{Subject: "operator", Admin: true}
+
+// storeFormat tags the local file, so a file from an older layout is refused
+// instead of being read as an empty catalog.
+const storeFormat = 2
+
+// store is the private local file: the changes the library accepted, in order.
+// Replaying them through the library rebuilds the catalog, rules included.
+type store struct {
+	Format  int
+	Changes []knowledge.Change
+}
+
+// event is one line of a reviewed manifest.
+type event struct {
+	ID, Action                                                       string
+	Epoch                                                            uint64
+	Title, Author, Group, Source, SharedBy, Channel, Date, URL, File string
+}
+
 func main() {
 	db := flag.String("db", ".local/catalog.json", "private local catalog")
 	flag.Parse()
@@ -21,60 +44,78 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+func load(path string) (*store, error) {
+	st := &store{Format: storeFormat}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err = dec.Decode(st); err != nil || st.Format != storeFormat {
+		return nil, errors.New("invalid local catalog")
+	}
+	return st, nil
+}
+
 func run(db string, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("usage: guildhall [-db path] apply manifest.json | search [filters] | read id [version] | export id version newfile")
 	}
-	c := knowledge.Catalog{}
-	data, err := os.ReadFile(db)
-	if err == nil {
-		if err = json.Unmarshal(data, &c); err != nil || c == nil {
-			return errors.New("invalid local catalog")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	ctx := context.Background()
+	st, err := load(db)
+	if err != nil {
 		return err
+	}
+	lib := knowledge.NewLibrary(knowledge.NewMemoryRepository())
+	for i, c := range st.Changes {
+		if err = lib.Apply(ctx, c); err != nil {
+			return fmt.Errorf("invalid local catalog: change %d: %w", i+1, err)
+		}
 	}
 	switch args[0] {
 	case "apply":
 		if len(args) != 2 {
 			return errors.New("expected manifest path")
 		}
-		if err = apply(c, args[1]); err != nil {
+		// The catalog is rewritten only when the whole batch is accepted.
+		if err = apply(ctx, lib, st, args[1]); err != nil {
 			return err
 		}
-		if err = save(db, c); err != nil {
+		if err = save(db, st); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "batch saved")
 		return nil
 	case "search":
 		set := flag.NewFlagSet("search", flag.ContinueOnError)
-		var f knowledge.Filter
-		set.StringVar(&f.Q, "q", "", "all terms")
-		set.StringVar(&f.SharedBy, "by", "", "sharer")
-		set.StringVar(&f.Channel, "channel", "", "channel")
-		set.StringVar(&f.Source, "source", "", "source")
-		set.StringVar(&f.From, "from", "", "YYYY-MM-DD")
-		set.StringVar(&f.To, "to", "", "YYYY-MM-DD")
+		var q knowledge.Query
+		set.StringVar(&q.Terms, "q", "", "all terms")
+		set.StringVar(&q.SharedBy, "by", "", "sharer")
+		set.StringVar(&q.Channel, "channel", "", "channel")
+		set.StringVar(&q.Source, "source", "", "source")
+		set.StringVar(&q.From, "from", "", "YYYY-MM-DD")
+		set.StringVar(&q.To, "to", "", "YYYY-MM-DD")
 		if err = set.Parse(args[1:]); err != nil {
 			return err
 		}
 		if set.NArg() != 0 {
 			return errors.New("use -q for query")
 		}
-		for _, date := range []string{f.From, f.To} {
-			if date != "" {
-				if _, err = time.Parse(time.DateOnly, date); err != nil {
-					return err
-				}
-			}
+		results, err := lib.Search(ctx, operator, q)
+		if err != nil {
+			return err
 		}
-		if f.To != "" && f.From > f.To {
-			return errors.New("invalid date interval")
+		if results == nil {
+			results = []knowledge.Result{}
 		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
-		return enc.Encode(c.Search(f))
+		return enc.Encode(results)
 	case "read", "export":
 		export := args[0] == "export"
 		if (export && len(args) != 4) || (!export && (len(args) < 2 || len(args) > 3)) {
@@ -87,19 +128,23 @@ func run(db string, args []string, out io.Writer) error {
 				return errors.New("version must be positive")
 			}
 		}
-		v, ok := c.Read(args[1], n)
-		if !ok {
-			return knowledge.ErrDenied
-		}
 		if !export {
-			_, err = fmt.Fprintln(out, v.Text)
+			page, err := lib.Open(ctx, operator, args[1], n)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(out, page.Version.Text)
+			return err
+		}
+		raw, err := lib.Raw(ctx, operator, args[1], n)
+		if err != nil {
 			return err
 		}
 		file, err := os.OpenFile(args[3], os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 		if err != nil {
 			return err
 		}
-		_, err = file.Write(v.Raw)
+		_, err = file.Write(raw)
 		closeErr := file.Close()
 		return errors.Join(err, closeErr)
 	default:
@@ -108,7 +153,7 @@ func run(db string, args []string, out io.Writer) error {
 }
 
 // Only import manifests reviewed by the operator. Paths stay under their directory.
-func apply(c knowledge.Catalog, path string) error {
+func apply(ctx context.Context, lib knowledge.Library, st *store, path string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -116,7 +161,7 @@ func apply(c knowledge.Catalog, path string) error {
 	defer file.Close()
 	dec := json.NewDecoder(file)
 	dec.DisallowUnknownFields()
-	var events []knowledge.Event
+	var events []event
 	if err = dec.Decode(&events); err != nil {
 		return err
 	}
@@ -129,37 +174,42 @@ func apply(c knowledge.Catalog, path string) error {
 	}
 	defer root.Close()
 	for i, e := range events {
-		var v knowledge.Revision
-		if e.Action == "capture" {
-			if !c[e.ID].Allowed || e.Epoch != c[e.ID].Epoch {
-				return knowledge.ErrDenied
-			}
-			f, err := root.Open(e.File)
-			if err != nil {
-				return err
-			}
-			info, statErr := f.Stat()
-			if statErr != nil || !info.Mode().IsRegular() {
-				f.Close()
-				return errors.New("expected a regular file")
-			}
-			raw, err := io.ReadAll(io.LimitReader(f, knowledge.MaxBytes+1))
-			f.Close()
-			if err != nil {
-				return err
-			}
-			v, err = knowledge.Extract(e.File, raw)
+		c := knowledge.Change{Doc: e.ID, Action: knowledge.Action(e.Action), Epoch: e.Epoch, At: time.Now().UTC()}
+		if c.Action == knowledge.Capture {
+			v, err := readSource(root, e.File)
 			if err != nil {
 				return fmt.Errorf("event %d: %w", i+1, err)
 			}
+			c.Title, c.Author, c.Name, c.Raw, c.Text = e.Title, e.Author, v.Name, v.Raw, v.Text
+			c.Sharing = knowledge.Sharing{Group: e.Group, Source: e.Source, Channel: e.Channel,
+				SharedBy: e.SharedBy, SharedOn: e.Date, URL: e.URL}
 		}
-		if err = c.Apply(e, v, time.Now()); err != nil {
+		if err = lib.Apply(ctx, c); err != nil {
 			return fmt.Errorf("event %d: %w", i+1, err)
 		}
+		st.Changes = append(st.Changes, c)
 	}
 	return nil
 }
-func save(path string, c knowledge.Catalog) error {
+
+func readSource(root *os.Root, name string) (knowledge.Version, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return knowledge.Version{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return knowledge.Version{}, errors.New("expected a regular file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, knowledge.MaxBytes+1))
+	if err != nil {
+		return knowledge.Version{}, err
+	}
+	return knowledge.Extract(name, raw)
+}
+
+func save(path string, st *store) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -169,7 +219,7 @@ func save(path string, c knowledge.Catalog) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(c)
+	err = json.NewEncoder(f).Encode(st)
 	if err == nil {
 		err = f.Sync()
 	}
