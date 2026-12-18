@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {brandingCssVars, contrastOn, defaultBranding, resolveBranding} from './branding.ts'
+import {brandingCssVars, contrastOn, contrastRatio, defaultBranding, readableOn, resolveBranding} from './branding.ts'
 
 describe('resolveBranding', () => {
   it('falls back to neutral defaults', () => {
@@ -15,13 +15,32 @@ describe('resolveBranding', () => {
     const b = resolveBranding({name: 'X', colors: {primary: 'red; background:url(x)', accent: '#fa0', 'a b': '#fff', '--x': '#fff'}})
     expect(b.colors).toEqual({accent: '#fa0'})
   })
+  it('只收 primary 與 accent：其他名稱（例如深色模式的底色）部署設定蓋不到', () => {
+    const b = resolveBranding({name: 'X', colors: {primary: '#2f55c8', 'color-bg': '#ffffff', 'color-surface': '#fff', 'color-text': '#fff', bg: '#000'}})
+    expect(b.colors).toEqual({primary: '#2f55c8'})
+    expect(Object.keys(brandingCssVars(b)).sort()).toEqual(['--on-primary', '--primary', '--primary-text-dark', '--primary-text-light'])
+  })
 })
 
 describe('brandingCssVars', () => {
   it('maps contract colors to custom properties with readable text on primary', () => {
     const vars = brandingCssVars(resolveBranding({name: 'X', colors: {primary: '#112233', accent: '#fa0'}}))
-    expect(vars).toEqual({'--primary': '#112233', '--accent': '#fa0', '--on-primary': '#ffffff'})
+    expect(vars['--primary']).toBe('#112233')
+    expect(vars['--accent']).toBe('#fa0')
+    expect(vars['--on-primary']).toBe('#ffffff')
     expect(contrastOn('#ffee00')).toBe('#111827')
+  })
+  it('常見的企業藍 #2f55c8 疊在深色底上只有約 2.6，當文字用的版本在兩種模式都達到 4.5', () => {
+    expect(contrastRatio('#2f55c8', '#25272c')).toBeLessThan(3)
+    const vars = brandingCssVars(resolveBranding({name: 'X', colors: {primary: '#2f55c8'}}))
+    expect(contrastRatio(vars['--primary-text-dark']!, '#25272c')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(vars['--primary-text-dark']!, '#1b1c20')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(vars['--primary-text-light']!, '#eff0f2')).toBeGreaterThanOrEqual(4.5)
+    expect(vars['--primary']).toBe('#2f55c8') // 按鈕底色照原樣
+  })
+  it('任何主色都推得到 4.5：極亮、極暗、純黑白', () => {
+    for (const c of ['#000000', '#ffffff', '#ffee00', '#0a0a0a', '#7f7f7f', '#2f55c8', '#fa0'])
+      for (const bg of ['#25272c', '#eff0f2', '#111214', '#ffffff']) expect(contrastRatio(readableOn(c.length === 4 ? '#' + [...c.slice(1)].map((x) => x + x).join('') : c, bg), bg)).toBeGreaterThanOrEqual(4.5)
   })
   it('emits nothing for the neutral default', () => {
     expect(brandingCssVars(resolveBranding(null))).toEqual({})

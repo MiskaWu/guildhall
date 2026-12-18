@@ -9,6 +9,7 @@ type Props = {me: Me; switchHref: string; onLogout: () => void; loggingOut: bool
 /** 帳號選單：頭像與名稱是開關，裡面是所在群組、換帳號、登出。頁首因此不會被這些東西擠成好幾行。 */
 export function AccountMenu({me, switchHref, onLogout, loggingOut}: Props) {
   const ref = useRef<HTMLDetailsElement>(null)
+  const toggle = useRef<HTMLElement>(null)
   // 點選單外面或按 Escape 就收起來。
   useEffect(() => {
     const close = () => ref.current?.removeAttribute('open')
@@ -16,7 +17,9 @@ export function AccountMenu({me, switchHref, onLogout, loggingOut}: Props) {
       if (ref.current?.open && e.target instanceof Node && !ref.current.contains(e.target)) close()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close()
+      if (e.key !== 'Escape' || !ref.current?.open) return
+      close()
+      toggle.current?.focus() // 焦點原本在選單裡面，收起來之後要回到開關，不能掉到頁面最上面
     }
     document.addEventListener('pointerdown', onPointer)
     document.addEventListener('keydown', onKey)
@@ -27,7 +30,7 @@ export function AccountMenu({me, switchHref, onLogout, loggingOut}: Props) {
   }, [])
   return (
     <details className={styles.menu} ref={ref}>
-      <summary className={styles.menuSummary} aria-label={`帳號選單：${me.name}`}>
+      <summary ref={toggle} className={styles.menuSummary} aria-label={`帳號選單：${me.name}`}>
         <Avatar initial={initialOf(me.name)} size={32} />
         <span className={styles.meName}>
           {me.name}

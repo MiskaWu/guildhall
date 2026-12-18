@@ -2,6 +2,8 @@
 :root {
   /* 品牌色來自 /api/branding 的 colors：--primary、--accent、--on-primary。 */
   --color-primary: var(--primary, #2f55c8);
+  /* 主色當文字（連結、標示）用的版本：品牌色由 core 依深淺色模式算到對比 4.5 以上。 */
+  --color-link: var(--primary-text-light, #2f55c8);
   --color-on-primary: var(--on-primary, #ffffff);
   --color-accent: var(--accent, #8a5100);
   --color-tint: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
@@ -42,13 +44,14 @@
     --color-mark: #5c4b00;
     /* 沒有品牌色時，深色底用較亮的藍；有品牌色就照品牌的。 */
     --color-primary: var(--primary, #93adff);
+    --color-link: var(--primary-text-dark, #93adff);
     --color-on-primary: var(--on-primary, #0c1230);
   }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; background: var(--color-bg); color: var(--color-text); font: 15px/1.55 var(--font-sans); }
-a { color: var(--color-primary); }
+a { color: var(--color-link); }
 a:hover { color: var(--color-text); }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 1.5rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.3; }

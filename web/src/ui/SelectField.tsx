@@ -1,6 +1,6 @@
 import {createListCollection, Select} from '@ark-ui/react/select'
 import {Portal} from '@ark-ui/react/portal'
-import {useMemo} from 'react'
+import {useId, useMemo} from 'react'
 import styles from './components.module.css'
 
 export type Option = {value: string; label: string}
@@ -27,6 +27,7 @@ export function SelectField({label, options, value, onChange, emptyLabel, placeh
     return createListCollection({items})
   }, [options, emptyLabel])
   const current = value === '' && emptyLabel ? EMPTY : value
+  const errorId = useId()
   return (
     <Select.Root
       className={inline ? `${styles.field} ${styles.inline}` : styles.field}
@@ -41,7 +42,7 @@ export function SelectField({label, options, value, onChange, emptyLabel, placeh
     >
       <Select.Label className={inline ? 'sr-only' : styles.label}>{label}</Select.Label>
       <Select.Control>
-        <Select.Trigger className={styles.trigger}>
+        <Select.Trigger className={styles.trigger} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}>
           <Select.ValueText placeholder={placeholder ?? '請選擇'} />
           <span aria-hidden="true">▾</span>
         </Select.Trigger>
@@ -59,7 +60,11 @@ export function SelectField({label, options, value, onChange, emptyLabel, placeh
         </Select.Positioner>
       </Portal>
       <Select.HiddenSelect />
-      {error ? <span className={styles.error}>{error}</span> : null}
+      {error ? (
+        <span id={errorId} className={styles.error}>
+          {error}
+        </span>
+      ) : null}
     </Select.Root>
   )
 }

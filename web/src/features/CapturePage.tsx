@@ -1,6 +1,7 @@
 import {useMutation, useQueryClient} from '@tanstack/react-query'
 import {getRouteApi, Link} from '@tanstack/react-router'
 import {useState, type FormEvent} from 'react'
+import {flushSync} from 'react-dom'
 import {ApiError} from '../api/index.ts'
 import type {CaptureResult} from '../api/index.ts'
 import type {Source} from '../core/sources.ts'
@@ -65,7 +66,10 @@ export function CapturePage() {
     e.preventDefault()
     setDone(null)
     if (Object.keys(errors).length) {
-      setShowErrors(true)
+      const form = e.currentTarget
+      flushSync(() => setShowErrors(true))
+      // 第一個有問題的欄位拿到焦點，輔助工具才會讀出它的錯誤。
+      form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
       return
     }
     send.mutate()

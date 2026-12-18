@@ -57,7 +57,7 @@
 .shareTitle { font-size: 1.05rem; font-weight: 800; overflow-wrap: anywhere; }
 .shareTitle a { display: inline-flex; align-items: center; min-height: 40px; }
 .snippet { overflow-wrap: anywhere; }
-.verLine { color: var(--color-primary); font-family: var(--font-mono); font-size: .85rem; }
+.verLine { color: var(--color-link); font-family: var(--font-mono); font-size: .85rem; }
 .legend { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; font-size: .85rem; color: var(--color-muted); }
 
 /* 文件頁 */

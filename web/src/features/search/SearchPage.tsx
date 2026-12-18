@@ -24,8 +24,7 @@ export function SearchPage() {
   return (
     <>
       <h1 className="sr-only">搜尋</h1>
-      {/* key 讓網址改變（上一頁、換條件）時表單跟著重設。 */}
-      <SearchForm key={JSON.stringify(raw)} initial={query} variant="page" onSubmit={(search) => void navigate({to: '/search', search})} />
+      <SearchForm initial={query} variant="page" onSubmit={(search) => void navigate({to: '/search', search})} />
       <section aria-busy={result.isFetching} aria-label="搜尋結果" className={styles.main} style={{padding: 0}}>
         {result.isPending ? <p className={styles.state}>搜尋中…</p> : null}
         {result.error ? (

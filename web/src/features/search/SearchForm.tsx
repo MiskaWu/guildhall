@@ -11,6 +11,13 @@ const sourceOptions = sourceList.map((s) => ({value: s, label: sourceLabels[s]})
 
 export function SearchForm({initial, onSubmit, variant}: Props) {
   const [q, setQ] = useState(initial)
+  // 欄位的值由網址決定：網址變了（上一頁、換條件）就跟著換。不用 key 重建表單，否則送出後焦點會掉到頁面最上面。
+  const initialKey = JSON.stringify(initial)
+  const [seen, setSeen] = useState(initialKey)
+  if (seen !== initialKey) {
+    setSeen(initialKey)
+    setQ(initial)
+  }
   const [moreOpen, setMoreOpen] = useState(!!initial.channel)
   const set = (key: keyof SearchQuery) => (value: string) => setQ((prev) => ({...prev, [key]: value}))
   const rangeError = dateRangeError(q)
