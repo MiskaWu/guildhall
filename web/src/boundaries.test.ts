@@ -1,9 +1,15 @@
 // @vitest-environment node
 import {ESLint} from 'eslint'
-import {describe, expect, it} from 'vitest'
+import {beforeAll, describe, expect, it} from 'vitest'
 
 // 層的依賴方向要真的擋得住。每個反例都用實際的 ESLint 設定檢查：違規就必須有 no-restricted-imports。
 const eslint = new ESLint()
+
+// 第一次 lint 要載入整份設定與型別資訊，機器忙時會超過單一測試的 5 秒上限。
+// 冷啟動放在這裡用較長的上限付掉，每個測試只量自己的檢查。
+beforeAll(async () => {
+  await eslint.lintText('export {}\n', {filePath: 'src/core/warm-up.ts'})
+}, 60_000)
 
 async function violations(filePath: string, code: string): Promise<string[]> {
   const [result] = await eslint.lintText(code, {filePath})
