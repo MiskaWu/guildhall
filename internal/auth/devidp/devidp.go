@@ -53,12 +53,17 @@ type Provider struct {
 	users    map[string]map[string]any // sub → 目前的 claims（提供者端的使用者資料）
 	refresh  map[string]string         // 目前有效的 refresh token → sub；用過就換新，舊的失效（和 Casdoor 相同）
 	disabled map[string]bool           // 被停權的 sub：refresh 一律 invalid_grant
+	deleted  map[string]bool           // 帳號被刪除的 sub：refresh 照 Casdoor 的寫法回 HTTP 200 加 {"status":"error",…}，沒有 access_token
 	issued   int
 
 	refreshCalls atomic.Int64
 
 	// KeysStatus 非 0 時，JWKS 端點直接回這個狀態碼：簽章金鑰抓不到（客戶端有快取時，只有遇到不認得的簽章才會去抓）。
 	KeysStatus atomic.Int64
+
+	// PlainTextTokenErrors 為真時，token 端點的錯誤回應本文照樣是 JSON，但 Content-Type 是 text/plain：
+	// 有的提供者與閘道這樣回，客戶端函式庫讀不到錯誤碼，只剩狀態碼可以判斷。
+	PlainTextTokenErrors atomic.Bool
 
 	failRefreshes atomic.Int64 // 接下來還要失敗的 refresh 請求數
 	failStatus    atomic.Int64
@@ -79,7 +84,7 @@ func New(clientID, clientSecret string) (*Provider, error) {
 	}
 	return &Provider{
 		ClientID: clientID, ClientSecret: clientSecret, key: key,
-		codes: map[string]grant{}, users: map[string]map[string]any{}, refresh: map[string]string{}, disabled: map[string]bool{},
+		codes: map[string]grant{}, users: map[string]map[string]any{}, refresh: map[string]string{}, disabled: map[string]bool{}, deleted: map[string]bool{},
 	}, nil
 }
 
@@ -223,7 +228,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 	}
 	if id != p.ClientID || secret != p.ClientSecret {
-		tokenError(w, http.StatusUnauthorized, "invalid_client")
+		p.tokenError(w, http.StatusUnauthorized, "invalid_client")
 		return
 	}
 	switch r.PostForm.Get("grant_type") {
@@ -232,13 +237,13 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	case "refresh_token":
 		p.refreshGrant(w, r)
 	default:
-		tokenError(w, http.StatusBadRequest, "unsupported_grant_type")
+		p.tokenError(w, http.StatusBadRequest, "unsupported_grant_type")
 	}
 }
 
 func (p *Provider) codeGrant(w http.ResponseWriter, r *http.Request) {
 	if p.TokenStatus != 0 {
-		tokenError(w, p.TokenStatus, "server_error")
+		p.tokenError(w, p.TokenStatus, "server_error")
 		return
 	}
 	p.mu.Lock()
@@ -247,7 +252,7 @@ func (p *Provider) codeGrant(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 	if !found || r.PostForm.Get("redirect_uri") != g.redirect || b64(sum[:]) != g.challenge {
-		tokenError(w, http.StatusBadRequest, "invalid_grant")
+		p.tokenError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
 	claims := p.baseClaims(g.claims)
@@ -274,18 +279,24 @@ func (p *Provider) refreshGrant(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if p.failRefreshes.CompareAndSwap(n, n-1) {
-			tokenError(w, int(p.failStatus.Load()), "server_error")
+			p.tokenError(w, int(p.failStatus.Load()), "server_error")
 			return
 		}
 	}
 	p.mu.Lock()
 	sub, found := p.refresh[r.PostForm.Get("refresh_token")]
 	delete(p.refresh, r.PostForm.Get("refresh_token")) // 輪替：舊的立刻失效
-	disabled := p.disabled[sub]
+	disabled, deleted := p.disabled[sub], p.deleted[sub]
 	current := cloneClaims(p.users[sub])
 	p.mu.Unlock()
+	if found && deleted {
+		// Casdoor 2.404.0 實測：帳號刪除後 refresh 回 HTTP 200，本文是這樣的 JSON，沒有 access_token，也沒有 error 欄位。
+		name, _ := current["name"].(string)
+		writeJSON(w, map[string]any{"status": "error", "msg": "The user: dev-org/" + name + " doesn't exist", "data": nil, "data2": nil})
+		return
+	}
 	if !found || disabled {
-		tokenError(w, http.StatusBadRequest, "invalid_grant")
+		p.tokenError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
 	claims := p.baseClaims(current) // 提供者端「現在」的使用者資料，不是登入當時的
@@ -332,6 +343,13 @@ func (p *Provider) Disable(sub string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.disabled[sub] = true
+}
+
+// Delete 把使用者的帳號刪除：之後的 refresh 照 Casdoor 的寫法回 HTTP 200 加 {"status":"error","msg":"The user: … doesn't exist"}。
+func (p *Provider) Delete(sub string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.deleted[sub] = true
 }
 
 // FailRefreshes 讓接下來的 n 個 refresh 請求直接回 status（例如 503），不動任何 token；用來模擬提供者暫時故障。
@@ -397,8 +415,12 @@ func sharedKey() (*rsa.PrivateKey, error) {
 
 // tokenError 回 RFC 6749 的錯誤回應：JSON 本文加 application/json。真的提供者都這樣回；
 // 用純文字回，客戶端函式庫就讀不到錯誤碼，分不出「明確拒絕」與「提供者壞了」。
-func tokenError(w http.ResponseWriter, status int, code string) {
-	w.Header().Set("Content-Type", "application/json")
+func (p *Provider) tokenError(w http.ResponseWriter, status int, code string) {
+	if p.PlainTextTokenErrors.Load() {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	fmt.Fprintf(w, `{"error":%q}`, code)

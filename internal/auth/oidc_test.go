@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -731,6 +732,41 @@ func TestDisabledUserLosesSessionAtNextRefresh(t *testing.T) {
 	}
 }
 
+// 帳號在提供者那邊被刪除：Casdoor 2.404.0 實測回 HTTP 200 加 {"status":"error","msg":"The user: … doesn't exist"}，沒有 access_token。
+// 那個人要被登出（401），而且工作階段被刪掉，不是一直收到 503；另一個人不受影響。審查原本的判斷把它當成暫時故障。
+// 另一種是 400 加 JSON 本文但 Content-Type 是 text/plain（客戶端函式庫讀不到錯誤碼），一樣是明確拒絕。
+func TestDeletedAccountLosesSessionInsteadOfGettingStuckAt503(t *testing.T) {
+	for name, setup := range map[string]func(e *env){
+		"Casdoor 刪除帳號後回 200 加 status:error": func(e *env) { e.idp.Delete("u-alice") },
+		"400 invalid_grant 但 Content-Type 是 text/plain": func(e *env) {
+			e.idp.PlainTextTokenErrors.Store(true)
+			e.idp.Disable("u-alice")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			c, cookie := e.loginAs(t, alice())
+			bob, _ := e.loginAs(t, map[string]any{"sub": "u-bob", "name": "Bob", "groups": []string{"美術組"}})
+			setup(e)
+			e.clock.Advance(11 * time.Minute)
+			if _, status := e.whoami(t, c); status != http.StatusUnauthorized {
+				t.Fatalf("帳號被刪除或停權的人在確認到期後應 401，實際 %d（503 表示被當成暫時故障）", status)
+			}
+			if _, ok, _ := e.store.Get(context.Background(), cookie.Value); ok {
+				t.Fatal("工作階段應已被刪除")
+			}
+			// 之後也是 401，不再向提供者追問；別人照常。
+			calls := e.idp.RefreshCalls()
+			if _, status := e.whoami(t, c); status != http.StatusUnauthorized || e.idp.RefreshCalls() != calls {
+				t.Fatalf("失效後應直接 401、不再 refresh（%d，refresh %d→%d）", status, calls, e.idp.RefreshCalls())
+			}
+			if _, status := e.whoami(t, bob); status != http.StatusOK {
+				t.Fatalf("別人不受影響，實際 %d", status)
+			}
+		})
+	}
+}
+
 // 提供者明確拒絕（有回應的 OAuth 錯誤、id_token 缺少或驗不過、換人）才作廢工作階段；暫時失敗的情況見 TestTemporaryFailureKeepsTheSession。
 func TestRefreshProblemsInvalidateSession(t *testing.T) {
 	for name, setup := range map[string]func(e *env){
@@ -1058,31 +1094,109 @@ func TestWaiterFollowsTheHolder(t *testing.T) {
 	}
 }
 
-// 拒絕與暫時失敗的分界，逐種錯誤列出來。
-func TestRejectionVersusTransientClassification(t *testing.T) {
+// refresh 的失敗分成「明確拒絕」與「暫時問不到」，依據是提供者有沒有給出完整的 HTTP 回應與它的狀態碼，不是本文解不解析得出錯誤碼：
+// 2xx 但不是有效 token（Casdoor 帳號刪除後的 {"status":"error"}）與其他 4xx 都是拒絕，5xx、408、429、沒有回應都是暫時。
+func TestRefreshOutcomeFollowsTheHTTPResponse(t *testing.T) {
+	const casdoorDeleted = `{"status":"error","msg":"The user: dev-org/carol doesn't exist","data":null,"data2":null}`
+	const goodToken = `{"access_token":"a","token_type":"Bearer","expires_in":3600,"refresh_token":"r2"}`
+	reply := func(status int, contentType, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if contentType != "" {
+				w.Header().Set("Content-Type", contentType)
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	const js, txt, html = "application/json", "text/plain; charset=utf-8", "text/html"
 	for name, tc := range map[string]struct {
-		status int
-		body   string
-		reject bool
+		handler http.HandlerFunc
+		want    string
 	}{
-		"400 invalid_grant":            {400, `{"error":"invalid_grant"}`, true},
-		"401 invalid_token":            {401, `{"error":"invalid_token"}`, true},
-		"200 帶 error（Casdoor 的寫法）":     {200, `{"error":"invalid_grant"}`, true},
-		"400 invalid_client（我們自己的設定錯）": {400, `{"error":"invalid_client"}`, false},
-		"400 temporarily_unavailable":  {400, `{"error":"temporarily_unavailable"}`, false},
-		"503 server_error":             {503, `{"error":"server_error"}`, false},
-		"500 沒有錯誤碼":                    {500, `oops`, false},
-		"404 閘道的 HTML（沒有錯誤碼）":          {404, `<html>not found</html>`, false},
-		"429": {429, `{"error":"slow_down"}`, false},
-		"408": {408, `{"error":"timeout"}`, false},
+		"有效的 token 回應": {reply(200, js, goodToken), "ok"},
+		// 明確拒絕
+		"400 invalid_grant（JSON）":                       {reply(400, js, `{"error":"invalid_grant"}`), "rejected"},
+		"400 invalid_grant 但 Content-Type 是 text/plain": {reply(400, txt, `{"error":"invalid_grant"}`), "rejected"},
+		"400 解析不出錯誤碼的本文":                                {reply(400, html, `<html>bad</html>`), "rejected"},
+		"401 沒有本文":                                      {reply(401, "", ``), "rejected"},
+		"403":                                           {reply(403, js, `{"error":"access_denied"}`), "rejected"},
+		"404 閘道的 HTML":                                  {reply(404, html, `<html>not found</html>`), "rejected"},
+		"200 Casdoor 帳號刪除後的 {status:error}":             {reply(200, js, casdoorDeleted), "rejected"},
+		"200 JSON 但沒有 access_token":                     {reply(200, js, `{"token_type":"Bearer"}`), "rejected"},
+		"200 空物件":                                       {reply(200, js, `{}`), "rejected"},
+		"200 不是 JSON 的本文":                               {reply(200, html, `<html>login</html>`), "rejected"},
+		"200 帶 error 欄位":                                {reply(200, js, `{"error":"invalid_grant"}`), "rejected"},
+		// 暫時：提供者故障或我們自己的設定問題
+		"500 沒有錯誤碼":               {reply(500, txt, `oops`), "later"},
+		"502 閘道":                  {reply(502, html, `<html>bad gateway</html>`), "later"},
+		"503 附 server_error":      {reply(503, js, `{"error":"server_error"}`), "later"},
+		"503 就算本文是 invalid_grant": {reply(503, js, `{"error":"invalid_grant"}`), "later"},
+		"408":                     {reply(408, js, `{"error":"timeout"}`), "later"},
+		"429":                     {reply(429, js, `{"error":"slow_down"}`), "later"},
+		"400 invalid_client（我們自己的設定錯）": {reply(400, js, `{"error":"invalid_client"}`), "later"},
+		"401 invalid_client":          {reply(401, js, `{"error":"invalid_client"}`), "later"},
+		"400 server_error":            {reply(400, js, `{"error":"server_error"}`), "later"},
+		"400 temporarily_unavailable": {reply(400, js, `{"error":"temporarily_unavailable"}`), "later"},
+		"302 沒有轉址目標":                  {reply(302, "", ``), "later"},
+		"回應本文讀到一半連線被切斷（狀態碼 200）":   {cutMidBody, "later"},
+		"回應本文讀到一半連線被切斷（400，本文不完整）": {cutMidBody400, "later"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := auth.ClassifyRefreshError(tc.status, tc.body)
-			if got := auth.IsRejection(err); got != tc.reject {
-				t.Fatalf("IsRejection=%v，應為 %v（%v）", got, tc.reject, err)
+			srv := httptest.NewServer(tc.handler)
+			defer srv.Close()
+			got, err := auth.Refresh(context.Background(), srv.URL, srv.Client())
+			if got != tc.want {
+				t.Fatalf("結果 %s，應為 %s（%v）", got, tc.want, err)
 			}
 		})
 	}
+	// 沒有得到回應：連不上、等待上限、取消。
+	t.Run("連不上", func(t *testing.T) {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		url := srv.URL
+		srv.Close()
+		if got, err := auth.Refresh(context.Background(), url, &http.Client{Timeout: time.Second}); got != "later" {
+			t.Fatalf("連不上應是暫時失敗：%s（%v）", got, err)
+		}
+	})
+	t.Run("提供者不回答、等到上限", func(t *testing.T) {
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+		defer srv.Close()
+		defer close(release)
+		if got, err := auth.Refresh(context.Background(), srv.URL, &http.Client{Timeout: 150 * time.Millisecond}); got != "later" {
+			t.Fatalf("逾時應是暫時失敗：%s（%v）", got, err)
+		}
+	})
+	t.Run("呼叫端取消", func(t *testing.T) {
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+		defer srv.Close()
+		defer close(release)
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if got, err := auth.Refresh(ctx, srv.URL, srv.Client()); got != "later" {
+			t.Fatalf("取消應是暫時失敗：%s（%v）", got, err)
+		}
+	})
+}
+
+// 回了標頭與一半的本文就切斷連線：提供者沒有給出完整的答案，不能當成「拒絕」。
+func cutMidBody(w http.ResponseWriter, r *http.Request)    { cutAfterHeaders(w, 200) }
+func cutMidBody400(w http.ResponseWriter, r *http.Request) { cutAfterHeaders(w, 400) }
+
+func cutAfterHeaders(w http.ResponseWriter, status int) {
+	conn, buf, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	fmt.Fprintf(buf, "HTTP/1.1 %d X\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{\"access_to", status)
+	buf.Flush()
+}
+
+// id_token 驗證失敗時，抓不到金鑰（網路、逾時）是暫時的，簽章或內容不對才是 token 本身的問題。
+func TestTransientVerifyFailures(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err       error
 		transient bool

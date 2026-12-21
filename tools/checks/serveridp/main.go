@@ -3,6 +3,7 @@
 // 只聽本機位址、不驗密碼，只給檢查用；不進 cmd/server 的依賴樹。
 //
 //	GET /_adm/disable?sub=<subject>     之後這個人的 refresh 一律被明確拒絕（invalid_grant）
+//	GET /_adm/delete?sub=<subject>      帳號被刪除：之後的 refresh 照 Casdoor 的寫法回 HTTP 200 加 {"status":"error",…}，沒有 access_token
 //	GET /_adm/fail?n=<次數>&status=<碼>   接下來 n 個 refresh 請求直接回這個狀態碼，不動任何 token
 //	GET /_adm/stats                     印出提供者收過幾次 refresh 請求
 package main
@@ -36,6 +37,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /_adm/disable", func(w http.ResponseWriter, r *http.Request) {
 		p.Disable(r.URL.Query().Get("sub"))
+		fmt.Fprintln(w, "ok")
+	})
+	mux.HandleFunc("GET /_adm/delete", func(w http.ResponseWriter, r *http.Request) {
+		p.Delete(r.URL.Query().Get("sub"))
 		fmt.Fprintln(w, "ok")
 	})
 	mux.HandleFunc("GET /_adm/fail", func(w http.ResponseWriter, r *http.Request) {

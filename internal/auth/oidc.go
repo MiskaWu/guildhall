@@ -363,11 +363,11 @@ func (s *Service) askProvider(ctx context.Context, id string) confirmed {
 	if err != nil {
 		return later("無法連上提供者（探索失敗）", err)
 	}
-	tok, err := oc.TokenSource(s.withClient(ctx), &oauth2.Token{RefreshToken: sess.RefreshToken}).Token()
-	if err != nil {
-		if isRejection(err) {
-			return reject("提供者回了 OAuth 錯誤", err)
-		}
+	tok, outcome, err := requestRefresh(ctx, oc, clientOrDefault(s.client), sess.RefreshToken)
+	switch outcome {
+	case refreshRejected:
+		return reject("提供者回應了，但不給新的 token（OAuth 錯誤、帳號被刪除、停權或撤銷）", err)
+	case refreshLater:
 		return later("向提供者 refresh 沒有得到回應或提供者暫時故障", err)
 	}
 	raw, _ := tok.Extra("id_token").(string)
@@ -419,23 +419,6 @@ func (s *Service) release(ctx context.Context, sess Session) {
 	if _, err := s.store.Update(sctx, sess); err != nil {
 		s.logger.Warn("放掉重新確認的持有失敗，下一個請求要等持有到期", "err", err)
 	}
-}
-
-// isRejection 判斷 refresh 的失敗是不是提供者「明確拒絕」：有回應、帶 OAuth 的錯誤碼（invalid_grant、被停權、被撤銷……）。
-// 連不上、逾時、5xx、沒有錯誤碼的回應（例如前面的閘道回了 HTML）都是暫時的。
-// invalid_client 與 server_error、temporarily_unavailable 也算暫時：前者是我們自己的設定出了問題，
-// 不能因此把所有人登出（登出後重新登入一樣會失敗）。
-func isRejection(err error) bool {
-	var re *oauth2.RetrieveError
-	if !errors.As(err, &re) || re.Response == nil || re.ErrorCode == "" {
-		return false
-	}
-	switch re.ErrorCode {
-	case "invalid_client", "server_error", "temporarily_unavailable":
-		return false
-	}
-	c := re.Response.StatusCode
-	return c < 500 && c != http.StatusRequestTimeout && c != http.StatusTooManyRequests
 }
 
 // isTransient 判斷 id_token 驗證失敗是不是因為抓不到金鑰（網路、逾時、金鑰端點 5xx），而不是 token 本身不對。

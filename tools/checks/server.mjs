@@ -5,7 +5,7 @@
 //       兩個行程共用同一個資料庫與金鑰時，在甲登入、乙認得，在乙登出、甲跟著失效；金鑰換掉就讀不回來。
 //       資料庫在伺服器上自己建一個，不和儲存層的測試共用。
 //       再用一個可以停權人、讓 refresh 失敗的假登入服務驗身分重新確認（claims_max_age 2 秒）：兩台同時到期不登出、提供者失敗一次回 503
-//       而不登出、明確撤銷回 401；強制登出的命令列入口讓兩台都立刻 401。
+//       而不登出、明確撤銷或帳號被刪除回 401；強制登出的命令列入口讓兩台都立刻 401。
 //   四、啟動規則：database.url 與 seed 同時設定拒絕啟動；工作階段金鑰的各種錯誤；沒有 ldflags 的建置，版本來自 git。
 // PostgreSQL 來源：設了 GUILDHALL_PG_DSN 就用它（CI 的服務容器）；否則用 podman 起一次性的（隨機本機埠，結束時移除），做法同 store.mjs。
 import {spawn,spawnSync} from 'node:child_process'
@@ -433,6 +433,16 @@ try{
       assert.equal((await meOf(b,victim)).status,401,'另一台也是 401（工作階段已被刪）')
       assert.equal((await meOf(a,bystander)).status,200,'沒被停權的人不受影響')
 
+      // 三之二、帳號在提供者那邊被刪除（Casdoor 回 HTTP 200 加 {status:error}，沒有 access_token）：和停權一樣 401，不是一直 503。
+      const gone=new Session(a.base);await gone.login('dave')
+      const goneSub=(await (await gone.fetch('/api/me')).json()).subject
+      await adm('delete?sub='+encodeURIComponent(goneSub))
+      await wait(2300)
+      const goneNow=await meOf(a,gone)
+      assert.equal(goneNow.status,401,'帳號被刪除的人在確認到期後該 401（503 表示被當成暫時故障，會一直卡到工作階段過期）')
+      assert.equal((await meOf(b,gone)).status,401,'另一台也是 401（工作階段已被刪）')
+      assert.equal((await meOf(a,bystander)).status,200,'別人不受影響')
+
       // 四、強制登出：同一個人的 cookie 兩台都立刻 401；別人不受影響。
       const target=new Session(a.base);await target.login('alice')
       const targetSub=(await (await target.fetch('/api/me')).json()).subject
@@ -453,7 +463,7 @@ try{
 
       await stop(a);await stop(b)
       ctl.child.kill('SIGTERM');await ctl.exited;children.delete(ctl.child) // 檢查用的假服務沒有收尾邏輯，被訊號結束就是正常
-      console.log(`  身分重新確認：兩台同時到期、提供者失敗一次、撤銷、強制登出都通過（${since(t1)}）`)
+      console.log(`  身分重新確認：兩台同時到期、提供者失敗一次、撤銷、帳號刪除、強制登出都通過（${since(t1)}）`)
     }
   }
 
