@@ -18,7 +18,8 @@ COPY web/ ./
 RUN corepack pnpm run build
 
 # ---- 伺服器 ----
-FROM docker.io/library/golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS server
+# Go 版本要和 go.mod 宣告的一模一樣（tools/checks/goversion.mjs 會檢查）；GOTOOLCHAIN=local 讓版本不符時直接建置失敗，不在建置中下載別版。
+FROM docker.io/library/golang:1.26.5-bookworm@sha256:53eeac89074db483fdf0ab3be1df32bf6e47562263d2d0d6baa7f26acb4957dd AS server
 # 版本一定要由建置指令帶進來（tag 或 dev-<sha>），不給就拒絕：沒有版本的映像，出事時分不出是哪一版。
 ARG VERSION
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local

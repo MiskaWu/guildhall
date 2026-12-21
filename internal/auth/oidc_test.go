@@ -66,7 +66,15 @@ func newEnv(t *testing.T, mutate func(*auth.Config), opts ...auth.Option) *env {
 func (e *env) mount(t *testing.T) {
 	t.Helper()
 	mux := http.NewServeMux()
-	e.app = httptest.NewServer(mux)
+	// Secure 模式的網站一定是 https：用 TLS 的測試伺服器，Secure cookie 才是因為
+	// 「這是 https 連線」被送回來，而不是靠 cookiejar 對本機 http 網址的寬鬆處理
+	// （Go 1.25 與 1.26 在這點上行為不同）。
+	e.app = httptest.NewUnstartedServer(mux)
+	if e.cfg.Secure {
+		e.app.StartTLS()
+	} else {
+		e.app.Start()
+	}
 	t.Cleanup(e.app.Close)
 	cfg := e.cfg
 	if cfg.RedirectURL == "" {
@@ -109,7 +117,8 @@ func (e *env) browser(t *testing.T) *http.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// Transport 取自應用程式的測試伺服器：TLS 時它信任伺服器的測試憑證。
+	return &http.Client{Jar: jar, Transport: e.app.Client().Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 func do(t *testing.T, c *http.Client, method, u string) *http.Response {
@@ -189,6 +198,9 @@ func TestLoginSuccessCarriesViewerAndGroups(t *testing.T) {
 
 func TestSecureModeUsesHostPrefixedCookies(t *testing.T) {
 	e := newEnv(t, func(c *auth.Config) { c.Secure = true })
+	if !strings.HasPrefix(e.app.URL, "https://") {
+		t.Fatalf("Secure 模式的測試伺服器必須是 https，實際 %s", e.app.URL)
+	}
 	c := e.browser(t)
 	// 登入用的 cookie 與工作階段 cookie 都要有 Secure、__Host- 前綴、Path=/、沒有 Domain。
 	check := func(what string, cookies []*http.Cookie, name string) {
@@ -222,6 +234,19 @@ func TestSecureModeUsesHostPrefixedCookies(t *testing.T) {
 	}
 	if !cleared {
 		t.Error("登出沒有清掉 __Host-guildhall_session")
+	}
+}
+
+// Secure cookie 在 https 上要真的送得回去：登入之後用同一個瀏覽器問 /whoami 認得出人。
+func TestSecureModeSessionSurvivesRoundTripOverHTTPS(t *testing.T) {
+	e := newEnv(t, func(c *auth.Config) { c.Secure = true })
+	c := e.browser(t)
+	if resp := e.login(t, c, alice()); resp.StatusCode != http.StatusFound {
+		t.Fatalf("callback 狀態 %d，應為 302", resp.StatusCode)
+	}
+	v, status := e.whoami(t, c)
+	if status != 200 || v.Subject != "u-alice" {
+		t.Fatalf("登入後 /whoami = %+v (%d)，Secure cookie 沒有被送回來", v, status)
 	}
 }
 

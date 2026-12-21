@@ -14,7 +14,7 @@ repo 內只放合成資料與本機假帳號，品牌（名稱、標誌、主色
 
 ## 在本機跑起來
 
-需要 Go 1.25 以上、Node 24 以上（pnpm 透過 corepack）與 rootless podman。步驟、測試用帳號與兩種啟動方式寫在 [本機開發環境](deploy/dev/README.md)：
+需要 Go（版本只寫在 go.mod 一處；主機的 Go 版本不同時，驗收會自動下載那一版）、Node 24 以上（pnpm 透過 corepack）與 rootless podman。步驟、測試用帳號與兩種啟動方式寫在 [本機開發環境](deploy/dev/README.md)：
 
 - 不想起 Casdoor：用 `cmd/devidp`（只聽本機的測試用登入服務，帳號與群組和開發設定相同，正式伺服器不會連進它）。
 - 想照真的登入流程跑：`deploy/dev/casdoor.sh up` 起本機 Casdoor。

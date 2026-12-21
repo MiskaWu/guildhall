@@ -76,7 +76,10 @@ try {
   mkdirSync(work, {recursive: true})
   mkdirSync(states, {recursive: true})
 
-  const env = {...process.env, GOTOOLCHAIN: process.env.GOTOOLCHAIN ?? 'local'}
+  // Go 的版本只在 go.mod 宣告一次：從 verify.mjs 來時已經設好；單獨跑時也照 go.mod，不看主機裝的是哪一版。
+  const goMod = readFileSync(join(root, 'go.mod'), 'utf8').match(/^go\s+(\d+\.\d+\.\d+)\s*$/m)
+  if (!goMod) throw new Error('go.mod 沒有寫完整的 Go 版本（go X.Y.Z）')
+  const env = {...process.env, GOTOOLCHAIN: process.env.GOTOOLCHAIN ?? `go${goMod[1]}`}
   for (const [bin, pkg] of [['devidp', './cmd/devidp'], ['server', './cmd/server']]) {
     const r = spawnSync('go', ['build', '-o', join(work, bin), pkg], {cwd: root, encoding: 'utf8', env})
     if (r.status !== 0) throw new Error(`go build ${pkg} 失敗\n${r.stderr}`)
