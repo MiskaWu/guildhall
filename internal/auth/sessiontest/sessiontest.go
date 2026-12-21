@@ -162,6 +162,94 @@ func Run(t *testing.T, open Open) {
 		}
 	})
 
+	t.Run("Claim 同時只給一台", func(t *testing.T) {
+		a, b := open(t)
+		s := session("alice", nil, time.Hour)
+		mustCreate(t, a, s)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		won := 0
+		errs := make(chan error, 16)
+		for i := range 16 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				store := a
+				if i%2 == 1 {
+					store = b
+				}
+				ok, err := store.Claim(ctx, s.ID, soon(time.Minute))
+				if err != nil {
+					errs <- err
+					return
+				}
+				if ok {
+					mu.Lock()
+					won++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Errorf("Claim：%v", err)
+		}
+		if won != 1 {
+			t.Fatalf("兩台同時 Claim 同一個工作階段：want 恰好 1 個拿到，got %d 個", won)
+		}
+	})
+
+	t.Run("持有到期後別人拿得到", func(t *testing.T) {
+		a, b := open(t)
+		s := session("alice", nil, time.Hour)
+		mustCreate(t, a, s)
+		mustClaim(t, a, s.ID, soon(300*time.Millisecond), true, "第一次")
+		mustClaim(t, b, s.ID, soon(time.Minute), false, "持有期間另一台")
+		time.Sleep(400 * time.Millisecond)
+		mustClaim(t, b, s.ID, soon(time.Minute), true, "持有到期後另一台")
+		mustClaim(t, a, s.ID, soon(time.Minute), false, "被另一台接手後")
+	})
+
+	t.Run("Update 與刪除結束持有，持有不擋讀取與寫入", func(t *testing.T) {
+		a, b := open(t)
+		s := session("alice", []string{"dev-org/planning"}, time.Hour)
+		mustCreate(t, a, s)
+		mustClaim(t, a, s.ID, soon(time.Minute), true, "第一次")
+		same(t, "持有期間另一台讀回", mustGet(t, b, s.ID), s)
+		s.RefreshToken = "rotated"
+		s.ClaimsAt = soon(time.Second)
+		if ok, err := a.Update(ctx, s); !ok || err != nil {
+			t.Fatalf("持有者 Update：want ok=true，got ok=%v err=%v", ok, err)
+		}
+		same(t, "Update 之後另一台讀回", mustGet(t, b, s.ID), s)
+		mustClaim(t, b, s.ID, soon(time.Minute), true, "Update 之後另一台")
+		if ok, err := a.Update(ctx, s); !ok || err != nil {
+			t.Fatalf("非持有者 Update：want ok=true（持有不擋寫入），got ok=%v err=%v", ok, err)
+		}
+		mustClaim(t, a, s.ID, soon(time.Minute), true, "又一次 Update 之後")
+		if err := b.Delete(ctx, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		mustClaim(t, a, s.ID, soon(time.Minute), false, "刪除之後")
+
+		other := session("bob", nil, time.Hour)
+		mustCreate(t, a, other)
+		mustClaim(t, a, other.ID, soon(time.Minute), true, "bob 第一次")
+		if _, err := b.DeleteBySubject(ctx, "bob"); err != nil {
+			t.Fatal(err)
+		}
+		mustClaim(t, a, other.ID, soon(time.Minute), false, "強制登出之後")
+	})
+
+	t.Run("不存在或已過期的拿不到", func(t *testing.T) {
+		a, _ := open(t)
+		mustClaim(t, a, newID(t), soon(time.Minute), false, "不存在的 ID")
+		old := session("alice", nil, -time.Minute)
+		mustCreate(t, a, old)
+		mustClaim(t, a, old.ID, soon(time.Minute), false, "已過期的工作階段")
+	})
+
 	t.Run("同時更新與讀取不出錯，最後是其中一次寫入", func(t *testing.T) {
 		a, b := open(t)
 		s := session("alice", nil, time.Hour)
@@ -238,6 +326,14 @@ func mustCreate(t *testing.T, s auth.SessionStore, v auth.Session) {
 	t.Helper()
 	if err := s.Create(context.Background(), v); err != nil {
 		t.Fatalf("Create %s：%v", v.Viewer.Subject, err)
+	}
+}
+
+func mustClaim(t *testing.T, s auth.SessionStore, id string, until time.Time, want bool, what string) {
+	t.Helper()
+	ok, err := s.Claim(context.Background(), id, until)
+	if err != nil || ok != want {
+		t.Fatalf("Claim（%s）：want ok=%v err=nil，got ok=%v err=%v", what, want, ok, err)
 	}
 }
 

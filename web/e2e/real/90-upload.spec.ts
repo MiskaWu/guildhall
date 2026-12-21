@@ -47,7 +47,7 @@ test('從文件頁上傳新版，落在新的第 3 版，舊版不受影響', as
   const aside = page.getByRole('complementary')
   const mine = aside.locator('li').filter({hasText: '第 3 版'})
   await expect(mine).toContainText('小芳')
-  await expect(mine).toContainText('由 Alice（企劃） 收錄')
+  await expect(mine).toContainText('由 alice 收錄')
 
   // 舊版不變；最新版變成第 3 版。
   await page.goto(`/docs/${seed.rules.id}?v=1`)

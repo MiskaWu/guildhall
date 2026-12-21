@@ -56,6 +56,12 @@ type Provider struct {
 	issued   int
 
 	refreshCalls atomic.Int64
+
+	// KeysStatus 非 0 時，JWKS 端點直接回這個狀態碼：簽章金鑰抓不到（客戶端有快取時，只有遇到不認得的簽章才會去抓）。
+	KeysStatus atomic.Int64
+
+	failRefreshes atomic.Int64 // 接下來還要失敗的 refresh 請求數
+	failStatus    atomic.Int64
 }
 
 type grant struct {
@@ -100,6 +106,10 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (p *Provider) jwks(w http.ResponseWriter, _ *http.Request) {
+	if st := p.KeysStatus.Load(); st != 0 {
+		http.Error(w, "keys unavailable", int(st))
+		return
+	}
 	writeJSON(w, map[string]any{"keys": []map[string]string{{
 		"kty": "RSA", "alg": "RS256", "use": "sig", "kid": keyID,
 		"n": b64(p.key.N.Bytes()),
@@ -213,7 +223,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 	}
 	if id != p.ClientID || secret != p.ClientSecret {
-		http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
+		tokenError(w, http.StatusUnauthorized, "invalid_client")
 		return
 	}
 	switch r.PostForm.Get("grant_type") {
@@ -222,13 +232,13 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	case "refresh_token":
 		p.refreshGrant(w, r)
 	default:
-		http.Error(w, `{"error":"unsupported_grant_type"}`, http.StatusBadRequest)
+		tokenError(w, http.StatusBadRequest, "unsupported_grant_type")
 	}
 }
 
 func (p *Provider) codeGrant(w http.ResponseWriter, r *http.Request) {
 	if p.TokenStatus != 0 {
-		http.Error(w, `{"error":"server_error"}`, p.TokenStatus)
+		tokenError(w, p.TokenStatus, "server_error")
 		return
 	}
 	p.mu.Lock()
@@ -237,7 +247,7 @@ func (p *Provider) codeGrant(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 	if !found || r.PostForm.Get("redirect_uri") != g.redirect || b64(sum[:]) != g.challenge {
-		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+		tokenError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
 	claims := p.baseClaims(g.claims)
@@ -258,6 +268,16 @@ func (p *Provider) codeGrant(w http.ResponseWriter, r *http.Request) {
 
 func (p *Provider) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	p.refreshCalls.Add(1)
+	for { // 失敗的請求不動任何 refresh token：提供者暫時故障，恢復後同一顆 token 仍然有效
+		n := p.failRefreshes.Load()
+		if n <= 0 {
+			break
+		}
+		if p.failRefreshes.CompareAndSwap(n, n-1) {
+			tokenError(w, int(p.failStatus.Load()), "server_error")
+			return
+		}
+	}
 	p.mu.Lock()
 	sub, found := p.refresh[r.PostForm.Get("refresh_token")]
 	delete(p.refresh, r.PostForm.Get("refresh_token")) // 輪替：舊的立刻失效
@@ -265,7 +285,7 @@ func (p *Provider) refreshGrant(w http.ResponseWriter, r *http.Request) {
 	current := cloneClaims(p.users[sub])
 	p.mu.Unlock()
 	if !found || disabled {
-		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+		tokenError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
 	claims := p.baseClaims(current) // 提供者端「現在」的使用者資料，不是登入當時的
@@ -312,6 +332,12 @@ func (p *Provider) Disable(sub string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.disabled[sub] = true
+}
+
+// FailRefreshes 讓接下來的 n 個 refresh 請求直接回 status（例如 503），不動任何 token；用來模擬提供者暫時故障。
+func (p *Provider) FailRefreshes(n, status int) {
+	p.failStatus.Store(int64(status))
+	p.failRefreshes.Store(int64(n))
 }
 
 // RefreshCalls 是提供者收過的 refresh 請求次數。
@@ -367,4 +393,13 @@ var (
 func sharedKey() (*rsa.PrivateKey, error) {
 	keyOnce.Do(func() { theKey, keyErr = rsa.GenerateKey(rand.Reader, 2048) })
 	return theKey, keyErr
+}
+
+// tokenError 回 RFC 6749 的錯誤回應：JSON 本文加 application/json。真的提供者都這樣回；
+// 用純文字回，客戶端函式庫就讀不到錯誤碼，分不出「明確拒絕」與「提供者壞了」。
+func tokenError(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `{"error":%q}`, code)
 }

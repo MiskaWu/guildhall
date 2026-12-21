@@ -70,9 +70,16 @@ func recoverPanics(l *slog.Logger, next http.Handler) http.Handler {
 //   - Cross-Origin-Opener-Policy: same-origin：別的網站用 window.open 開我們的網址時，拿不到那個視窗的任何東西，
 //     不能靠「視窗讀不讀得到」推出受害者看不看得到某份文件。
 //   - frame-ancestors 'none'：不准被嵌進任何框架。前端頁面（staticHandler）與原檔下載（sandbox）會換成各自完整的 CSP。
-func securityHeaders(next http.Handler) http.Handler {
+//   - Cross-Origin-Resource-Policy: same-origin：別的來源（包括同站台的兄弟子網域）不能把我們的回應當圖片、腳本等子資源載入。
+//   - Strict-Transport-Security（只有公開的 https 網站）：瀏覽器記住一年內只用 https 連本站，第一次用 http 連上時的攔截就沒有機會了。
+//     不加 includeSubDomains 與 preload：同一個網域底下別的網站不一定準備好只用 https，那是整個網域的決定，不是這個服務能替它下的。
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		if s.hsts {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
@@ -89,7 +96,10 @@ const pageCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe
 // apiEdge 是 /api 的入口檢查，在路由之前：
 //   - Sec-Fetch-Site: cross-site（別的網站發出的請求，例如 window.open、<img>、fetch）：讀取一律回和「不存在」完全相同的 404，
 //     寫入回 403。不看登入、不進路由，所以誰看得到什麼，別的網站一點都問不出來。
-//     same-origin、same-site、none（使用者直接輸入網址）與沒帶這個標頭的（非瀏覽器）照舊。
+//   - same-site（同一個站台的其他來源，例如兄弟子網域上的內部網站）：工作階段 cookie 是 SameSite=Lax，這種請求會帶著它，
+//     所以讀取同樣回 404；寫入照舊交給 Origin 檢查（Origin 不符就是 403）。
+//     只擋 /api：頁面導覽與登入回呼不在這裡（身分提供者在兄弟子網域時，回呼就是 same-site，不能擋）。
+//     same-origin、none（使用者直接輸入網址）與沒帶這個標頭的（非瀏覽器）照舊。
 //   - 路徑不乾淨（/api、/api/../x）：ServeMux 會先轉址（307），而轉址的目的地可以拿來探路；直接交給 apiFallback。
 func (s *Server) apiEdge(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,13 +108,14 @@ func (s *Server) apiEdge(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-			switch r.Method {
-			case http.MethodGet, http.MethodHead, http.MethodOptions:
+		switch site := r.Header.Get("Sec-Fetch-Site"); {
+		case r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions:
+			if site == "cross-site" || site == "same-site" {
 				problem.Write(w, http.StatusNotFound, "")
-			default:
-				problem.Write(w, http.StatusForbidden, "cross-origin request refused")
+				return
 			}
+		case site == "cross-site":
+			problem.Write(w, http.StatusForbidden, "cross-origin request refused")
 			return
 		}
 		if clean == "/api" || clean != r.URL.Path {

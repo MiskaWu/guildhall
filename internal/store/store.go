@@ -165,7 +165,7 @@ func utc(t *time.Time) time.Time {
 
 // Load implements knowledge.Repository.
 func (r *Repository) Load(ctx context.Context, id string) (knowledge.Document, error) {
-	docs, err := readDocs(ctx, r.pool, "", ` WHERE doc.id = $1`, id)
+	docs, err := readDocs(ctx, r.pool, ` WHERE doc.id = $1`, id)
 	if err != nil {
 		return knowledge.Document{}, err
 	}
@@ -234,10 +234,9 @@ type querier interface {
 }
 
 // readDocs returns the documents selected by tail (a WHERE, ORDER BY and LIMIT
-// clause on the alias doc), without version texts. with is an optional WITH
-// clause the tail may use.
-func readDocs(ctx context.Context, q querier, with, tail string, args ...any) ([]knowledge.Document, error) {
-	rows, err := q.Query(ctx, with+selectDocs+tail, args...)
+// clause on the alias doc), without version texts.
+func readDocs(ctx context.Context, q querier, tail string, args ...any) ([]knowledge.Document, error) {
+	rows, err := q.Query(ctx, selectDocs+tail, args...)
 	if err != nil {
 		return nil, fail(ctx, "read", err)
 	}
@@ -324,9 +323,10 @@ func (r *Repository) Save(ctx context.Context, d knowledge.Document) error {
 		if v.Raw == nil {
 			continue
 		}
-		batch.Queue(`INSERT INTO versions (doc, n, digest, title, author, name, body, captured, raw)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			d.ID, v.N, v.Digest, v.Title, v.Author, v.Name, v.Text, v.Captured, v.Raw)
+		batch.Queue(`INSERT INTO versions (doc, n, digest, title, author, name, body, captured, raw, sig)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			d.ID, v.N, v.Digest, v.Title, v.Author, v.Name, v.Text, v.Captured, v.Raw,
+			signature(hayOf(d.ID, v.Title, v.Author, v.Name, v.Text)))
 	}
 	batch.Queue(`DELETE FROM sharings WHERE doc = $1`, d.ID)
 	for i, s := range d.Sharings {
@@ -364,8 +364,8 @@ func (r *Repository) Save(ctx context.Context, d knowledge.Document) error {
 
 // textAllowance is how much longer, per MiB of new version text, a Save may
 // take than the statement timeout. Writing text is not free: the search text
-// and its trigram index are computed as it is stored, measured at 0.1 to
-// 0.25 s per MiB, so 24 MiB (the most a document may carry) needs several
+// is computed as it is stored (and its signature before that), measured at 0.1
+// to 0.25 s per MiB, so 24 MiB (the most a document may carry) needs several
 // seconds, more than the default timeout. A stuck write still ends, only later.
 const textAllowance = time.Second
 

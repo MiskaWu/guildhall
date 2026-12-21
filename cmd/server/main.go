@@ -6,12 +6,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"regexp"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,12 +26,63 @@ var version = ""
 
 func main() {
 	configPath := flag.String("config", "", "YAML 設定檔路徑（必填）")
+	revokeSubject := flag.String("revoke-subject", "", "不啟動伺服器：強制登出這個 subject 的所有工作階段，印出刪了幾個後結束（只能用在 storage: postgres）")
 	flag.Parse()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := run(*configPath, logger); err != nil {
+	var err error
+	if *revokeSubject != "" || flagSet("revoke-subject") {
+		err = revoke(*configPath, *revokeSubject, logger, os.Stdout)
+	} else {
+		err = run(*configPath, logger)
+	}
+	if err != nil {
 		logger.Error("server 結束", "err", err)
 		os.Exit(1)
 	}
+}
+
+// flagSet 回報命令列有沒有明寫這個旗標（包括寫了卻是空值：-revoke-subject "" 要報錯，不能當成沒寫而啟動伺服器）。
+func flagSet(name string) bool {
+	found := false
+	flag.Visit(func(f *flag.Flag) { found = found || f.Name == name })
+	return found
+}
+
+// revoke 強制某個人登出：刪掉他在資料庫裡所有的工作階段，印出刪了幾個。
+// 工作階段只有 storage: postgres 時才在資料庫裡，多台伺服器共用的就是這一份，所以刪完之後每一台下一個請求都是 401。
+// 記憶體儲存的工作階段在執行中的伺服器行程裡，這個命令是另一個行程，碰不到，所以直接拒絕，不假裝做了。
+func revoke(configPath, subject string, logger *slog.Logger, out io.Writer) error {
+	if configPath == "" {
+		return errors.New("必須用 -config 指定設定檔")
+	}
+	if strings.TrimSpace(subject) == "" {
+		return errors.New("-revoke-subject 需要一個 subject（身分提供者發的使用者 ID，登入後的 /api/me 看得到）")
+	}
+	cfg, err := server.LoadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if cfg.Storage != server.StoragePostgres {
+		return errors.New("-revoke-subject 只能用在 storage: postgres：記憶體儲存的工作階段在執行中的伺服器行程裡，這個命令碰不到；" +
+			"要讓人立刻登出，只能重啟伺服器（所有人都會登出）")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	storage, err := server.OpenStorage(ctx, cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer storage.Close()
+	svc, err := auth.New(cfg.Auth, storage.Sessions, auth.WithLogger(logger))
+	if err != nil {
+		return err
+	}
+	n, err := svc.RevokeSubject(ctx, subject)
+	if err != nil {
+		return fmt.Errorf("刪除工作階段失敗: %w", err)
+	}
+	fmt.Fprintf(out, "已刪除 %d 個工作階段（subject %s）\n", n, subject)
+	return nil
 }
 
 func run(configPath string, logger *slog.Logger) error {

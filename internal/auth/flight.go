@@ -2,9 +2,8 @@ package auth
 
 import "sync"
 
-// flights 讓同一個工作階段同時到來的多個請求只向提供者重新取得一次 claims。
-// 提供者常常每次 refresh 都換發新的 refresh token、舊的立刻作廢，
-// 兩個請求同時各用一次，其中一個會失敗並把使用者登出。
+// flights 讓同一個行程裡、同一個工作階段同時到來的多個請求共用一次重新確認，省得每個請求都去輪詢資料庫。
+// 多台伺服器之間的合併由 SessionStore.Claim 負責，這裡只管同一個行程。
 type flights struct {
 	mu sync.Mutex
 	m  map[string]*flight
@@ -12,11 +11,10 @@ type flights struct {
 
 type flight struct {
 	done chan struct{}
-	sess Session
-	ok   bool
+	res  confirmed
 }
 
-func (g *flights) do(key string, fn func() (Session, bool)) (Session, bool) {
+func (g *flights) do(key string, fn func() confirmed) confirmed {
 	g.mu.Lock()
 	if g.m == nil {
 		g.m = map[string]*flight{}
@@ -24,7 +22,7 @@ func (g *flights) do(key string, fn func() (Session, bool)) (Session, bool) {
 	if f, ok := g.m[key]; ok {
 		g.mu.Unlock()
 		<-f.done
-		return f.sess, f.ok
+		return f.res
 	}
 	f := &flight{done: make(chan struct{})}
 	g.m[key] = f
@@ -36,6 +34,6 @@ func (g *flights) do(key string, fn func() (Session, bool)) (Session, bool) {
 		g.mu.Unlock()
 		close(f.done)
 	}()
-	f.sess, f.ok = fn()
-	return f.sess, f.ok
+	f.res = fn()
+	return f.res
 }

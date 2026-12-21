@@ -366,7 +366,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Lost repeated races with other writers; retry later */
+        /** @description Temporarily unable to answer; retry after Retry-After seconds. Causes: the database timed out, a write lost repeated races with other writers, or the session's identity was due for reconfirmation and the identity provider could not be reached (the session is kept and confirmed again on a later request; it is never answered with stale groups). */
         Busy: {
             headers: {
                 "Retry-After"?: number;
@@ -525,6 +525,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            503: components["responses"]["Busy"];
         };
     };
     search: {
@@ -559,6 +560,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Unauthenticated"];
+            503: components["responses"]["Busy"];
         };
     };
     openLatest: {
@@ -575,6 +577,7 @@ export interface operations {
             200: components["responses"]["Page"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
         };
     };
     openVersion: {
@@ -593,6 +596,7 @@ export interface operations {
             200: components["responses"]["Page"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
         };
     };
     downloadRaw: {
@@ -623,6 +627,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
         };
     };
     setAccess: {

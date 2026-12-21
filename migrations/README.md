@@ -81,6 +81,8 @@
 ## 寫之前
 
 - 資料庫編碼必須是 UTF8（搜尋欄位的正規化依賴它；`0003` 會檢查）。
-- `0004` 需要 `pg_trgm` 擴充：資料庫上有 CREATE 權限就會自己建；沒有的話，請 DBA 先在該資料庫執行 `CREATE EXTENSION pg_trgm`。
+- `0004` 會建 `pg_trgm` 擴充：資料庫上有 CREATE 權限就會自己建；沒有的話，請 DBA 先在該資料庫執行 `CREATE EXTENSION pg_trgm`。
+  程式從 `0008` 起已不再用它（搜尋改用每個版本寫入時算好的指紋，`internal/store/signature.go`；`0008` 也把 `0005` 的索引拿掉），
+  留著只因為已套用的遷移不能改。
 - 測試：`internal/store/migrate_test.go` 用 `store.MigrateFS` 扮演舊版與新版。新增遷移後，
   加一個測試證明舊版（只認得前面的遷移）在這個資料庫上的行為與宣告一致。

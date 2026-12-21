@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,6 +29,9 @@ type Service struct {
 	login  *sealer
 	flight flights
 
+	reconfirmWait time.Duration // 重新確認身分最久等多久（也是持有的期限）
+	pollEvery     time.Duration // 沒拿到持有的請求多久看一次別人完成了沒
+
 	mu       sync.Mutex // 保護下面兩個欄位；探索（discovery）失敗時下次再試
 	oauth    *oauth2.Config
 	verifier *oidc.IDTokenVerifier
@@ -42,6 +46,9 @@ func WithHTTPClient(c *http.Client) Option { return func(s *Service) { s.client 
 // WithLogger 指定紀錄器。
 func WithLogger(l *slog.Logger) Option { return func(s *Service) { s.logger = l } }
 
+// WithReconfirmWait 指定重新確認身分最久等多久（預設 10 秒），也是向提供者要的時間上限與多台之間持有的期限。
+func WithReconfirmWait(d time.Duration) Option { return func(s *Service) { s.reconfirmWait = d } }
+
 // WithClock 指定時鐘（測試用），工作階段的過期與 claims 重新確認都看它。
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
 
@@ -54,7 +61,7 @@ func New(cfg Config, store SessionStore, opts ...Option) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{cfg: cfg, store: store, logger: slog.Default(), now: time.Now, login: sealer}
+	s := &Service{cfg: cfg, store: store, logger: slog.Default(), now: time.Now, login: sealer, reconfirmWait: 10 * time.Second, pollEvery: 100 * time.Millisecond}
 	for _, o := range opts {
 		o(s)
 	}
@@ -232,88 +239,212 @@ func (s *Service) RevokeSubject(ctx context.Context, subject string) (int, error
 }
 
 // Identify 若請求帶著有效的工作階段，就把觀看者放進 context。
-// 身分資料超過 ClaimsMaxAge 沒向提供者確認時，先重新取得；失敗就視為沒登入。
+// 身分資料超過 ClaimsMaxAge 沒向提供者確認時，先重新取得（見 reconfirm）：
+// 提供者明確拒絕就視為沒登入並作廢工作階段；只是暫時問不到，則保留工作階段並用 Unavailable 標記這個請求。
 func (s *Service) Identify(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(s.cfg.sessionCookieName()); err == nil && c.Value != "" {
-			if sess, ok := s.session(r.Context(), c.Value); ok {
-				r = r.WithContext(WithViewer(r.Context(), sess.Viewer))
+			switch res := s.session(r.Context(), c.Value); res.state {
+			case sessionOK:
+				r = r.WithContext(WithViewer(r.Context(), res.sess.Viewer))
+			case sessionUnavailable:
+				r = r.WithContext(withUnavailable(r.Context()))
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func (s *Service) session(ctx context.Context, id string) (Session, bool) {
+// sessionState 是 session 的三種結果；暫時失敗和沒登入必須分開，否則提供者重啟的那幾秒會把人全部登出。
+type sessionState int
+
+const (
+	sessionNone        sessionState = iota // 沒登入：沒有、過期、被登出、被提供者明確拒絕
+	sessionOK                              // 有效，身分資料夠新
+	sessionUnavailable                     // 有工作階段，這次確認不了；保留，不延長確認時間，也不沿用舊群組
+)
+
+type confirmed struct {
+	sess  Session
+	state sessionState
+}
+
+func (s *Service) fresh(sess Session) bool { return s.now().Sub(sess.ClaimsAt) < s.cfg.ClaimsMaxAge }
+
+func (s *Service) session(ctx context.Context, id string) confirmed {
 	sess, ok, err := s.store.Get(ctx, id)
 	if err != nil {
 		s.logger.Error("讀取工作階段失敗", "err", err)
-		return Session{}, false
+		return confirmed{state: sessionUnavailable}
 	}
 	if !ok {
-		return Session{}, false
+		return confirmed{}
 	}
-	now := s.now()
-	if !now.Before(sess.ExpiresAt) {
+	if !s.now().Before(sess.ExpiresAt) {
 		_ = s.store.Delete(ctx, id)
-		return Session{}, false
+		return confirmed{}
 	}
-	if now.Sub(sess.ClaimsAt) < s.cfg.ClaimsMaxAge {
-		return sess, true
+	if s.fresh(sess) {
+		return confirmed{sess, sessionOK}
 	}
-	return s.flight.do(id, func() (Session, bool) { return s.refresh(ctx, id) })
+	return s.flight.do(id, func() confirmed { return s.reconfirm(ctx, id) })
 }
 
-// refresh 用 refresh token 向提供者重新取得身分資料。任何失敗都讓工作階段失效：
-// 被停權、被撤銷、提供者連不上時，寧可請使用者重新登入，也不繼續信任過期的群組。
-func (s *Service) refresh(ctx context.Context, id string) (Session, bool) {
+// storeCtx 是收尾用的 context：不跟著請求或提供者的期限結束，免得作廢、釋放持有這些收尾動作自己被取消。
+func (s *Service) storeCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
+// reconfirm 重新向提供者確認身分，多台伺服器共用儲存時同一個工作階段同時只由一台去問：
+// 提供者常在 refresh 時換發新的 refresh token、舊的立刻作廢，兩台各換一次會有一台被拒、把人登出。
+//   - 重讀工作階段，別人剛確認過就直接用。
+//   - 否則 Claim 到「現在＋等待上限」：拿到的去問提供者；沒拿到的輪詢，看到別人確認完就用新的，工作階段消失就是沒登入，
+//     等滿上限還沒結果就當暫時失敗（持有者掛了時，持有到期後下一個請求就接得上）。
+func (s *Service) reconfirm(ctx context.Context, id string) confirmed {
 	// 不跟著觸發的那個請求一起被取消；它斷線不該害同時在等的其他請求失敗。
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.reconfirmWait)
 	defer cancel()
-	fail := func(reason string, err error) (Session, bool) {
-		s.logger.Warn("重新確認身分失敗，工作階段作廢", "reason", reason, "err", err)
-		_ = s.store.Delete(ctx, id)
-		return Session{}, false
+	hold := time.Now().Add(s.reconfirmWait) // 持有的期限用儲存的時鐘比，所以是真實時間，不是 WithClock 的假時間
+	for {
+		sess, ok, err := s.store.Get(ctx, id)
+		switch {
+		case err != nil:
+			s.logger.Error("重新確認身分時讀取工作階段失敗", "err", err)
+			return confirmed{state: sessionUnavailable}
+		case !ok:
+			return confirmed{}
+		case s.fresh(sess):
+			return confirmed{sess, sessionOK}
+		}
+		won, err := s.store.Claim(ctx, id, hold)
+		if err != nil {
+			s.logger.Error("重新確認身分時取得持有失敗", "err", err)
+			return confirmed{state: sessionUnavailable}
+		}
+		if won {
+			return s.askProvider(ctx, id)
+		}
+		select {
+		case <-ctx.Done():
+			s.logger.Warn("別台伺服器正在重新確認身分，等到上限還沒完成；這個請求請對方稍後再試", "wait", s.reconfirmWait.String())
+			return confirmed{state: sessionUnavailable}
+		case <-time.After(s.pollEvery):
+		}
 	}
-	sess, ok, err := s.store.Get(ctx, id)
-	if err != nil || !ok {
-		return Session{}, false
+}
+
+// askProvider 是拿到持有的那一台做的事。結束時持有一定要放掉：成功 Update、明確拒絕刪除，
+// 暫時失敗則原樣寫回（Update 會結束持有），下一個請求才不必等到期限。
+func (s *Service) askProvider(ctx context.Context, id string) confirmed {
+	sess, ok, err := s.store.Get(ctx, id) // 贏得持有之前別人可能剛完成，重讀一次
+	switch {
+	case err != nil:
+		s.logger.Error("重新確認身分時讀取工作階段失敗", "err", err)
+		return confirmed{state: sessionUnavailable}
+	case !ok:
+		return confirmed{}
+	case s.fresh(sess):
+		s.release(ctx, sess)
+		return confirmed{sess, sessionOK}
 	}
-	if s.now().Sub(sess.ClaimsAt) < s.cfg.ClaimsMaxAge { // 排隊時別人剛做完
-		return sess, true
+	reject := func(reason string, err error) confirmed {
+		s.logger.Warn("提供者明確拒絕重新確認身分，工作階段作廢", "reason", reason, "err", err)
+		sctx, cancel := s.storeCtx(ctx)
+		defer cancel()
+		_ = s.store.Delete(sctx, id)
+		return confirmed{}
+	}
+	later := func(reason string, err error) confirmed {
+		s.logger.Warn("暫時無法向提供者重新確認身分，工作階段保留，請對方稍後再試", "reason", reason, "err", err)
+		s.release(ctx, sess)
+		return confirmed{state: sessionUnavailable}
 	}
 	oc, verifier, err := s.ready()
 	if err != nil {
-		return fail("無法連上提供者", err)
+		return later("無法連上提供者（探索失敗）", err)
 	}
 	tok, err := oc.TokenSource(s.withClient(ctx), &oauth2.Token{RefreshToken: sess.RefreshToken}).Token()
 	if err != nil {
-		return fail("向提供者 refresh 失敗（被拒絕、停權或連不上）", err)
+		if isRejection(err) {
+			return reject("提供者回了 OAuth 錯誤", err)
+		}
+		return later("向提供者 refresh 沒有得到回應或提供者暫時故障", err)
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	if raw == "" {
-		return fail("refresh 的回應沒有 id_token", nil)
+		return reject("refresh 的回應沒有 id_token", nil)
 	}
 	idt, err := verifier.Verify(s.withClient(ctx), raw)
 	if err != nil {
-		return fail("refresh 的 id_token 驗證失敗", err)
+		if isTransient(err) {
+			return later("id_token 驗證時連不上提供者的金鑰端點", err)
+		}
+		return reject("refresh 的 id_token 驗證失敗", err)
 	}
 	if idt.Subject != sess.Viewer.Subject {
-		return fail("refresh 回來的是另一個人", fmt.Errorf("%q → %q", sess.Viewer.Subject, idt.Subject))
+		return reject("refresh 回來的是另一個人", fmt.Errorf("%q → %q", sess.Viewer.Subject, idt.Subject))
 	}
 	viewer, err := s.viewerFromToken(idt)
 	if err != nil {
-		return fail("無法解析 claims", err)
+		return reject("無法解析 claims", err)
 	}
 	sess.Viewer = viewer
 	sess.ClaimsAt = s.now() // 絕對上限 ExpiresAt 不動
 	if tok.RefreshToken != "" {
 		sess.RefreshToken = tok.RefreshToken // 提供者輪替 refresh token 時，舊的已經作廢
 	}
-	if ok, err := s.store.Update(ctx, sess); err != nil || !ok {
-		return Session{}, false // 處理中被登出或強制登出了
+	sctx, cancel := s.storeCtx(ctx)
+	defer cancel()
+	ok, err = s.store.Update(sctx, sess)
+	switch {
+	case err != nil:
+		// 提供者已經換發新的 refresh token 而我們存不下來：舊的可能已作廢，下一次確認多半會被拒。這是儲存的問題，記成錯誤。
+		s.logger.Error("重新確認成功但寫回工作階段失敗", "err", err)
+		return confirmed{state: sessionUnavailable}
+	case !ok:
+		return confirmed{} // 處理中被登出或強制登出了
 	}
-	return sess, true
+	return confirmed{sess, sessionOK}
+}
+
+// release 結束自己對 sess 的持有而不改變它：原樣 Update（Update 會結束持有）。
+// 只在工作階段還是我們讀到的那個樣子時才寫，免得持有已過期、別台已經接手並換發新 token 之後，這裡把舊的 refresh token 寫回去。
+func (s *Service) release(ctx context.Context, sess Session) {
+	sctx, cancel := s.storeCtx(ctx)
+	defer cancel()
+	cur, ok, err := s.store.Get(sctx, sess.ID)
+	if err != nil || !ok || cur.RefreshToken != sess.RefreshToken || !cur.ClaimsAt.Equal(sess.ClaimsAt) {
+		return
+	}
+	if _, err := s.store.Update(sctx, sess); err != nil {
+		s.logger.Warn("放掉重新確認的持有失敗，下一個請求要等持有到期", "err", err)
+	}
+}
+
+// isRejection 判斷 refresh 的失敗是不是提供者「明確拒絕」：有回應、帶 OAuth 的錯誤碼（invalid_grant、被停權、被撤銷……）。
+// 連不上、逾時、5xx、沒有錯誤碼的回應（例如前面的閘道回了 HTML）都是暫時的。
+// invalid_client 與 server_error、temporarily_unavailable 也算暫時：前者是我們自己的設定出了問題，
+// 不能因此把所有人登出（登出後重新登入一樣會失敗）。
+func isRejection(err error) bool {
+	var re *oauth2.RetrieveError
+	if !errors.As(err, &re) || re.Response == nil || re.ErrorCode == "" {
+		return false
+	}
+	switch re.ErrorCode {
+	case "invalid_client", "server_error", "temporarily_unavailable":
+		return false
+	}
+	c := re.Response.StatusCode
+	return c < 500 && c != http.StatusRequestTimeout && c != http.StatusTooManyRequests
+}
+
+// isTransient 判斷 id_token 驗證失敗是不是因為抓不到金鑰（網路、逾時、金鑰端點 5xx），而不是 token 本身不對。
+// go-oidc 沒有為這種失敗匯出錯誤型別，只在錯誤訊息裡留「fetching keys」（前面還會加「failed to verify signature: 」）；
+// 升級 go-oidc 時由 TestKeyEndpointDownIsTransient 抓住這個字串變了。
+func isTransient(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.As(err, &ne) || strings.Contains(err.Error(), "fetching keys")
 }
 
 func (s *Service) viewerFromToken(idt *oidc.IDToken) (Viewer, error) {

@@ -103,6 +103,9 @@ Casdoor 的 ID token 用 `groups` claim 放群組，值是 `<組織>/<群組名>
 測「某組的人不是管理者」時用 alice、bob、carol。
 
 群組或停權的變動最遲 10 分鐘（`auth.claims_max_age`）內生效：server 會用 refresh token 向 Casdoor 重新確認。
+重新確認時提供者的反應分兩種：**明確拒絕**（停權、撤銷、回了 OAuth 錯誤如 `invalid_grant`、id_token 缺少或驗不過、回來的是另一個人）才登出，之後一直是 401；
+**暫時問不到**（連不上、逾時、5xx、429、探索失敗）不登出：那個請求收到 503「請稍後再試」（帶 `Retry-After`），工作階段原樣保留、不延長確認時間、也不沿用舊的群組，提供者恢復後同一個 cookie 的下一個請求就成功。
+所以身分提供者重啟的那幾秒，不會把剛好到期的人登出，只會讓他們多按一次重新整理。
 想在本機快速看到效果，把設定檔的 `auth.claims_max_age` 暫時改成 `10s`，再到 Casdoor 管理介面改使用者的群組。
 
 Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`，密碼 `123`（Casdoor 內建預設，僅限本機）。
@@ -116,15 +119,43 @@ Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`�
 - `auth.issuer` 不是本機就必須是 https。
 - `auth.login_state_key` 有設的話至少 32 個位元組（例如 `openssl rand -base64 32`）；不設就每次啟動隨機產生。
 - 工作階段金鑰（`storage: postgres` 時必填）：登入的工作階段存在資料庫裡，重啟後同一個 cookie 仍是登入狀態；refresh token 用這把金鑰加密後才存，金鑰不在資料庫裡。來源和 `client_secret` 一樣有三種、只能設一個：`auth.session_key_env`（環境變數名稱）、`auth.session_key_file`（檔案路徑，內容去掉頭尾空白），或直接寫 `auth.session_key`（只有本機開發准）。至少 32 個位元組（例如 `openssl rand -base64 32`），**不能和 `auth.login_state_key` 相同**（兩把金鑰各管各的）。`storage: memory` 時寫了就拒絕啟動，記憶體裡的工作階段用不到金鑰。**兩台伺服器共用同一個資料庫時，兩台的這把金鑰都要一致**，不然一台寫的工作階段另一台解不開，使用者會隨機被登出（紀錄會有一行「工作階段的 refresh token 解不開」）。換金鑰等於讓所有人重新登入，資料不受影響。兩台之間 `auth.login_state_key` 也建議設成一致，否則登入從一台開始、回呼落在另一台就會失敗。
+- `auth.name_claim`（畫面上「由誰收錄」、分享者預設值、頁首的人名都取自這個 claim）**要用使用者在身分提供者那邊自己改不了的欄位**，不寫就是 `name`。
+  Casdoor 的 `name` 是帳號，使用者自己改不了：實測版本 2.404.0，2026-12-21，一般使用者改 `name` 得到 `Only admin can modify the Name.`，ID token 的 `name` 就是帳號（例如 `alice`）。
+  `displayName` 使用者能自己改（同一次實測改成功了），有人會把它改成「Dave（管理者）」讓文件看起來是管理者收錄的，所以**不要用 `displayName`**。
+  換別家身分提供者（例如 Entra）之前，先確認同一件事：一般使用者能不能自己改那個 claim 的值；能改的就不能用。
+  伺服器記錄與 API 裡的 `subject` 本來就不受這個影響，事後仍查得出是誰。
+- `auth.claims_max_age` 不能超過 1 小時（`1h` 剛好可以；本機開發也一樣），超過就拒絕啟動：它是「被移出群組或停權的人最遲多久後看不到東西」，對外說的是 10 分鐘內生效，設成一年就等於讓這些人看一年。沒寫是 10 分鐘。
+- 公開網站（`public_url` 不是本機）的 `auth.redirect_url` 必須是 https，而且和 `public_url` 同源（同樣的主機與埠），否則拒絕啟動：http 會讓授權碼明文經過網路，別的主機會把授權碼送到那裡去。沒寫就由 `public_url` 推出，最省事。本機開發不限制。
 - `listen` 必須明寫（例如 `127.0.0.1:8080` 只聽本機、`:8080` 聽所有網卡），沒寫就拒絕啟動，不會默默聽所有網卡。
 - `branding.logo_file` 指向部署者提供的標誌圖檔（png、svg、webp、jpg；上限 1 MiB）。伺服器在固定路徑 `/branding/logo.<副檔名>` 送出它，`/api/branding` 的 `logoUrl` 就是那個路徑，沒設是 `null`。檔案不存在、副檔名不在清單或內容不是那種格式都拒絕啟動。舊的 `logo_url` 已移除（頁面的 CSP 只載入本站的圖片，外部網址會被擋成空白），寫了會拒絕啟動並提示改用 `logo_file`。
 - `database.connect_timeout`（例如 `30s`，預設 30 秒）是啟動時連上資料庫並完成遷移的時間上限；超過就以非 0 結束並說「連不上」。連線之前紀錄會先寫一行正在連哪一台（只有主機與埠，沒有密碼）。啟動紀錄也會列出管理者群組：`admin_groups` 若寫成一般內容群組，那個群組的所有成員都會變成管理者，伺服器分不出來，請在紀錄裡核對。
 - `client_secret` 不准寫在設定檔，也不准用本專案公開的開發用值；改用 `auth.client_secret_env`（環境變數名稱）或 `auth.client_secret_file`（檔案路徑，內容去掉頭尾空白）。三種來源只能設一個。本機開發可以照舊寫在設定檔。
 
+## 多台部署與強制登出
+
+`storage: postgres` 時可以開多台伺服器共用同一個資料庫：登入的工作階段在資料庫裡，哪一台收到請求都認得。必須一致的設定：
+
+- 每一台的 `auth.session_key` 要相同，不然一台寫的工作階段另一台解不開，使用者會隨機被登出。
+- 每一台的 `auth.login_state_key` 也要設成相同的值（兩把金鑰仍然不能相同）：登入從一台開始、回呼落在另一台時才完成得了；不設就每台各自隨機，這種登入會失敗。
+- 同一個工作階段向身分提供者重新確認時，多台之間只會有一台去問（資料庫裡的持有），其他台等它完成後直接用結果。
+  提供者通常在每次 refresh 時換發新的 refresh token、舊的立刻作廢，兩台各換一次會有一台被拒；這是靠持有避開的，不用另外設定。
+  那一台沒有回應時，其他台最多等 10 秒，之後這個請求收到 503「請稍後再試」，持有到期後下一個請求就接得上。
+
+要立刻讓某個人登出（不等 `claims_max_age`），在任何一台機器上用同一份設定檔和同一把金鑰執行：
+
+```bash
+GUILDHALL_SESSION_KEY=<金鑰> go run ./cmd/server -config <設定檔> -revoke-subject <subject>
+```
+
+`<subject>` 是身分提供者發給那個人的使用者 ID，他登入後 `/api/me` 回的 `subject` 欄位就是（伺服器紀錄裡收錄者也記這個值）。
+指令印出刪了幾個工作階段（`已刪除 N 個工作階段`），之後每一台伺服器收到那個人的 cookie，都立刻是 401。他之後仍可重新登入；要擋住他，另外在身分提供者那邊停權。
+只能用在 `storage: postgres`：記憶體儲存的工作階段在執行中的伺服器行程裡，這個命令碰不到，會說明原因並以非 0 結束；要讓人立刻登出只能重啟伺服器，那會讓所有人登出。
+
 ## 疑難排解
 
 - 回呼出現「登入失敗」：看 server 的紀錄，原因在 `reason` 欄位（登入用 cookie 無效或過期、nonce 不符、token 驗證失敗、提供者沒發 refresh token 等）。
 - 寫入（POST、PUT）全部回 403：`public_url` 與瀏覽器實際的網址不同，確認用的是上表對應的那份設定。
+- 一直收到 503「請稍後再試」、紀錄有「暫時無法向提供者重新確認身分」：身分提供者連不上或在報錯，看紀錄裡的 `reason` 與 `err`；提供者恢復後不必重新登入。若是「別台伺服器正在重新確認身分，等到上限還沒完成」，是另一台在問提供者時卡住了，等它的持有到期（最久 10 秒）。
 - 重啟 server 後被登出：`storage: memory` 的工作階段放在記憶體，重啟就沒了，這是預期的。`storage: postgres` 不該被登出；若還是被登出，看紀錄有沒有「工作階段的 refresh token 解不開」：有就是 `auth.session_key` 換過，或兩台伺服器的金鑰不一致。
 - 登出後再登入又自動進去同一個帳號：這是 Casdoor 自己的單一登入還在。要換帳號，先到 Casdoor 管理介面登出，或把登入網址加 `?prompt=login`（server 會轉送給 Casdoor；Casdoor 是否照辦還沒實測）。
 - `StartLdapServer() failed ... permission denied`：Casdoor 想開 389 埠被 rootless 擋下，與登入無關，可忽略。

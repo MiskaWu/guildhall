@@ -4,6 +4,8 @@
 //   三、PostgreSQL：同一個故事，再重啟伺服器確認資料還在；工作階段也在資料庫裡：重啟後同一個 cookie 仍是登入狀態，
 //       兩個行程共用同一個資料庫與金鑰時，在甲登入、乙認得，在乙登出、甲跟著失效；金鑰換掉就讀不回來。
 //       資料庫在伺服器上自己建一個，不和儲存層的測試共用。
+//       再用一個可以停權人、讓 refresh 失敗的假登入服務驗身分重新確認（claims_max_age 2 秒）：兩台同時到期不登出、提供者失敗一次回 503
+//       而不登出、明確撤銷回 401；強制登出的命令列入口讓兩台都立刻 401。
 //   四、啟動規則：database.url 與 seed 同時設定拒絕啟動；工作階段金鑰的各種錯誤；沒有 ldflags 的建置，版本來自 git。
 // PostgreSQL 來源：設了 GUILDHALL_PG_DSN 就用它（CI 的服務容器）；否則用 podman 起一次性的（隨機本機埠，結束時移除），做法同 store.mjs。
 import {spawn,spawnSync} from 'node:child_process'
@@ -73,13 +75,12 @@ auth:
   client_id: guildhall-dev-client
   client_secret: dev-only-client-secret-not-a-real-secret
   groups_claim: groups
-  name_claim: displayName
 ${key===null?'':'  session_key_env: GUILDHALL_SESSION_KEY\n'}${authExtra}${extra}`)
   const p=launch(bin,['-config',cfg],key===null?process.env:{...process.env,GUILDHALL_SESSION_KEY:key})
   const base=`http://127.0.0.1:${port}`
-  if(!expectUp)return {...p,base}
+  if(!expectUp)return {...p,base,cfg}
   await waitUp(base+'/healthz',p,'server')
-  return {...p,base}
+  return {...p,base,cfg}
 }
 
 // ---- PostgreSQL ----
@@ -128,7 +129,7 @@ async function story(base,label,{seeded}){
   // 群組帶顯示名稱，名稱由設定決定；設定沒命名的群組，名稱就是 ID（管理群組在這份設定裡故意不命名）。
   assert.deepEqual(me.groups.toSorted((a,b)=>a.id<b.id?-1:1),[{id:'dev-org/everyone',name:'全體'},{id:'dev-org/planning',name:'企劃組'}])
   assert.equal(me.admin,false)
-  assert.equal(me.name,'Alice（企劃）')
+  assert.equal(me.name,'alice','名稱是帳號（name），不是使用者自己改得了的顯示名稱')
   const daveMe=await json(await dave.fetch('/api/me'))
   assert.equal(daveMe.admin,true,'dave 是管理者')
   assert.ok(daveMe.groups.some(g=>g.id==='dev-org/guildhall-admins'&&g.name==='dev-org/guildhall-admins'),'沒命名的群組名稱等於 ID')
@@ -153,7 +154,7 @@ async function story(base,label,{seeded}){
   const doc=first.doc
   const found=await search(alice,mark)
   assert.equal(found.results.length,1,'alice 應搜得到');assert.equal(found.results[0].doc,doc)
-  assert.equal(found.results[0].matches[0].sharing.sharedBy,'Alice（企劃）','分享者預設為上傳者的顯示名稱')
+  assert.equal(found.results[0].matches[0].sharing.sharedBy,'alice','分享者預設為上傳者的帳號名稱')
   assert.deepEqual(found.results[0].matches[0].sharing.group,{id:'dev-org/planning',name:'企劃組'},'分享所屬群組帶顯示名稱')
   // 來源只收固定清單（領域層唯一的定義）：上傳不在清單裡 422（大小寫不同也不行），搜尋 400；顯示名稱不能當群組 ID 用。
   ok(await upload(alice,{group:'dev-org/planning',source:'chat'}),422,'上傳來源 chat')
@@ -162,7 +163,7 @@ async function story(base,label,{seeded}){
   ok(await upload(alice,{group:'企劃組'}),403,'用顯示名稱當群組')
 
   // 一之一、收錄者由登入身分決定，不由請求決定：alice 自己上傳的那筆，收錄者是 alice。
-  assert.deepEqual(found.results[0].matches[0].sharing.recordedBy,{subject:me.subject,name:'Alice（企劃）'},'收錄者是登入的 alice')
+  assert.deepEqual(found.results[0].matches[0].sharing.recordedBy,{subject:me.subject,name:'alice'},'收錄者是登入的 alice')
   // bob 上傳到全體可見的群組，把分享者填成「Alice」：recordedBy 仍然是 bob；alice 看到的那一筆也是。
   const bobMe=await json(await bob.fetch('/api/me'))
   assert.notEqual(bobMe.subject,me.subject)
@@ -270,10 +271,11 @@ async function story(base,label,{seeded}){
 
 let externalDb=null // {dsn, bin, name}：用了外部伺服器時，結束要把自己建的資料庫刪掉
 try{
-  const bin=join(work,'server'),idpBin=join(work,'devidp'),dbBin=join(work,'serverdb')
+  const bin=join(work,'server'),idpBin=join(work,'devidp'),dbBin=join(work,'serverdb'),ctlIdpBin=join(work,'serveridp')
   go(['build','-ldflags','-X main.version=check-1.2.3','-o',bin,'./cmd/server'])
   go(['build','-o',idpBin,'./cmd/devidp'])
   go(['build','-o',dbBin,'./tools/checks/serverdb'])
+  go(['build','-o',ctlIdpBin,'./tools/checks/serveridp'])
   const seed=resolve('deploy/dev/seed/events.json')
 
   // 一、提供者連不上。
@@ -345,7 +347,7 @@ try{
     const meOf=async x=>x.fetch('/api/me')
     const keepMe=await (await meOf(keep)).json()
     const survivorMe=await (await meOf(survivor)).json()
-    assert.equal(survivorMe.name,'Carol（企劃兼美術）')
+    assert.equal(survivorMe.name,'carol')
     // 第二個行程：同一個資料庫、同一把金鑰，另一個埠（等於兩台伺服器）。
     const second=await startServer(bin,'postgres-second',{issuer:idpURL,storage:'postgres',extra:config})
     const keepOnSecond=new Session(second.base);keepOnSecond.cookies=new Map(keep.cookies)
@@ -385,6 +387,74 @@ try{
     assert.equal((await meOf(fresh)).status,200,'重新登入就好')
     await stop(s)
     console.log(`  PostgreSQL：重啟後資料仍在；這一段共 ${since(t0)}`)
+
+    // 身分重新確認：另一個假登入服務（可以停權、可以讓 refresh 失敗），兩台伺服器共用資料庫與金鑰，claims_max_age 2 秒。
+    {
+      const t1=Date.now()
+      const ctlPort=await freePort(),ctlURL=`http://127.0.0.1:${ctlPort}`
+      const ctl=launch(ctlIdpBin,['-listen',`127.0.0.1:${ctlPort}`,'-issuer',ctlURL])
+      await waitUp(ctlURL+'/.well-known/openid-configuration',ctl,'serveridp')
+      const adm=async(path)=>{const r=await fetch(ctlURL+'/_adm/'+path);assert.equal(r.status,200,`serveridp ${path}`);return (await r.text()).trim()}
+      const opts={issuer:ctlURL,storage:'postgres',extra:config,authExtra:'  claims_max_age: 2s\n'}
+      const a=await startServer(bin,'reconfirm-a',opts),b=await startServer(bin,'reconfirm-b',opts)
+      const meOf=(srv,from)=>{const x=new Session(srv.base);x.cookies=new Map(from.cookies);return x.fetch('/api/me')}
+      const wait=ms=>sleep(ms)
+
+      // 一、兩台同時遇到確認到期：同一個 cookie 不被登出（審查原本 6 次裡 6 次被登出）。六個工作階段一起到期、同時打兩台。
+      const who=['alice','bob','carol','dave','alice','bob']
+      const sessions=[]
+      for(const u of who){const x=new Session(a.base);await x.login(u);sessions.push(x)}
+      await wait(2300)
+      const before=Number(await adm('stats'))
+      const results=await Promise.all(sessions.flatMap(x=>[meOf(a,x),meOf(b,x),meOf(a,x),meOf(b,x)]))
+      assert.deepEqual(results.map(r=>r.status),results.map(()=>200),'兩台同時遇到確認到期，每個請求都該是登入狀態')
+      const asked=Number(await adm('stats'))-before
+      assert.equal(asked,sessions.length,`每個工作階段只該向提供者確認一次，實際共 ${asked} 次（${sessions.length} 個工作階段）`)
+
+      // 二、提供者的 token 端點失敗一次：那個請求回 503（帶 Retry-After），不登出；恢復後下一個請求立刻 200。
+      const flaky=new Session(a.base);await flaky.login('carol')
+      await wait(2300)
+      await adm('fail?n=1&status=503')
+      const down=await meOf(a,flaky)
+      assert.equal(down.status,503,'確認到期那一刻提供者失敗：該回 503，不是 401');assert.ok(down.headers.get('retry-after'),'503 要帶 Retry-After')
+      assert.equal(down.headers.get('content-type'),'application/problem+json')
+      const t2=Date.now()
+      const up=await meOf(b,flaky)
+      assert.equal(up.status,200,'提供者恢復後的下一個請求（換一台）應 200：工作階段沒有被刪');assert.ok(Date.now()-t2<3000,'失敗的那台要放掉持有，下一個請求不必等到期')
+      assert.equal((await meOf(a,flaky)).status,200)
+
+      // 三、提供者明確撤銷（停權）：到期後回 401，而且之後一直是 401；別人不受影響。
+      const victim=new Session(a.base);await victim.login('bob')
+      const victimSub=(await (await victim.fetch('/api/me')).json()).subject
+      const bystander=new Session(a.base);await bystander.login('carol')
+      await adm('disable?sub='+encodeURIComponent(victimSub))
+      await wait(2300)
+      assert.equal((await meOf(a,victim)).status,401,'被停權的人在確認到期後該 401')
+      assert.equal((await meOf(b,victim)).status,401,'另一台也是 401（工作階段已被刪）')
+      assert.equal((await meOf(a,bystander)).status,200,'沒被停權的人不受影響')
+
+      // 四、強制登出：同一個人的 cookie 兩台都立刻 401；別人不受影響。
+      const target=new Session(a.base);await target.login('alice')
+      const targetSub=(await (await target.fetch('/api/me')).json()).subject
+      assert.equal((await meOf(a,target)).status,200);assert.equal((await meOf(b,target)).status,200)
+      const run=(extra,env={})=>spawnSync(bin,['-config',a.cfg,...extra],{encoding:'utf8',env:{...process.env,GUILDHALL_SESSION_KEY:sessionKey,...env}})
+      const revoked=run(['-revoke-subject',targetSub])
+      assert.equal(revoked.status,0,`-revoke-subject 失敗：${revoked.stderr}`)
+      const count=Number(revoked.stdout.match(/已刪除 (\d+) 個工作階段/)?.[1])
+      assert.ok(count>=1,`應印出刪了幾個：${revoked.stdout}`)
+      assert.equal((await meOf(a,target)).status,401,'強制登出後，甲立刻 401');assert.equal((await meOf(b,target)).status,401,'強制登出後，乙立刻 401')
+      assert.equal(Number((run(['-revoke-subject',targetSub]).stdout.match(/已刪除 (\d+) 個/)||[])[1]),0,'再執行一次沒有東西可刪')
+      assert.equal((await meOf(b,bystander)).status,200,'別人的登入不受影響')
+      // 記憶體儲存碰不到執行中的行程：拒絕並說明，不假裝做了。
+      const mem=await startServer(bin,'reconfirm-memory',{issuer:ctlURL})
+      await stop(mem) // 只要它的設定檔
+      const refused=spawnSync(bin,['-config',mem.cfg,'-revoke-subject',targetSub],{encoding:'utf8'})
+      assert.notEqual(refused.status,0,'記憶體儲存的 -revoke-subject 應以非 0 結束');assert.match(refused.stderr,/碰不到/);assert.equal(refused.stdout,'')
+
+      await stop(a);await stop(b)
+      ctl.child.kill('SIGTERM');await ctl.exited;children.delete(ctl.child) // 檢查用的假服務沒有收尾邏輯，被訊號結束就是正常
+      console.log(`  身分重新確認：兩台同時到期、提供者失敗一次、撤銷、強制登出都通過（${since(t1)}）`)
+    }
   }
 
   await stop(idp)
@@ -407,6 +477,7 @@ try{
     await refuse('logo-file-missing',{branding:`{name: X, logo_file: ${JSON.stringify(join(work,'none.png'))}}`},/logo_file/)
     await refuse('logo-wrong-type',{branding:`{name: X, logo_file: ${JSON.stringify(join(work,'web','index.html'))}}`},/logo_file/)
     await refuse('no-listen',{listen:false},/listen/)
+    await refuse('claims-max-age-too-long',{authExtra:'  claims_max_age: 2h\n'},/claims_max_age/)
     // 工作階段金鑰：postgres 必填、夠長、不和 login_state_key 相同；memory 不能寫。
     const goodKey=randomBytes(32).toString('base64')
     await refuse('postgres-no-session-key',{storage:'postgres',key:null,extra:db},/必須設工作階段金鑰/)

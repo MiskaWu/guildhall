@@ -87,9 +87,11 @@ assert.ok(declared.length >= 10, `only ${declared.length} tests declared in inte
 for (const name of ['TestLibraryMatchesModel', 'TestTextPostgreSQLRejectsIsInvalid', 'TestOnlyOneConcurrentWriterWins', 'TestCandidatesNeverMissAMatch',
   'TestCandidatesPagingSurvivesFalsePositives', 'TestCandidatesLoadOnlyTheVersionsTheViewerSees', 'TestSlowStatementsAreCutOff',
   'TestCallerCancellationIsNotATimeout', 'TestOlderBuildOnANewerDatabase', 'TestMigrationWithoutATransaction', 'TestUpgradeKeepsExistingRows',
-  'TestSearchForAWordUsesTheTrigramIndex', 'TestCandidatesTermsAreLiteral', 'TestSearchTextIsNormalizedWhateverTheLocale',
+  'TestCandidatesTermsAreLiteral', 'TestSearchTextIsNormalizedWhateverTheLocale',
   'TestSaveTimeoutGrowsWithTheText', 'TestSessionStoreConformance', 'TestSessionsAtRest', 'TestSessionsNeedTheKeyTheyWereWrittenWith',
-  'TestSessionKeyMustBeLongEnough', 'TestExpiredSessionsAreDeleted', 'TestCreateNeverReplacesAnotherSession', 'TestSessionQueriesClassifyTimeouts']) {
+  'TestSessionKeyMustBeLongEnough', 'TestExpiredSessionsAreDeleted', 'TestCreateNeverReplacesAnotherSession', 'TestSessionQueriesClassifyTimeouts',
+  'TestClaimIsHeldUntilItsTimeUpdateOrDelete', 'TestClaimGoesToExactlyOneOfManyServers',
+  'TestSearchNeverReadsWhatTheViewerCannotSee', 'TestSearchTextAndSignatureMatchTheDatabase', 'TestSearchNeverMissesAPieceOfTheText']) {
   assert.ok(declared.includes(name), `${name} is no longer declared`)
 }
 // The model must really have enumerated every history of the configured

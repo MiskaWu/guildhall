@@ -124,16 +124,19 @@ func TestCrossSiteApiRequests(t *testing.T) {
 	decode(t, body, &rec)
 	_, notFoundBody := f.get(t, alice, "GET", "/api/nope")
 	cross := map[string]string{"Sec-Fetch-Site": "cross-site"}
+	sameSite := map[string]string{"Sec-Fetch-Site": "same-site"} // 兄弟子網域上的網站發出的：帶得上 SameSite=Lax 的 cookie
 
 	reads := []string{"/api/me", "/api/branding", "/api/search?q=企劃", "/api/docs/" + rec.Doc, "/api/docs/" + rec.Doc + "/versions/1", "/api/docs/" + rec.Doc + "/versions/1/raw", "/api/docs/doc-does-not-exist/versions/1/raw", "/api/nope"}
 	for _, p := range reads {
-		for who, c := range map[string]*http.Client{"登入的 alice": alice, "沒登入": anon()} {
-			r, b := f.withHeader(t, c, "GET", p, cross)
-			if r.StatusCode != 404 || b != notFoundBody {
-				t.Errorf("跨站 GET %s（%s）：應是和不存在相同的 404，實際 %d %s", p, who, r.StatusCode, b)
-			}
-			if strings.Contains(b, "企劃內容") || r.Header.Get("Content-Disposition") != "" {
-				t.Errorf("跨站 GET %s 洩漏了內容", p)
+		for site, h := range map[string]map[string]string{"cross-site": cross, "same-site": sameSite} {
+			for who, c := range map[string]*http.Client{"登入的 alice": alice, "沒登入": anon()} {
+				r, b := f.withHeader(t, c, "GET", p, h)
+				if r.StatusCode != 404 || b != notFoundBody {
+					t.Errorf("%s GET %s（%s）：應是和不存在相同的 404，實際 %d %s", site, p, who, r.StatusCode, b)
+				}
+				if strings.Contains(b, "企劃內容") || r.Header.Get("Content-Disposition") != "" {
+					t.Errorf("%s GET %s 洩漏了內容", site, p)
+				}
 			}
 		}
 	}
@@ -146,8 +149,15 @@ func TestCrossSiteApiRequests(t *testing.T) {
 			t.Errorf("跨站 %s %s 應 403（即使 Origin 正確），實際 %d", method, p, r.StatusCode)
 		}
 	}
-	// 其餘值照舊：same-origin、same-site、none（使用者直接輸入網址）與沒帶標頭（非瀏覽器）。
-	for _, v := range []string{"same-origin", "same-site", "none", ""} {
+	// 同站台的寫入不在這裡擋，交給 Origin 檢查：Origin 不符是 403，Origin 正確的照常往下走（空的上傳是 422，不是 403）。
+	if r, _ := f.withHeader(t, alice, "POST", "/api/captures", sameSite); r.StatusCode != 422 {
+		t.Errorf("same-site 且 Origin 正確的寫入應照常處理（空上傳 422），實際 %d", r.StatusCode)
+	}
+	if r, _ := f.withHeader(t, alice, "POST", "/api/captures", map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "https://other.example"}); r.StatusCode != 403 {
+		t.Errorf("same-site 但 Origin 不符的寫入應 403，實際 %d", r.StatusCode)
+	}
+	// 其餘值照舊：same-origin、none（使用者直接輸入網址）與沒帶標頭（非瀏覽器）。
+	for _, v := range []string{"same-origin", "none", ""} {
 		h := map[string]string{}
 		if v != "" {
 			h["Sec-Fetch-Site"] = v
@@ -164,6 +174,15 @@ func TestCrossSiteApiRequests(t *testing.T) {
 	}
 	if r, _ := f.withHeader(t, anon(), "GET", "/auth/login", cross); r.StatusCode != 302 {
 		t.Errorf("跨站的 /auth/login 應照常導向登入服務，實際 %d", r.StatusCode)
+	}
+	// 身分提供者在兄弟子網域時，登入的回呼與頁面導覽都是 same-site：不能被擋，否則登入整個壞掉。
+	for _, p := range []string{"/", "/some/page", "/auth/login", "/auth/callback?code=x&state=y", "/healthz"} {
+		if r, b := f.withHeader(t, anon(), "GET", p, sameSite); r.StatusCode == 404 {
+			t.Errorf("same-site 的 GET %s 不該被當成不存在：%d %s", p, r.StatusCode, b)
+		}
+	}
+	if r, _ := f.withHeader(t, anon(), "GET", "/auth/callback?code=x&state=y", sameSite); r.StatusCode != 400 {
+		t.Errorf("same-site 的 /auth/callback 應照常處理（壞的 state 是 400），實際 %d", r.StatusCode)
 	}
 	// 帶 `/api/../` 繞路也一樣被擋。
 	if r, b := f.withHeader(t, alice, "GET", "/api/../api/me", cross); r.StatusCode != 404 || b != notFoundBody {
@@ -189,6 +208,12 @@ func TestSecurityHeadersEverywhere(t *testing.T) {
 		r, _ := f.get(t, tc.c, "GET", tc.path)
 		if got := r.Header.Get("Cross-Origin-Opener-Policy"); got != "same-origin" {
 			t.Errorf("%s：Cross-Origin-Opener-Policy=%q，應為 same-origin", tc.path, got)
+		}
+		if got := r.Header.Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
+			t.Errorf("%s：Cross-Origin-Resource-Policy=%q，應為 same-origin", tc.path, got)
+		}
+		if got := r.Header.Get("Strict-Transport-Security"); got != "" {
+			t.Errorf("%s：本機 http 網站不該送 Strict-Transport-Security，實際 %q", tc.path, got)
 		}
 		if csp := r.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") && csp != "sandbox" {
 			t.Errorf("%s：Content-Security-Policy=%q，應含 frame-ancestors 'none'（原檔下載是 sandbox）", tc.path, csp)
@@ -257,5 +282,25 @@ func TestDatabaseTimeoutAndClientDisconnect(t *testing.T) {
 	f.srv.fail(rec, httptest.NewRequest("GET", "/api/search", nil), opSearch, context.DeadlineExceeded)
 	if rec.Code != 500 || !strings.Contains(logged(), "level=ERROR") {
 		t.Errorf("DeadlineExceeded 應照常 500 並記錯誤: %d\n%s", rec.Code, logged())
+	}
+}
+
+// 公開的 https 網站送 HSTS（一年，不加 includeSubDomains 與 preload）；http 與本機（含 https://localhost）都不送，
+// 免得瀏覽器把 localhost 記成一年內只能用 https。
+func TestStrictTransportSecurityOnlyOnPublicHttps(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://wiki.example":      "max-age=31536000",
+		"https://wiki.example:8443": "max-age=31536000",
+		"http://localhost:8080":     "",
+		"https://localhost:8443":    "",
+		"https://127.0.0.1:8443":    "",
+	} {
+		f := newFixtureWith(t, func(c *Config) { c.PublicURL = url })
+		for _, p := range []string{"/healthz", "/", "/api/me", "/auth/login", "/api/nope"} {
+			r, _ := f.get(t, anon(), "GET", p)
+			if got := r.Header.Get("Strict-Transport-Security"); got != want {
+				t.Errorf("%s 的 %s：Strict-Transport-Security=%q，應為 %q", url, p, got, want)
+			}
+		}
 	}
 }

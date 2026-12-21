@@ -22,3 +22,17 @@ func ViewerFrom(ctx context.Context) (Viewer, bool) {
 	v, ok := ctx.Value(viewerKey{}).(Viewer)
 	return v, ok
 }
+
+type unavailableKey struct{}
+
+func withUnavailable(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unavailableKey{}, true)
+}
+
+// Unavailable 回報這個請求帶著工作階段，但這次沒辦法確認它是誰（身分提供者連不上、逾時或暫時故障，或工作階段的儲存暫時讀不到）。
+// 這和沒登入不同：工作階段還在，沒有被作廢，過一會兒再試就會恢復。ViewerFrom 在這種情況下仍回 ok=false，
+// 呼叫端要回「請稍後再試」（503），不能回 401 把人導去重新登入。
+func Unavailable(ctx context.Context) bool {
+	v, _ := ctx.Value(unavailableKey{}).(bool)
+	return v
+}

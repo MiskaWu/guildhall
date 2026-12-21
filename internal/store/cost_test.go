@@ -75,6 +75,11 @@ func BenchmarkSearchCost(b *testing.B) {
 	g0 := knowledge.Viewer{Subject: "u", Groups: []string{"g0"}}
 	both := knowledge.Viewer{Subject: "u", Groups: []string{"g0", "g1"}}
 	root := knowledge.Viewer{Subject: "a", Admin: true}
+	var many []string // a person in fifty groups, five of which hold the data
+	for i := 0; i < 50; i++ {
+		many = append(many, fmt.Sprintf("g%d", i))
+	}
+	manyGroups := knowledge.Viewer{Subject: "u", Groups: many}
 	for _, c := range []struct {
 		name string
 		v    knowledge.Viewer
@@ -91,6 +96,13 @@ func BenchmarkSearchCost(b *testing.B) {
 		{"short term (2 letters)", g0, knowledge.Query{Terms: "zq"}},
 		{"upper-case term", g0, knowledge.Query{Terms: strings.ToUpper("zzrareword")}},
 		{"no terms, source filter", g0, knowledge.Query{Source: "nas"}},
+		{"rare term, fifty groups", manyGroups, knowledge.Query{Terms: "zzrareword"}},
+		{"rare term, admin", root, knowledge.Query{Terms: "zzrareword"}},
+		{"common term, fifty groups", manyGroups, knowledge.Query{Terms: commonWord(0)}},
+		{"common term, admin", root, knowledge.Query{Terms: commonWord(0)}},
+		{"short term (2 letters), fifty groups", manyGroups, knowledge.Query{Terms: "zq"}},
+		{"short term (2 letters), admin", root, knowledge.Query{Terms: "zq"}},
+		{"term nowhere, admin", root, knowledge.Query{Terms: "zzabsent"}},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			t := time.Now()

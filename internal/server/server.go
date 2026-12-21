@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"guildhall/internal/auth"
 	"guildhall/internal/knowledge"
@@ -33,6 +35,7 @@ type Server struct {
 	version string
 	logger  *slog.Logger
 	origin  string // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
+	hsts    bool   // 公開的 https 網站才送 Strict-Transport-Security
 	admins  map[string]bool
 	names   map[string]string // 群組 ID → 顯示名稱，來自設定
 	mux     *http.ServeMux
@@ -47,7 +50,9 @@ func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, log
 		logger = slog.Default()
 	}
 	s := &Server{cfg: cfg, auth: a, lib: lib, version: version, logger: logger, mux: http.NewServeMux(), admins: map[string]bool{}, names: map[string]string{}}
-	s.origin, _ = OriginOf(cfg.PublicURL)
+	var local bool
+	s.origin, local, _ = publicOrigin(cfg.PublicURL)
+	s.hsts = strings.HasPrefix(s.origin, "https://") && !local
 	for _, g := range cfg.AdminGroups {
 		s.admins[g] = true
 	}
@@ -102,12 +107,22 @@ func (s *Server) Routes() []Route { return append([]Route(nil), s.routes...) }
 
 // Handler 是完整的 handler：復原 panic、請求紀錄、安全標頭、/api 的入口檢查，再進路由。
 func (s *Server) Handler() http.Handler {
-	return recoverPanics(s.logger, logRequests(s.logger, securityHeaders(s.apiEdge(s.mux))))
+	return recoverPanics(s.logger, logRequests(s.logger, s.securityHeaders(s.apiEdge(s.mux))))
 }
 
+// identityRetryAfter 是身分提供者暫時問不到時請對方幾秒後再試。
+const identityRetryAfter = 5
+
+// requireViewer 擋下沒登入的請求（401）。帶著工作階段、但這次確認不了身分的（提供者暫時連不上），回 503 請對方稍後再試：
+// 工作階段還在，回 401 會把人導去重新登入，提供者恢復前登入也一樣會失敗。
 func requireViewer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := auth.ViewerFrom(r.Context()); !ok {
+			if auth.Unavailable(r.Context()) {
+				w.Header().Set("Retry-After", strconv.Itoa(identityRetryAfter))
+				problem.Write(w, http.StatusServiceUnavailable, "busy; try again shortly")
+				return
+			}
 			problem.Write(w, http.StatusUnauthorized, "login required")
 			return
 		}

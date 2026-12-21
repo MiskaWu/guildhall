@@ -70,7 +70,6 @@ node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真�
      client_id: guildhall-dev-client
      client_secret: dev-only-client-secret-not-a-real-secret
      groups_claim: groups
-     name_claim: displayName
      cookie_secure: false
    ```
 

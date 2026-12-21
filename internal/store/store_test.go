@@ -762,8 +762,11 @@ func TestCandidatesLoadOnlyTheVersionsTheViewerSees(t *testing.T) {
 	}
 }
 
-// A term is a literal piece of text: the characters LIKE treats as wildcards
-// or as its escape character match only themselves.
+// A term is a literal piece of text, whatever characters it has. The filter
+// may let through a version that does not hold it (the signature of a version
+// cannot tell them apart from one that does), never drop one that does; a term
+// shorter than three bytes has no signature and is looked for in the text, so
+// for those the answer is exact.
 func TestCandidatesTermsAreLiteral(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := newRepo(t)
@@ -778,61 +781,29 @@ func TestCandidatesTermsAreLiteral(t *testing.T) {
 	save("with", `growth of 100% in a_b year, path c:\dir\file`)
 	save("without", `growth of 100 percent in aXb year, path c dir file`)
 	viewer := knowledge.Viewer{Subject: "u", Groups: []string{"x"}}
+	has := func(term string, want ...string) {
+		t.Helper()
+		got := candidateIDs(t, repo, viewer, knowledge.Query{Terms: term})
+		for _, id := range want {
+			if !slices.Contains(got, id) {
+				t.Errorf("term %q: candidates %v miss %q, which holds it", term, got, id)
+			}
+		}
+	}
+	has("100%", "with")
+	has("a_b", "with")
+	has(`c:\dir`, "with")
+	has(`\dir\file`, "with")
+	has("100", "with", "without")
+	has("year,", "with", "without")
+	// Shorter than three bytes: no signature, exact.
 	for term, want := range map[string][]string{
-		"100%": {"with"}, "a_b": {"with"}, `c:\dir`: {"with"}, `\dir\file`: {"with"}, "%": {"with"}, "_": {"with"}, `\`: {"with"},
-		"100": {"with", "without"}, "year,": {"with", "without"}, "a%b": nil, "a_": {"with"}, `\_`: nil, "100%%": nil,
+		"%": {"with"}, "_": {"with"}, `\`: {"with"}, "a_": {"with"}, "a%": nil, `\_`: nil, "x%": nil, "%_": nil, "_b": {"with"}, "%b": nil,
 	} {
 		got := candidateIDs(t, repo, viewer, knowledge.Query{Terms: term})
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
-			t.Errorf("term %q: candidates %v; want %v", term, got, want)
+			t.Errorf("short term %q: candidates %v; want %v", term, got, want)
 		}
-	}
-}
-
-// On a store this small the planner would read every version rather than use
-// the trigram index (version texts are stored out of line, so the table looks
-// tiny to it); Candidates must not leave that to chance, because on a big
-// store reading every version is the slow path this index exists to avoid.
-func TestSearchForAWordUsesTheTrigramIndex(t *testing.T) {
-	ctx := context.Background()
-	// One connection, so that the statistics of the search are this session's
-	// and can be flushed on demand.
-	repo, pool := newRepoWith(t, func(cfg *pgxpool.Config) { cfg.MaxConns = 1 })
-	for i := 0; i < 30; i++ {
-		text := fmt.Sprintf("filler number %d with some words", i)
-		if i == 17 {
-			text += " zzrareword"
-		}
-		d := knowledge.Document{ID: fmt.Sprintf("d%02d", i), Allowed: true, Checked: t0,
-			Versions: []knowledge.Version{version(1, "Filler", text, []byte("x"))},
-			Sharings: []knowledge.Sharing{sharing("x", "nas", "a", "2026-12-18", 1)}}
-		if err := repo.Save(ctx, d); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := pool.Exec(ctx, `ANALYZE`); err != nil {
-		t.Fatal(err)
-	}
-	scans := func() int64 {
-		if _, err := pool.Exec(ctx, `SELECT pg_stat_force_next_flush()`); err != nil {
-			t.Fatal(err)
-		}
-		var n int64
-		if err := pool.QueryRow(ctx, `SELECT coalesce(sum(idx_scan), 0) FROM pg_stat_user_indexes
-			WHERE schemaname = current_schema() AND indexrelname = 'versions_hay_trgm'`).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	if n := scans(); n != 0 {
-		t.Fatalf("the index was scanned %d times before any search", n)
-	}
-	docs, err := repo.Candidates(ctx, knowledge.Viewer{Groups: []string{"x"}}, knowledge.Query{Terms: "zzrareword"}, "", 10)
-	if err != nil || len(docs) != 1 || docs[0].ID != "d17" {
-		t.Fatalf("Candidates = %v, %v", docs, err)
-	}
-	if n := scans(); n == 0 {
-		t.Fatal("a search for a rare word did not use the trigram index")
 	}
 }

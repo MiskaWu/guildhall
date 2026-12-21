@@ -109,6 +109,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/Busy" }
   /api/search:
     get:
       operationId: search
@@ -138,6 +139,7 @@ paths:
                   truncated: { type: boolean, description: More than 100 documents matched }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/Busy" }
   /api/docs/{id}:
     get:
       operationId: openLatest
@@ -148,6 +150,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Page" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/Busy" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/docs/{id}/versions/{n}:
     get:
@@ -160,6 +163,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Page" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/Busy" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/docs/{id}/versions/{n}/raw:
     get:
@@ -186,6 +190,7 @@ paths:
             application/octet-stream:
               schema: { type: string, contentMediaType: application/octet-stream }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/Busy" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/docs/{id}/access:
     put:
@@ -297,7 +302,7 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     Busy:
-      description: Lost repeated races with other writers; retry later
+      description: "Temporarily unable to answer; retry after Retry-After seconds. Causes: the database timed out, a write lost repeated races with other writers, or the session's identity was due for reconfirmation and the identity provider could not be reached (the session is kept and confirmed again on a later request; it is never answered with stale groups)."
       headers:
         Retry-After: { schema: { type: integer } }
       content:

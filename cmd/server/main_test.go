@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -50,6 +54,32 @@ func TestServerBinaryDoesNotLinkTestOnlyProviders(t *testing.T) {
 	for _, banned := range []string{"guildhall/internal/auth/devidp", "guildhall/internal/auth/authtest", "net/http/httptest", "testing"} {
 		if slices.Contains(deps, banned) {
 			t.Errorf("cmd/server 連結了 %s", banned)
+		}
+	}
+}
+
+// -revoke-subject 的拒絕：沒給設定檔、沒給 subject、記憶體儲存（碰不到執行中行程的工作階段）都要以錯誤結束，而且說得出為什麼。
+// 真的刪掉資料庫裡的工作階段，由 tools/checks/server.mjs 用真的行程驗。
+func TestRevokeRefusals(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "memory.yaml")
+	if err := os.WriteFile(cfg, []byte("listen: 127.0.0.1:0\npublic_url: http://localhost:8080\nstorage: memory\nauth: {client_secret: dev-only}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.DiscardHandler)
+	for name, tc := range map[string]struct{ config, subject, want string }{
+		"沒給設定檔":          {"", "alice", "-config"},
+		"subject 是空的":    {cfg, "  ", "subject"},
+		"記憶體儲存碰不到執行中的行程": {cfg, "alice", "碰不到"},
+		"設定檔不存在":         {filepath.Join(dir, "none.yaml"), "alice", "no such file"},
+	} {
+		var out bytes.Buffer
+		err := revoke(tc.config, tc.subject, logger, &out)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s：應以錯誤結束並提到 %q，實際 %v", name, tc.want, err)
+		}
+		if out.Len() != 0 {
+			t.Errorf("%s：失敗時不該印出成功訊息：%q", name, out.String())
 		}
 	}
 }

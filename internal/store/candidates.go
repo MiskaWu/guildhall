@@ -21,25 +21,31 @@ import (
 //
 // The filter is deliberately coarse: it may let a document through that
 // Library rejects (a false positive takes room in a batch, which is why the
-// caller pages), never the reverse. Three rules keep it that way.
+// caller pages), never the reverse. Four rules keep it that way.
 //   - Only rules the contract states without room for interpretation are
 //     applied in SQL: the document is granted; some sharing is in one of the
 //     viewer's groups (or the viewer is an administrator); date bounds;
 //     equality and containment on the pinned version.
 //   - Case-insensitive comparison is done only for ASCII query values. A query
 //     value with a non-ASCII rune is not filtered in SQL at all.
-//   - Terms are looked for (LIKE, so that the trigram index of migration 0005
-//     answers) in versions.hay, the text normalized when the
-//     version was written (migration 0003): A-Z lower-cased, and the four
+//   - Terms are looked for in the text normalized when the version was
+//     written (versions.hay, migration 0003): A-Z lower-cased, and the four
 //     non-ASCII runes whose case folding reaches an ASCII letter replaced by
 //     that letter, so a Library that folds them cannot be contradicted. The
 //     same four runes pass the case-insensitive test of a source, channel or
 //     sharer value containing the letter they fold to (see foldEscape).
+//   - Nothing about a version's text is read, compared or looked up before the
+//     version is known to be visible: the document is not withdrawn (an
+//     administrator's neither), and a sharing in one of the viewer's groups
+//     (any, for an administrator) pins it. How long a search takes must not
+//     depend on what hidden versions hold. See candidateCond for how the
+//     statement keeps to that, and signature.go for what is looked at instead
+//     of the text.
 func (r *Repository) Candidates(ctx context.Context, v knowledge.Viewer, q knowledge.Query, after string, limit int) ([]knowledge.Document, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	with, cond, args, indexed := candidateCond(v, q)
+	cond, args := candidateCond(v, q)
 	args = append(args, after, limit)
 	n := len(args)
 
@@ -48,20 +54,13 @@ func (r *Repository) Candidates(ctx context.Context, v knowledge.Viewer, q knowl
 		return nil, fail(ctx, "candidates", err)
 	}
 	defer tx.Rollback(ctx)
-	// Plan with the actual terms: a cached plan made without them cannot tell a
-	// rare word from a common one, and after a few runs PostgreSQL would
-	// settle for it.
-	settings := `SET LOCAL plan_cache_mode = force_custom_plan`
-	if indexed {
-		// The versions holding the terms are found through the trigram index
-		// (see candidateCond); stop the planner from preferring a scan of all
-		// of them, which looks cheap to it (see there too).
-		settings += `; SET LOCAL enable_seqscan = off`
-	}
-	if _, err := tx.Exec(ctx, settings); err != nil {
+	// Plan with the actual terms: a cached plan made without them cannot tell
+	// a one-letter term (read from the text) from a long one (looked up in the
+	// signature), and after a few runs PostgreSQL would settle for it.
+	if _, err := tx.Exec(ctx, `SET LOCAL plan_cache_mode = force_custom_plan`); err != nil {
 		return nil, fail(ctx, "candidates", err)
 	}
-	docs, err := readDocs(ctx, tx, with, fmt.Sprintf(` WHERE doc.id COLLATE "C" > $%d AND %s
+	docs, err := readDocs(ctx, tx, fmt.Sprintf(` WHERE doc.id COLLATE "C" > $%d AND %s
 		ORDER BY doc.id COLLATE "C" LIMIT $%d`, n-1, cond, n), args...)
 	if err != nil || len(docs) == 0 {
 		return docs, err
@@ -150,20 +149,37 @@ func isASCII(s string) bool {
 	return true
 }
 
-// candidateCond builds the SQL that selects candidates: an optional WITH
-// clause, and the condition on the alias doc that a document must meet.
+// candidateCond builds the condition that a document, the alias doc, must meet
+// to be a candidate, and its arguments.
 //
-// A term holding three letters or digits in a row is looked for through the
-// trigram index of versions.hay, in a WITH clause of its own that finds the
-// matching versions once, whatever the number of documents. Leaving it to the
-// planner is not safe: version texts are stored out of line (TOAST), so to the
-// planner the table is a few hundred kilobytes and reading all of it looks
-// cheaper than any index; it does not count unpacking and scanning tens of
-// kilobytes of text per row. Measured with 3,000 versions: 1 s for a rare word
-// that way, 1 ms through the index. Terms the index cannot answer (no run of
-// three letters or digits) are tested per document, which stops as soon as the
-// batch is full. indexed reports whether the index is used.
-func candidateCond(v knowledge.Viewer, q knowledge.Query) (with, cond string, args []any, indexed bool) {
+// With terms, the condition is one EXISTS whose shape is the security of the
+// search, and is written so that the planner has no choice in it:
+//
+//	EXISTS (
+//	    SELECT 1 FROM (SELECT DISTINCT s.version AS n
+//	                   FROM sharings s JOIN documents d ON d.id = s.doc
+//	                   WHERE d.id = doc.id AND d.allowed AND <visible sharing>) p
+//	    CROSS JOIN LATERAL (SELECT 1 FROM versions v
+//	                        WHERE v.doc = doc.id AND v.n = p.n AND <terms> LIMIT 1) t)
+//
+// The inner list p is the versions that a visible sharing of a document that is
+// not withdrawn pins, each once (a version can be pinned by dozens of sharings
+// and be megabytes long). Everything that makes a version visible is a
+// condition of p itself, on tables p reads: a condition on the outer row
+// instead would be free for the planner to apply after the rest, and it did.
+// The DISTINCT of p and the LIMIT of the lateral part keep the planner from
+// merging the two or from testing the terms on a version before p has produced
+// it: the lateral part refers to p, so it runs for the rows p yields and for
+// no others. The terms are only ever tested on a version the viewer may see.
+//
+// A term of three bytes or more is tested on the signature of the version (see
+// signature.go) and, only if the version has none, on its text; a shorter term
+// has no signature and is tested on the text. Both are reads of versions the
+// condition has already shown to be visible.
+//
+// Without terms nothing of any version's text is involved, and the condition
+// asks only for a sharing the viewer sees.
+func candidateCond(v knowledge.Viewer, q knowledge.Query) (cond string, args []any) {
 	arg := func(x any) string {
 		args = append(args, x)
 		return fmt.Sprintf("$%d", len(args))
@@ -203,49 +219,24 @@ func candidateCond(v knowledge.Viewer, q knowledge.Query) (with, cond string, ar
 		}
 	}
 	if len(terms) == 0 {
-		return "", "doc.allowed AND EXISTS (SELECT 1 FROM sharings s WHERE s.doc = doc.id" + rest + ")", args, false
+		return "doc.allowed AND EXISTS (SELECT 1 FROM sharings s WHERE s.doc = doc.id" + rest + ")", args
 	}
-	for _, t := range terms {
-		indexed = indexed || trigrammable(t)
-	}
-	if !indexed {
-		// The terms are tested once per version, not once per sharing: a version
-		// can be pinned by dozens of sharings and be megabytes long.
-		var tests []string
-		for _, t := range terms {
-			tests = append(tests, "position("+arg(t)+" in v.hay) > 0")
-		}
-		return "", "doc.allowed AND EXISTS (SELECT 1 FROM versions v WHERE v.doc = doc.id AND " + strings.Join(tests, " AND ") +
-			" AND EXISTS (SELECT 1 FROM sharings s WHERE s.doc = v.doc AND s.version = v.n" + rest + "))", args, false
-	}
+
+	// Every term must be in the same version.
 	var tests []string
 	for _, t := range terms {
-		tests = append(tests, "v.hay LIKE "+arg("%"+likeEscape(t)+"%"))
-	}
-	with = "WITH hits AS MATERIALIZED (SELECT v.doc, v.n FROM versions v WHERE " + strings.Join(tests, " AND ") + ") "
-	return with, "doc.allowed AND EXISTS (SELECT 1 FROM hits h JOIN sharings s ON s.doc = h.doc AND s.version = h.n" +
-		" WHERE h.doc = doc.id" + rest + ")", args, true
-}
-
-// trigrammable reports whether the trigram index can answer a LIKE for the
-// ASCII term t: it holds a run of three letters or digits, since only whole
-// trigrams of words inside a wildcard pattern are looked up.
-func trigrammable(t string) bool {
-	run := 0
-	for i := 0; i < len(t); i++ {
-		c := t[i]
-		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
-			if run++; run >= 3 {
-				return true
-			}
-		} else {
-			run = 0
+		text := "position(" + arg(t) + " in v.hay) > 0"
+		windows := windowHashes(t)
+		if len(windows) == 0 {
+			tests = append(tests, text)
+			continue
 		}
+		// get_bit(sig, hash mod bits): the size of a signature is a power of two,
+		// so this is the hash's bit in it. The CASE reads the text only for a
+		// version without a signature.
+		tests = append(tests, "CASE WHEN v.sig IS NULL THEN "+text+" ELSE NOT EXISTS (SELECT 1 FROM unnest("+arg(windows)+
+			"::bigint[]) AS w(h) WHERE get_bit(v.sig, (w.h % (8 * octet_length(v.sig)))::int) = 0) END")
 	}
-	return false
-}
-
-// likeEscape makes s match itself literally in a LIKE pattern.
-func likeEscape(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+	return "EXISTS (SELECT 1 FROM (SELECT DISTINCT s.version AS n FROM sharings s JOIN documents d ON d.id = s.doc WHERE d.id = doc.id AND d.allowed" + rest +
+		") p CROSS JOIN LATERAL (SELECT 1 FROM versions v WHERE v.doc = doc.id AND v.n = p.n AND " + strings.Join(tests, " AND ") + " LIMIT 1) t)", args
 }

@@ -20,7 +20,7 @@ type Session struct {
 	ClaimsAt time.Time
 }
 
-// SessionStore 是工作階段的儲存介面。目前只有記憶體實作，之後可換成資料庫。
+// SessionStore 是工作階段的儲存介面。記憶體版（這裡）與 PostgreSQL 版（internal/store）跑同一套行為規格 internal/auth/sessiontest。
 type SessionStore interface {
 	Create(ctx context.Context, s Session) error
 	// Get 找不到或已過期時回 ok=false。
@@ -30,6 +30,12 @@ type SessionStore interface {
 	Delete(ctx context.Context, id string) error
 	// DeleteBySubject 刪掉某個人所有的工作階段，回傳刪了幾個。
 	DeleteBySubject(ctx context.Context, subject string) (int, error)
+	// Claim 讓共用這份儲存的多台伺服器裡，同一個工作階段同時只有一台去向提供者重新確認身分
+	// （提供者常在 refresh 時換發新的 refresh token、舊的立刻作廢，兩台各換一次會有一台被拒）。
+	// 工作階段還在、沒過期，而且沒有人持有或持有已過了期限時，由呼叫者持有到 until，回 true；
+	// 否則回 false，找不到不是錯誤。持有在 Update 或刪除時結束，沒結束的到 until 自動失效。
+	// 過期與期限都以儲存自己的時鐘判斷，和 Get 相同。持有不影響讀取、Update 與刪除。
+	Claim(ctx context.Context, id string, until time.Time) (ok bool, err error)
 }
 
 // MemoryStore 把工作階段放在記憶體；重啟後全部失效。
@@ -37,12 +43,13 @@ type MemoryStore struct {
 	mu        sync.Mutex
 	sessions  map[string]Session
 	bySubject map[string]map[string]struct{} // subject → 該人的工作階段 ID
+	claims    map[string]time.Time           // 工作階段 ID → 持有的期限
 	now       func() time.Time
 	lastPurge time.Time
 }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{sessions: map[string]Session{}, bySubject: map[string]map[string]struct{}{}, now: time.Now}
+	return &MemoryStore{sessions: map[string]Session{}, bySubject: map[string]map[string]struct{}{}, claims: map[string]time.Time{}, now: time.Now}
 }
 
 func (m *MemoryStore) Create(_ context.Context, s Session) error {
@@ -78,6 +85,21 @@ func (m *MemoryStore) Update(_ context.Context, s Session) (bool, error) {
 	return true, nil
 }
 
+func (m *MemoryStore) Claim(_ context.Context, id string, until time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	now := m.now()
+	if !ok || !now.Before(s.ExpiresAt) {
+		return false, nil
+	}
+	if held, ok := m.claims[id]; ok && now.Before(held) {
+		return false, nil
+	}
+	m.claims[id] = until
+	return true, nil
+}
+
 func (m *MemoryStore) Delete(_ context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -92,6 +114,7 @@ func (m *MemoryStore) DeleteBySubject(_ context.Context, subject string) (int, e
 	n := len(ids)
 	for id := range ids {
 		delete(m.sessions, id)
+		delete(m.claims, id)
 	}
 	delete(m.bySubject, subject)
 	return n, nil
@@ -113,6 +136,7 @@ func (m *MemoryStore) removeLocked(id string) {
 		return
 	}
 	delete(m.sessions, id)
+	delete(m.claims, id)
 	if ids := m.bySubject[s.Viewer.Subject]; ids != nil {
 		delete(ids, id)
 		if len(ids) == 0 {

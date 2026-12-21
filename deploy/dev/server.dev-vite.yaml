@@ -31,7 +31,7 @@ auth:
   client_secret: dev-only-client-secret-not-a-real-secret # 本機假值，同 init_data.json
   # redirect_url 不寫時由 public_url 推出：http://localhost:5173/auth/callback（已登記在 init_data.json）
   groups_claim: groups # Casdoor 的 ID token 用 groups；換 Entra 時改成它放群組的 claim
-  name_claim: displayName # Casdoor 的 name 是帳號，顯示名稱在 displayName；Entra 用預設的 name
+  # name_claim 不寫（預設 name）：Casdoor 的 name 是帳號，使用者自己改不了；displayName 能自改、會被拿來冒充收錄者，不要用。見 README
   cookie_name: guildhall_session
   cookie_secure: false # 本機是 http；正式環境走 https 時一定要改成 true
   session_ttl: 8h

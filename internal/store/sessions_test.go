@@ -448,6 +448,10 @@ func TestSessionQueriesClassifyTimeouts(t *testing.T) {
 		"Get":    func(ctx context.Context) error { _, _, err := s.Get(ctx, live.ID); return err },
 		"Update": func(ctx context.Context) error { _, err := s.Update(ctx, live); return err },
 		"Delete": func(ctx context.Context) error { return s.Delete(ctx, live.ID) },
+		"Claim": func(ctx context.Context) error {
+			_, err := s.Claim(ctx, live.ID, time.Now().Add(time.Minute))
+			return err
+		},
 		"DeleteBySubject": func(ctx context.Context) error {
 			_, err := s.DeleteBySubject(ctx, "alice")
 			return err
@@ -483,5 +487,155 @@ func TestSessionQueriesClassifyTimeouts(t *testing.T) {
 	}
 	if _, ok, err := s.Get(ctx, live.ID); !ok || err != nil {
 		t.Fatalf("Get after the lock is gone: ok=%v err=%v", ok, err)
+	}
+}
+
+// Claim, on the clock of the store and with the table in view. Two servers
+// share one clock here so that the end of a claim can be stepped to.
+func TestClaimIsHeldUntilItsTimeUpdateOrDelete(t *testing.T) {
+	ctx := context.Background()
+	clock := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	advance := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
+	_, pool := newRepo(t)
+	key := newKey(t)
+	a, err := store.NewSessionStore(pool, key, store.WithSessionClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := store.NewSessionStore(anotherPool(t, pool), key, store.WithSessionClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(st *store.SessionStore, id string, d time.Duration) bool {
+		t.Helper()
+		ok, err := st.Claim(ctx, id, now().Add(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	s := newSession("alice", now().Add(time.Hour))
+	s.ClaimsAt = now()
+	if err := a.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+
+	if !claim(a, s.ID, 30*time.Second) {
+		t.Fatal("the first Claim was refused")
+	}
+	if claim(b, s.ID, 30*time.Second) {
+		t.Fatal("another server took a session that is held")
+	}
+	if claim(a, s.ID, 30*time.Second) {
+		t.Fatal("the holder took it again before letting go")
+	}
+	// Held means held to the end, not to the middle: just before is still held, the time itself is free.
+	advance(30*time.Second - time.Microsecond)
+	if claim(b, s.ID, time.Minute) {
+		t.Fatal("a claim ended a microsecond early")
+	}
+	advance(time.Microsecond)
+	if !claim(b, s.ID, 30*time.Second) {
+		t.Fatal("a claim that has reached its time still holds")
+	}
+	if claim(a, s.ID, 30*time.Second) {
+		t.Fatal("the server that lost the claim took it back")
+	}
+
+	// A held session reads, updates and deletes as usual; Update lets go.
+	if got, ok, err := a.Get(ctx, s.ID); !ok || err != nil || got.RefreshToken != s.RefreshToken {
+		t.Fatalf("Get of a held session: %+v ok=%v err=%v", got, ok, err)
+	}
+	s.RefreshToken = "rotated"
+	if ok, err := a.Update(ctx, s); !ok || err != nil {
+		t.Fatalf("Update of a held session: ok=%v err=%v", ok, err)
+	}
+	if !claim(a, s.ID, 30*time.Second) {
+		t.Fatal("Update did not end the claim")
+	}
+	var held bool
+	if err := pool.QueryRow(ctx, `SELECT claimed_until IS NOT NULL FROM auth_sessions WHERE id_hash = $1`, sha(s.ID)).Scan(&held); err != nil || !held {
+		t.Fatalf("a claim is not in the table: %v %v", held, err)
+	}
+	if err := b.Delete(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if claim(a, s.ID, time.Minute) {
+		t.Fatal("Claim of a deleted session")
+	}
+
+	// Not found is not an error; an expired session cannot be claimed, held or not.
+	if ok, err := a.Claim(ctx, newSession("x", now()).ID, now().Add(time.Minute)); ok || err != nil {
+		t.Fatalf("Claim of an unknown id: ok=%v err=%v", ok, err)
+	}
+	short := newSession("bob", now().Add(10*time.Second))
+	if err := a.Create(ctx, short); err != nil {
+		t.Fatal(err)
+	}
+	advance(10 * time.Second)
+	if claim(a, short.ID, time.Minute) {
+		t.Fatal("Claim of an expired session")
+	}
+
+	// Two sessions are claimed apart, and a person signed out loses the claims with the rows.
+	one, two := newSession("carol", now().Add(time.Hour)), newSession("carol", now().Add(time.Hour))
+	for _, x := range []auth.Session{one, two} {
+		if err := a.Create(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !claim(a, one.ID, time.Minute) || !claim(a, two.ID, time.Minute) {
+		t.Fatal("two sessions of one person could not be claimed side by side")
+	}
+	if n, err := b.DeleteBySubject(ctx, "carol"); n != 2 || err != nil {
+		t.Fatalf("DeleteBySubject of claimed sessions = %d, %v; want 2", n, err)
+	}
+}
+
+// Many servers asking together: exactly one wins, however often it is tried.
+func TestClaimGoesToExactlyOneOfManyServers(t *testing.T) {
+	ctx := context.Background()
+	_, pool := newRepo(t)
+	key := newKey(t)
+	var stores []*store.SessionStore
+	for range 4 {
+		st, err := store.NewSessionStore(anotherPool(t, pool), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stores = append(stores, st)
+	}
+	for round := range 20 {
+		s := newSession("alice", time.Now().Add(time.Hour))
+		if err := stores[0].Create(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		won := 0
+		start := make(chan struct{})
+		for i := range 32 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				ok, err := stores[i%len(stores)].Claim(ctx, s.ID, time.Now().Add(time.Minute))
+				if err != nil {
+					t.Error(err)
+				}
+				if ok {
+					mu.Lock()
+					won++
+					mu.Unlock()
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if won != 1 {
+			t.Fatalf("round %d: %d of 32 claims won; want exactly 1", round, won)
+		}
 	}
 }

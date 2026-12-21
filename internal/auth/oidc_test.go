@@ -3,6 +3,8 @@ package auth_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -29,6 +31,8 @@ type env struct {
 	store *auth.MemoryStore
 	app   *httptest.Server
 	clock *fakeClock
+	cfg   auth.Config
+	opts  []auth.Option
 }
 
 // fakeClock 讓測試把時間往前撥，不必真的等十分鐘。
@@ -45,21 +49,29 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 // newEnv 起一個假提供者，和一個只掛登入路由與 /whoami 的應用程式。
-func newEnv(t *testing.T, mutate func(*auth.Config)) *env {
+func newEnv(t *testing.T, mutate func(*auth.Config), opts ...auth.Option) *env {
 	t.Helper()
 	idp := authtest.New(t, clientID, clientSecret)
-	e := &env{idp: idp, store: auth.NewMemoryStore(), clock: &fakeClock{t: time.Now()}}
+	e := &env{idp: idp, store: auth.NewMemoryStore(), clock: &fakeClock{t: time.Now()}, opts: opts}
+	e.cfg = auth.Config{Issuer: idp.URL, ClientID: clientID, ClientSecret: clientSecret}
+	if mutate != nil {
+		mutate(&e.cfg)
+	}
+	e.mount(t)
+	return e
+}
+
+// mount 為 e 起一台應用程式（一個 Service 加上它的 HTTP 伺服器）。
+func (e *env) mount(t *testing.T) {
+	t.Helper()
 	mux := http.NewServeMux()
 	e.app = httptest.NewServer(mux)
 	t.Cleanup(e.app.Close)
-	cfg := auth.Config{
-		Issuer: idp.URL, ClientID: clientID, ClientSecret: clientSecret,
-		RedirectURL: e.app.URL + "/auth/callback",
+	cfg := e.cfg
+	if cfg.RedirectURL == "" {
+		cfg.RedirectURL = e.app.URL + "/auth/callback"
 	}
-	if mutate != nil {
-		mutate(&cfg)
-	}
-	svc, err := auth.New(cfg, e.store, auth.WithClock(e.clock.Now))
+	svc, err := auth.New(cfg, e.store, append([]auth.Option{auth.WithClock(e.clock.Now)}, e.opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,12 +82,24 @@ func newEnv(t *testing.T, mutate func(*auth.Config)) *env {
 	mux.Handle("GET /whoami", svc.Identify(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v, ok := auth.ViewerFrom(r.Context())
 		if !ok {
+			if auth.Unavailable(r.Context()) {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(v)
 	})))
-	return e
+}
+
+// another 是第二台伺服器：同一個提供者、同一份工作階段儲存、同一個時鐘，各自有自己的 Service。
+func (e *env) another(t *testing.T) *env {
+	t.Helper()
+	o := &env{idp: e.idp, store: e.store, clock: e.clock, cfg: e.cfg, opts: e.opts}
+	o.cfg.RedirectURL = ""
+	o.mount(t)
+	return o
 }
 
 // browser 是不自動跟隨轉址、但會保存 cookie 的客戶端。
@@ -707,13 +731,14 @@ func TestDisabledUserLosesSessionAtNextRefresh(t *testing.T) {
 	}
 }
 
+// 提供者明確拒絕（有回應的 OAuth 錯誤、id_token 缺少或驗不過、換人）才作廢工作階段；暫時失敗的情況見 TestTemporaryFailureKeepsTheSession。
 func TestRefreshProblemsInvalidateSession(t *testing.T) {
 	for name, setup := range map[string]func(e *env){
 		"回應沒有 id_token": func(e *env) { e.idp.RefreshOmitsIDToken = true },
 		"回來的是另一個人":      func(e *env) { e.idp.Tweak = func(cl map[string]any) { cl["sub"] = "u-mallory" } },
 		"id_token 簽章不對": func(e *env) { e.idp.WrongKey = true },
 		"id_token 已過期":  func(e *env) { e.idp.Tweak = func(cl map[string]any) { cl["exp"] = 1000 } },
-		"提供者連不上":        func(e *env) { e.idp.TokenStatus = 0; e.idp.Close() },
+		"提供者明確拒絕":       func(e *env) { e.idp.Disable("u-alice") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, nil)
@@ -819,5 +844,258 @@ func TestMemoryStoreUpdateDoesNotResurrect(t *testing.T) {
 	}
 	if _, ok, _ := s.Get(ctx, "s1"); ok {
 		t.Fatal("復活了")
+	}
+}
+
+// ---- 重新確認身分：多台共用儲存、暫時失敗 ----
+
+// 審查重現（6 次裡 6 次登出）：兩台伺服器同時遇到同一個工作階段的確認到期，各拿同一顆 refresh token 去換，
+// 提供者輪替 token，後到的被拒，整個工作階段被刪。現在只有一台去問提供者。
+func TestTwoServersReconfirmOnce(t *testing.T) {
+	e := newEnv(t, nil)
+	b := e.another(t)
+	c, _ := e.loginAs(t, alice())
+	e.idp.UpdateUser("u-alice", func(cl map[string]any) { cl["groups"] = []string{"全體"} })
+	e.clock.Advance(11 * time.Minute)
+	var wg sync.WaitGroup
+	statuses := make([]int, 24)
+	groups := make([][]string, len(statuses))
+	for i := range statuses {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			app := e
+			if i%2 == 1 {
+				app = b
+			}
+			var v auth.Viewer
+			v, statuses[i] = app.whoami(t, c)
+			groups[i] = v.Groups
+		}()
+	}
+	wg.Wait()
+	for i, st := range statuses {
+		if st != http.StatusOK || !reflect.DeepEqual(groups[i], []string{"全體"}) {
+			t.Errorf("第 %d 個請求（第 %d 台）：%d %v，應是 200 並看到新群組", i, i%2+1, st, groups[i])
+		}
+	}
+	if n := e.idp.RefreshCalls(); n != 1 {
+		t.Fatalf("兩台同時確認，提供者應只被問 1 次，實際 %d 次", n)
+	}
+	// 之後兩台都認得新的工作階段，也不再問。
+	for _, app := range []*env{e, b} {
+		if _, st := app.whoami(t, c); st != http.StatusOK {
+			t.Fatalf("確認完成後應仍是登入狀態，實際 %d", st)
+		}
+	}
+	if n := e.idp.RefreshCalls(); n != 1 {
+		t.Fatalf("剛確認過不該再問，實際 %d 次", n)
+	}
+}
+
+// 暫時失敗（連不上、5xx、429）不是拒絕：工作階段留著、確認時間不延長、這個請求得到「請稍後再試」而不是 401，
+// 恢復後的下一個請求就成功，而且不用等持有到期。
+func TestTemporaryFailureKeepsTheSession(t *testing.T) {
+	for name, fail := range map[string]func(e *env){
+		"提供者回 503":     func(e *env) { e.idp.FailRefreshes(1, http.StatusServiceUnavailable) },
+		"提供者回 500":     func(e *env) { e.idp.FailRefreshes(1, http.StatusInternalServerError) },
+		"提供者回 429":     func(e *env) { e.idp.FailRefreshes(1, http.StatusTooManyRequests) },
+		"提供者回 502（閘道）": func(e *env) { e.idp.FailRefreshes(1, http.StatusBadGateway) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			c, cookie := e.loginAs(t, alice())
+			before, _, _ := e.store.Get(context.Background(), cookie.Value)
+			e.idp.UpdateUser("u-alice", func(cl map[string]any) { cl["groups"] = []string{"全體"} })
+			e.clock.Advance(11 * time.Minute)
+			fail(e)
+			if v, st := e.whoami(t, c); st != http.StatusServiceUnavailable || len(v.Groups) != 0 {
+				t.Fatalf("確認到期那一刻提供者失敗：應回 503 且不給任何身分（不能沿用舊群組），實際 %d %+v", st, v)
+			}
+			after, ok, _ := e.store.Get(context.Background(), cookie.Value)
+			if !ok {
+				t.Fatal("暫時失敗不該刪掉工作階段")
+			}
+			if !after.ClaimsAt.Equal(before.ClaimsAt) || after.RefreshToken != before.RefreshToken || !after.ExpiresAt.Equal(before.ExpiresAt) {
+				t.Fatalf("暫時失敗不該改動工作階段（確認時間、refresh token、絕對期限）：%+v → %+v", before, after)
+			}
+			start := time.Now()
+			v, st := e.whoami(t, c)
+			if st != http.StatusOK || !reflect.DeepEqual(v.Groups, []string{"全體"}) {
+				t.Fatalf("提供者恢復後的下一個請求應 200 並看到新群組，實際 %d %+v", st, v)
+			}
+			if d := time.Since(start); d > 3*time.Second {
+				t.Fatalf("失敗的那一台應放掉持有，下一個請求不必等持有到期，卻等了 %v", d)
+			}
+		})
+	}
+}
+
+// 提供者整個連不上（不是回錯誤，是沒有回應）也是暫時失敗。
+func TestProviderGoneKeepsTheSession(t *testing.T) {
+	e := newEnv(t, nil)
+	c, cookie := e.loginAs(t, alice())
+	e.clock.Advance(11 * time.Minute)
+	e.idp.Close()
+	if _, st := e.whoami(t, c); st != http.StatusServiceUnavailable {
+		t.Fatalf("提供者連不上：應回 503，實際 %d", st)
+	}
+	if _, ok, _ := e.store.Get(context.Background(), cookie.Value); !ok {
+		t.Fatal("提供者連不上不該刪掉工作階段")
+	}
+}
+
+// id_token 驗證時要抓簽章金鑰、而金鑰端點連不上，也是暫時失敗，不是「驗不過」：
+// 簽章換了一把（客戶端快取的金鑰驗不過，才會去抓新的）而金鑰端點 503 → 503，工作階段保留；金鑰端點恢復後，真的驗不過才是拒絕。
+func TestKeyEndpointDownIsTransient(t *testing.T) {
+	e := newEnv(t, nil)
+	c, cookie := e.loginAs(t, alice())
+	e.clock.Advance(11 * time.Minute)
+	e.idp.WrongKey = true
+	e.idp.KeysStatus.Store(http.StatusServiceUnavailable)
+	if _, st := e.whoami(t, c); st != http.StatusServiceUnavailable {
+		t.Fatalf("抓不到金鑰：應回 503，實際 %d", st)
+	}
+	if _, ok, _ := e.store.Get(context.Background(), cookie.Value); !ok {
+		t.Fatal("抓不到金鑰不該刪掉工作階段")
+	}
+	e.idp.KeysStatus.Store(0)
+	if _, st := e.whoami(t, c); st != http.StatusUnauthorized {
+		t.Fatalf("金鑰端點恢復後，簽章真的不對才是拒絕（401），實際 %d", st)
+	}
+}
+
+// 工作階段已經被登出或強制登出時，暫時失敗也不能讓它復活：持有結束靠的是 Update，不能把已刪的寫回去。
+func TestTemporaryFailureDoesNotResurrectRevokedSession(t *testing.T) {
+	e := newEnv(t, nil)
+	c, _ := e.loginAs(t, alice())
+	e.clock.Advance(11 * time.Minute)
+	e.idp.FailRefreshes(1, http.StatusServiceUnavailable)
+	if _, st := e.whoami(t, c); st != http.StatusServiceUnavailable {
+		t.Fatalf("應回 503，實際 %d", st)
+	}
+	if n, _ := e.svc.RevokeSubject(context.Background(), "u-alice"); n != 1 {
+		t.Fatalf("強制登出應刪到 1 個，實際 %d", n)
+	}
+	if _, st := e.whoami(t, c); st != http.StatusUnauthorized {
+		t.Fatalf("強制登出後應 401，實際 %d", st)
+	}
+}
+
+// 持有者掛了（持有的期限沒到、也沒人完成）：等待的請求最多等到上限，然後請對方稍後再試；持有到期後下一個請求就接得上。
+func TestWaiterGivesUpAtTheLimitAndNextRequestTakesOver(t *testing.T) {
+	e := newEnv(t, nil, auth.WithReconfirmWait(400*time.Millisecond))
+	c, cookie := e.loginAs(t, alice())
+	e.clock.Advance(11 * time.Minute)
+	// 另一台拿了持有，然後再也沒有消息。
+	if ok, err := e.store.Claim(context.Background(), cookie.Value, time.Now().Add(400*time.Millisecond)); !ok || err != nil {
+		t.Fatalf("測試前置：拿持有 %v %v", ok, err)
+	}
+	start := time.Now()
+	if _, st := e.whoami(t, c); st != http.StatusServiceUnavailable {
+		t.Fatalf("等不到持有者：應回 503，實際 %d", st)
+	}
+	if d := time.Since(start); d < 300*time.Millisecond || d > 3*time.Second {
+		t.Fatalf("應等到上限（約 400ms）才放棄，實際 %v", d)
+	}
+	if e.idp.RefreshCalls() != 0 {
+		t.Fatal("沒拿到持有的不能自己去問提供者")
+	}
+	if _, st := e.whoami(t, c); st != http.StatusOK {
+		t.Fatalf("持有到期後下一個請求應接手並成功，實際 %d", st)
+	}
+}
+
+// 沒拿到持有的請求看到別台確認完，就直接用新的結果；看到工作階段不見了，就是沒登入。
+func TestWaiterFollowsTheHolder(t *testing.T) {
+	for name, tc := range map[string]struct {
+		finish func(e *env, sess auth.Session)
+		want   int
+		groups []string
+	}{
+		"持有者確認完成": {func(e *env, sess auth.Session) {
+			sess.Viewer.Groups = []string{"全體"}
+			sess.ClaimsAt = e.clock.Now()
+			sess.RefreshToken = "rotated-by-holder"
+			if ok, err := e.store.Update(context.Background(), sess); !ok || err != nil {
+				panic("update")
+			}
+		}, http.StatusOK, []string{"全體"}},
+		"持有者發現被拒絕而刪掉": {func(e *env, sess auth.Session) { _ = e.store.Delete(context.Background(), sess.ID) }, http.StatusUnauthorized, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, nil, auth.WithReconfirmWait(5*time.Second))
+			c, cookie := e.loginAs(t, alice())
+			sess, _, _ := e.store.Get(context.Background(), cookie.Value)
+			e.clock.Advance(11 * time.Minute)
+			if ok, _ := e.store.Claim(context.Background(), cookie.Value, time.Now().Add(5*time.Second)); !ok {
+				t.Fatal("測試前置：拿持有")
+			}
+			type res struct {
+				v  auth.Viewer
+				st int
+			}
+			out := make(chan res, 1)
+			go func() { v, st := e.whoami(t, c); out <- res{v, st} }()
+			select {
+			case r := <-out:
+				t.Fatalf("持有者還沒完成，請求不該先回：%+v", r)
+			case <-time.After(300 * time.Millisecond):
+			}
+			tc.finish(e, sess)
+			select {
+			case r := <-out:
+				if r.st != tc.want || !reflect.DeepEqual(r.v.Groups, tc.groups) {
+					t.Fatalf("得到 %d %v，應是 %d %v", r.st, r.v.Groups, tc.want, tc.groups)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("持有者完成後，等待的請求沒有跟上")
+			}
+			if e.idp.RefreshCalls() != 0 {
+				t.Fatal("等待的請求不能自己去問提供者")
+			}
+		})
+	}
+}
+
+// 拒絕與暫時失敗的分界，逐種錯誤列出來。
+func TestRejectionVersusTransientClassification(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		reject bool
+	}{
+		"400 invalid_grant":            {400, `{"error":"invalid_grant"}`, true},
+		"401 invalid_token":            {401, `{"error":"invalid_token"}`, true},
+		"200 帶 error（Casdoor 的寫法）":     {200, `{"error":"invalid_grant"}`, true},
+		"400 invalid_client（我們自己的設定錯）": {400, `{"error":"invalid_client"}`, false},
+		"400 temporarily_unavailable":  {400, `{"error":"temporarily_unavailable"}`, false},
+		"503 server_error":             {503, `{"error":"server_error"}`, false},
+		"500 沒有錯誤碼":                    {500, `oops`, false},
+		"404 閘道的 HTML（沒有錯誤碼）":          {404, `<html>not found</html>`, false},
+		"429": {429, `{"error":"slow_down"}`, false},
+		"408": {408, `{"error":"timeout"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := auth.ClassifyRefreshError(tc.status, tc.body)
+			if got := auth.IsRejection(err); got != tc.reject {
+				t.Fatalf("IsRejection=%v，應為 %v（%v）", got, tc.reject, err)
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		err       error
+		transient bool
+	}{
+		"抓金鑰失敗":    {errors.New("failed to verify signature: fetching keys Get https://idp/keys: EOF"), true},
+		"逾時":       {context.DeadlineExceeded, true},
+		"簽章不對":     {errors.New("failed to verify id token signature"), false},
+		"token 過期": {errors.New("oidc: token is expired"), false},
+		"網路錯誤":     {&net.OpError{Op: "dial", Err: errors.New("refused")}, true},
+		"aud 不是我們": {errors.New("oidc: expected audience x got y"), false},
+	} {
+		if got := auth.IsTransient(tc.err); got != tc.transient {
+			t.Errorf("%s：IsTransient=%v，應為 %v", name, got, tc.transient)
+		}
 	}
 }

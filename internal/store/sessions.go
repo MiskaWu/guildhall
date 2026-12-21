@@ -231,6 +231,7 @@ func (s *SessionStore) Get(ctx context.Context, id string) (auth.Session, bool, 
 
 // Update implements auth.SessionStore. Only a live session is replaced: one
 // that was deleted, or has expired, stays gone however late the update comes.
+// It also ends a claim on the session (see Claim).
 func (s *SessionStore) Update(ctx context.Context, sess auth.Session) (bool, error) {
 	hash := idHash(sess.ID)
 	sealed, err := s.seal(hash, sess.RefreshToken)
@@ -239,7 +240,7 @@ func (s *SessionStore) Update(ctx context.Context, sess auth.Session) (bool, err
 	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE auth_sessions
-		SET subject = $2, name = $3, groups = $4, refresh_token = $5, claims_at = $6, expires_at = $7
+		SET subject = $2, name = $3, groups = $4, refresh_token = $5, claims_at = $6, expires_at = $7, claimed_until = NULL
 		WHERE id_hash = $1 AND expires_at > $8`,
 		hash, sess.Viewer.Subject, sess.Viewer.Name, groupsOf(sess.Viewer.Groups), sealed, sess.ClaimsAt, sess.ExpiresAt, s.now())
 	if err != nil {
@@ -267,4 +268,20 @@ func (s *SessionStore) DeleteBySubject(ctx context.Context, subject string) (int
 		return 0, fail(ctx, "delete sessions of a person", err)
 	}
 	return n, nil
+}
+
+// Claim implements auth.SessionStore: one conditional UPDATE, so of any number
+// of servers asking at once exactly one gets the row. PostgreSQL makes the
+// others wait for the row lock and then test the condition again on the row as
+// the winner left it, where it no longer holds. Whether a claim is still held
+// is read from this server's clock, as expiry is.
+func (s *SessionStore) Claim(ctx context.Context, id string, until time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE auth_sessions SET claimed_until = $2
+		WHERE id_hash = $1 AND expires_at > $3 AND (claimed_until IS NULL OR claimed_until <= $3)`,
+		idHash(id), until, s.now())
+	if err != nil {
+		return false, fail(ctx, "claim session", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }

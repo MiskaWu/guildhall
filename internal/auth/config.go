@@ -20,8 +20,11 @@ type Config struct {
 	RedirectURL      string   `yaml:"redirect_url"`
 	Scopes           []string `yaml:"scopes"`
 	GroupsClaim      string   `yaml:"groups_claim"`
-	NameClaim        string   `yaml:"name_claim"`
-	CookieName       string   `yaml:"cookie_name"`
+	// NameClaim 是「顯示人名」用的 claim（收錄者、分享者預設值、頁首都用它），沒寫是 name。
+	// 一定要用使用者在身分提供者那邊自己改不了的欄位：能自改的名稱可以被拿來冒充別人（改成「Dave（管理者）」）。
+	// Casdoor 的 name 是帳號、使用者改不了（實測 2.404.0，2026-12-21），displayName 能自改，不要用；換別家前先確認同一件事。
+	NameClaim  string `yaml:"name_claim"`
+	CookieName string `yaml:"cookie_name"`
 
 	// CookieSecure 是設定檔裡的 cookie_secure。沒寫時由 public_url 的 scheme 決定；
 	// 網站是 https 卻寫 false 會被 server 設定檢查拒絕。
@@ -52,6 +55,10 @@ const MinSessionKey = 32
 
 // MinLoginStateKey 是 login_state_key 的最短長度（位元組）：它是加密 cookie 的金鑰來源，太短等於沒有。
 const MinLoginStateKey = 32
+
+// MaxClaimsMaxAge 是 claims_max_age 的上限：被移出群組或停權的人，最遲這麼久之後就看不到東西了。
+// 文件對外說的是 10 分鐘內生效；不設上限的話，部署者為了少打身分提供者寫個一年，伺服器也會照辦、不吭聲。
+const MaxClaimsMaxAge = time.Hour
 
 // WithDefaults 補上沒填的欄位。
 func (c Config) WithDefaults() Config {
@@ -92,8 +99,19 @@ func (c Config) Validate() error {
 	if err := c.CheckLoginStateKey(); err != nil {
 		return err
 	}
+	if err := c.CheckClaimsMaxAge(); err != nil {
+		return err
+	}
 	if c.ClaimsMaxAge > c.SessionTTL {
 		return fmt.Errorf("auth.claims_max_age (%s) 不能大於 auth.session_ttl (%s)", c.ClaimsMaxAge, c.SessionTTL)
+	}
+	return nil
+}
+
+// CheckClaimsMaxAge 拒絕超過 MaxClaimsMaxAge 的 claims_max_age（沒設是合法的：用預設的 10 分鐘）。
+func (c Config) CheckClaimsMaxAge() error {
+	if c.ClaimsMaxAge > MaxClaimsMaxAge {
+		return fmt.Errorf("auth.claims_max_age (%s) 不能超過 %s：群組變動與停權要在這段時間內生效，設得更長等於讓被移出群組或停權的人繼續看得到東西", c.ClaimsMaxAge, MaxClaimsMaxAge)
 	}
 	return nil
 }

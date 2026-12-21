@@ -112,7 +112,6 @@ auth:
   client_id: guildhall-dev-client
   client_secret: dev-only-client-secret-not-a-real-secret
   groups_claim: groups
-  name_claim: displayName
   cookie_secure: false
 `,
   )

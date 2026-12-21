@@ -176,6 +176,9 @@ func ParseConfig(raw []byte) (Config, error) {
 	if err := c.checkAuth(local); err != nil {
 		return Config{}, err
 	}
+	if err := checkRedirectURL(c.Auth.RedirectURL, origin, local); err != nil {
+		return Config{}, err
+	}
 	if c.Auth.RedirectURL == "" {
 		c.Auth.RedirectURL = origin + "/auth/callback"
 	}
@@ -312,10 +315,29 @@ func (c *Config) checkAuth(local bool) error {
 			return fmt.Errorf("auth.issuer 不是本機，必須用 https（實際為 %q）：http 的登入服務會讓授權碼與 token 明文經過網路", c.Auth.Issuer)
 		}
 	}
+	if err := c.Auth.CheckClaimsMaxAge(); err != nil {
+		return err
+	}
 	if err := c.Auth.CheckLoginStateKey(); err != nil {
 		return err
 	}
 	return c.checkSessionKey(local)
+}
+
+// checkRedirectURL 檢查登入回呼網址：公開網站（public_url 不是本機）的 redirect_url 必須是 https，而且和 public_url 同源，
+// 否則授權碼會經過明文 http，或被送到別的主機。沒寫是合法的（由 public_url 推出）。本機開發不限制。
+func checkRedirectURL(redirect, origin string, local bool) error {
+	if redirect == "" || local {
+		return nil
+	}
+	u, err := url.Parse(redirect)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("public_url 不是本機時，auth.redirect_url 必須是 https 網址，實際為 %q：http 會讓授權碼明文經過網路", redirect)
+	}
+	if got := u.Scheme + "://" + strings.ToLower(u.Host); got != origin {
+		return fmt.Errorf("auth.redirect_url 必須和 public_url 同源（%s），實際為 %s：回呼落在別的主機，授權碼就送到那裡去了", origin, got)
+	}
+	return nil
 }
 
 // isLocalHost 判斷主機名稱是不是本機：localhost 或迴路位址。

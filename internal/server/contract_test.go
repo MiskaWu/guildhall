@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -18,6 +19,7 @@ import (
 	"github.com/getkin/kin-openapi/routers/legacy"
 
 	"guildhall/internal/knowledge"
+	"guildhall/internal/store"
 )
 
 // 契約符合性測試：載入 api/openapi.yaml，讓每一個真實的請求與回應都對照契約檢查。
@@ -255,6 +257,25 @@ func TestContractConformance(t *testing.T) {
 		f.upload(t, alice, validFields("planning"), "x.md", "x")
 		f.send(t, dave, "PUT", "/api/docs/"+rec.Doc+"/access", "application/json", strings.NewReader(`{"allowed":true}`))
 		f.lib.failWith(nil)
+	})
+	// 資料庫逾時 → 讀取路由 503 + Retry-After（契約的 Busy）。
+	negative(func() {
+		f.lib.failWith(store.ErrTimeout)
+		f.get(t, alice, "GET", "/api/search?q=x")
+		f.get(t, alice, "GET", "/api/docs/"+rec.Doc)
+		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1")
+		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/raw")
+		f.lib.failWith(nil)
+	})
+	// 工作階段的身分資料到期、身分提供者又連不上 → /api/me 503 + Retry-After（工作階段保留，不是 401）。
+	negative(func() {
+		g := newFixtureWith(t, func(c *Config) { c.Auth.ClaimsMaxAge = 50 * time.Millisecond })
+		gc := g.loginClient(t, aliceClaims, ct)
+		g.idp.Close()
+		time.Sleep(80 * time.Millisecond)
+		if resp, _ := g.get(t, gc, "GET", "/api/me"); resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("身分提供者連不上時 /api/me 應 503，實際 %d", resp.StatusCode)
+		}
 	})
 	if resp, _ := f.send(t, dave, "PUT", "/api/docs/"+rec.Doc+"/access", "application/json", strings.NewReader(`{"allowed":false}`)); resp.StatusCode != 204 {
 		t.Fatalf("撤下 %d", resp.StatusCode)
