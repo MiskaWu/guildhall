@@ -31,7 +31,7 @@ const out = {
   searchQueryMax: need(search?.schema?.maxLength, '搜尋參數 q 的 maxLength'),
 }
 
-const text = `// 由 scripts/gen-contract.mjs 從 api/openapi.yaml 產生，請勿手改（corepack pnpm --dir web run gen:api）。\nexport const contract = ${JSON.stringify(out, null, 2)} as const\n`
+const text = `// 由 scripts/gen-contract.mjs 從 api/openapi.yaml 產生，請勿手改（在 web 目錄執行 corepack pnpm run gen:api）。\nexport const contract = ${JSON.stringify(out, null, 2)} as const\n`
 const target = resolve(process.argv[2] ?? resolve(import.meta.dirname, '../src/core/contract.gen.ts'))
 mkdirSync(dirname(target), {recursive: true})
 writeFileSync(target, text)

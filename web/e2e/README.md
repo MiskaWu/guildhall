@@ -3,8 +3,9 @@
 jsdom 做不到、只有真瀏覽器才驗得到的事：輸入法組字、Ark 下拉與檔案拖放、直接貼網址。
 
 ```bash
-corepack pnpm --dir web run e2e:install   # 一次性：下載 Chromium 到 <專案>/.local/browsers
-corepack pnpm --dir web run e2e           # 預設：啟動 Vite 假資料模式再跑
+cd web
+corepack pnpm run e2e:install   # 一次性：下載 Chromium 到 <專案>/.local/browsers
+corepack pnpm run e2e           # 預設：啟動 Vite 假資料模式再跑
 ```
 
 - 版本鎖在 `web/package.json`（`@playwright/test` 精確版本）；瀏覽器版本由它決定。
@@ -23,7 +24,7 @@ corepack pnpm --dir web run e2e           # 預設：啟動 Vite 假資料模式
 ### 真伺服器：一個指令
 
 ```bash
-corepack pnpm --dir web build        # 伺服器提供 web/dist
+(cd web && corepack pnpm build)      # 伺服器提供 web/dist
 node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真的登入、跑 e2e/real/、一定關掉行程
 ```
 
@@ -37,7 +38,7 @@ node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真�
 1. 建置前端與兩個後端程式（在專案根目錄）：
 
    ```bash
-   corepack pnpm --dir web build
+   (cd web && corepack pnpm build)
    go build -o .local/tmp/devidp ./cmd/devidp
    go build -o .local/tmp/server ./cmd/server
    ```
@@ -95,7 +96,7 @@ node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真�
    - `E2E_IDP_URL`：devidp 的網址（「未登入被帶去登入」與登出的測試用）。
 
    ```bash
-   E2E_BASE_URL=http://127.0.0.1:8080 E2E_STATE_DIR="$PWD/.local/e2e/states" E2E_IDP_URL=http://127.0.0.1:9000 corepack pnpm --dir web exec playwright test
+   (export E2E_BASE_URL=http://127.0.0.1:8080 E2E_STATE_DIR="$PWD/.local/e2e/states" E2E_IDP_URL=http://127.0.0.1:9000; cd web && corepack pnpm exec playwright test)
    ```
 
 合成帳號（devidp 不驗密碼）：alice（全體、企劃組）、bob（全體、美術組）、carol（全體、企劃組、美術組）、dave（全體、管理者，`admin: true`）。

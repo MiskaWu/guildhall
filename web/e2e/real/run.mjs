@@ -70,7 +70,7 @@ process.on('exit', () => {
 
 let code = 1
 try {
-  if (!existsSync(join(root, 'web/dist/index.html'))) throw new Error('web/dist 還沒建置；先跑 corepack pnpm --dir web build')
+  if (!existsSync(join(root, 'web/dist/index.html'))) throw new Error('web/dist 還沒建置；先在 web 目錄跑 corepack pnpm build')
   rmSync(work, {recursive: true, force: true})
   rmSync(states, {recursive: true, force: true})
   mkdirSync(work, {recursive: true})
@@ -128,8 +128,8 @@ auth:
     writeFileSync(join(states, file + '.json'), JSON.stringify(s.storageState()), {mode: 0o600})
   }
 
-  const pw = spawn('corepack', ['pnpm', '--dir', 'web', 'exec', 'playwright', 'test', ...process.argv.slice(2)], {
-    cwd: root,
+  const pw = spawn('corepack', ['pnpm', 'exec', 'playwright', 'test', ...process.argv.slice(2)], {
+    cwd: join(root, 'web'), // pnpm 要在 web 裡呼叫，corepack 才讀得到 packageManager 的版本
     stdio: 'inherit',
     shell: process.platform === 'win32',
     env: {

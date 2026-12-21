@@ -26,7 +26,7 @@ Casdoor 只綁 `127.0.0.1:8000`（要換埠：`CASDOOR_PORT=8001`，並把 `serv
 | 用法 | 啟動 | 瀏覽器開 | 設定檔 |
 |---|---|---|---|
 | A　直接連後端（前端用建置結果，或只測 API） | `go run ./cmd/server -config deploy/dev/server.dev.yaml` | <http://localhost:8080> | `public_url: http://localhost:8080` |
-| B　前端 Vite dev server 代理到後端 | 先 `go run ./cmd/server -config deploy/dev/server.dev-vite.yaml`，再 `VITE_API_MODE=real corepack pnpm --dir web dev` | <http://localhost:5173> | `public_url: http://localhost:5173` |
+| B　前端 Vite dev server 代理到後端 | 先 `go run ./cmd/server -config deploy/dev/server.dev-vite.yaml`，再 `(cd web && VITE_API_MODE=real corepack pnpm dev)` | <http://localhost:5173> | `public_url: http://localhost:5173` |
 
 用法 B 時，瀏覽器連的是 Vite（`:5173`），Vite 把 `/api` 與 `/auth` 原樣轉給後端（`:8080`），
 `Origin: http://localhost:5173` 也原樣帶過去，所以後端要認 `:5173`。代理不改寫 Origin；改寫會讓這道檢查形同虛設。

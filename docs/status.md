@@ -12,7 +12,7 @@
   - 服務與登入：`cmd/server`、`internal/server`、`internal/auth`。群組變動 10 分鐘內生效（refresh token），登入中的狀態放在加密 cookie。設定錯值或缺值就拒絕啟動（`storage` 必須明寫）。錯誤對照表只有一張，每個請求與回應都對照 `api/openapi.yaml` 驗；每條讀取路由「看不到＝不存在」由路由表產生的測試比對。跨站讀取回 404，全站有 COOP、CSP 與禁止嵌入。
   - 開發與測試：本機 Casdoor 在 `deploy/dev/`；測試用登入提供者 `cmd/devidp` 只聽本機、只導回本機，正式伺服器不連進它（`cmd/server` 的測試檢查依賴樹）。
   - 前端：`web/`，型別與欄位限制由 `api/openapi.yaml` 產生；假資料只是固定回應，不實作規則，正式版建置時換成空殼。網址參數依頁分表、在 core 整理一次，釘版本的參數不合法就是 404。版本號一律用 API 給的可開清單算，不當連續整數。所有表單共用組字防護，離開前提示走路由器。Playwright（只用 Chromium，zh-TW、台北時區）跑假資料與真伺服器兩種模式。Windows 微軟注音已由負責人人工測過（2026-12-21，v0.2.0 前）；macOS 中文輸入法（Safari 與 Chrome）在公司主機上線後用正式網址測。
-- 驗收 `node tools/verify.mjs` 約 2 到 4 分鐘（本機實測 137 到 279 秒，看機器忙不忙），目標是 4 分鐘內；開工時訂的兩分鐘，在加入資料庫與兩種瀏覽器測試後已不實際。CI（GitHub Actions）用 PostgreSQL 服務容器，瀏覽器在 CI 連系統函式庫一起裝。第一次實跑（2026-12-21，v0.2.0）紅了一個測試：CI 照 go.mod 的最低版本裝 Go 1.25.0，本機是 1.26.5，測試裡的 cookiejar 對 http 本機網址的 Secure cookie 處理不同。之後 Go 版本只在 `go.mod` 宣告一次（`go 1.26.5`），驗收主程式與 e2e 都設 `GOTOOLCHAIN=go<同一版>`，映像釘同一版，`tools/checks/goversion.mjs` 檢查各處一致。
+- 驗收 `node tools/verify.mjs` 約 2 到 4 分鐘（本機實測 137 到 279 秒，看機器忙不忙），目標是 4 分鐘內；開工時訂的兩分鐘，在加入資料庫與兩種瀏覽器測試後已不實際。CI（GitHub Actions）用 PostgreSQL 服務容器，瀏覽器在 CI 連系統函式庫一起裝。第一次實跑（2026-12-21，v0.2.0）紅了一個測試：CI 照 go.mod 的最低版本裝 Go 1.25.0，本機是 1.26.5，測試裡的 cookiejar 對 http 本機網址的 Secure cookie 處理不同。之後 Go 版本只在 `go.mod` 宣告一次（`go 1.26.5`），驗收主程式與 e2e 都設 `GOTOOLCHAIN=go<同一版>`，映像釘同一版，`tools/checks/goversion.mjs` 檢查各處一致。修好後第二次實跑紅在 pnpm：從根目錄經 corepack 呼叫（舊寫法是根目錄加 web 目錄參數）時，corepack 讀不到 `web/package.json` 宣告的版本，乾淨機器上改用最新版而被 pnpm 拒絕，本機因為 corepack 快取記著那一版才沒出事；現在程式與文件一律在 `web` 目錄裡呼叫，`tools/checks/web.mjs` 先驗 corepack 給的版本等於宣告的版本，並掃整個 repo 不准出現舊寫法。
 - 等負責人：建立公開 repo 並推送。
 - 已知取捨：身分提供者連不上時，該重新確認身分的人會收到「請稍後再試」（不登出，也不沿用舊的群組），提供者恢復後照常；提供者明確拒絕（停權、撤銷）才登出。版本號整份文件共用，看得出別組有版本。
 

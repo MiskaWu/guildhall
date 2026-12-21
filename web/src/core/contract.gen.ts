@@ -1,4 +1,4 @@
-// 由 scripts/gen-contract.mjs 從 api/openapi.yaml 產生，請勿手改（corepack pnpm --dir web run gen:api）。
+// 由 scripts/gen-contract.mjs 從 api/openapi.yaml 產生，請勿手改（在 web 目錄執行 corepack pnpm run gen:api）。
 export const contract = {
   "fileMaxBytes": 8388608,
   "capture": {

@@ -1,7 +1,7 @@
 # 本機開發用的 Guildhall 設定，搭配 deploy/dev/casdoor.sh 起的測試版 Casdoor。
 # 用法 B（前端 Vite dev server 代理 /api 與 /auth 到這個後端）：
 #   go run ./cmd/server -config deploy/dev/server.dev-vite.yaml
-#   VITE_API_MODE=real corepack pnpm --dir web dev              瀏覽器開 http://localhost:5173
+#   (cd web && VITE_API_MODE=real corepack pnpm dev)            瀏覽器開 http://localhost:5173
 # 與 server.dev.yaml 只差 public_url：瀏覽器看到的是 Vite 的 :5173，Vite 代理原樣轉送
 # Origin: http://localhost:5173，所以後端要認這個網址；後端本身仍聽 :8080。
 # 這裡所有值都是本機假值，不要拿去任何共用或正式環境。
