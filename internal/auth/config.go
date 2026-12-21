@@ -89,12 +89,13 @@ func (c Config) WithDefaults() Config {
 }
 
 // Validate 檢查必填欄位與數值關係。
+// client secret 不是必填：不給時是公開用戶端，只靠 PKCE（每次登入都帶，見 Service.Login）。
+// 有些提供者規定應用程式的 secret 不離開它的主機（Casdoor 的應用程式 secret 能呼叫它的管理 API）。
 func (c Config) Validate() error {
 	for name, v := range map[string]string{
-		"auth.issuer":        c.Issuer,
-		"auth.client_id":     c.ClientID,
-		"auth.client_secret": c.ClientSecret,
-		"auth.redirect_url":  c.RedirectURL,
+		"auth.issuer":       c.Issuer,
+		"auth.client_id":    c.ClientID,
+		"auth.redirect_url": c.RedirectURL,
 	} {
 		if strings.TrimSpace(v) == "" {
 			return fmt.Errorf("設定缺少 %s", name)

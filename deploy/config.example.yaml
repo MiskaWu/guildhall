@@ -30,6 +30,7 @@ auth:
   issuer: https://login.example.com # 必須和身分提供者的 issuer 完全一致；公開網站必須 https
   client_id: guildhall
   client_secret_file: /run/secrets/client_secret # 公開網站不准把 secret 寫進這份檔案；用檔案（或 client_secret_env 指定環境變數）
+  # 也可以不給（拿掉上一行）：登入一律帶 PKCE，不給 secret 就是公開用戶端。身分提供者規定應用程式的 secret 不離開它的主機時這樣用（例如 Casdoor）。
   session_key_file: /run/secrets/session_key # 工作階段金鑰（至少 32 位元組，openssl rand -base64 32）；不能和 login_state_key 相同
   login_state_key_file: /run/secrets/login_state_key # 加密「等待完成的登入」；至少 32 位元組、openssl rand -base64 32；開多台時每台要一致，單台可以不設（拿掉這行與檔案）
   groups_claim: groups # 身分提供者放群組的 claim

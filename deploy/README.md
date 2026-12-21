@@ -140,7 +140,7 @@ node tools/image-smoke.mjs
 | `public_url` | 使用者在瀏覽器看到的網址，`https://主機`，不帶路徑。所有改狀態的請求都要帶相同的 `Origin`，否則 403。 |
 | `auth.redirect_url` | 不寫（由 `public_url` 推出 `…/auth/callback`）最省事。寫的話必須是 https 且和 `public_url` 同源。要登記在身分提供者的應用程式裡。 |
 | `auth.issuer`、`client_id` | 必須和身分提供者完全一致；公開網站的 issuer 必須 https。 |
-| `auth.client_secret_file`（或 `_env`） | 身分提供者的 client secret。公開網站不准寫在設定檔裡；也不准用 repo 裡公開的開發用值。compose 把它掛在 `/run/secrets/client_secret`。 |
+| `auth.client_secret_file`（或 `_env`） | 身分提供者的 client secret。公開網站不准寫在設定檔裡；也不准用 repo 裡公開的開發用值。compose 把它掛在 `/run/secrets/client_secret`。可以不給：登入一律帶 PKCE，不給就是公開用戶端（身分提供者規定 secret 不離開它的主機時這樣用）。 |
 | `auth.session_key_file`（或 `_env`） | 工作階段金鑰：登入的工作階段存在資料庫，refresh token 用它加密後才存。至少 32 位元組，`openssl rand -base64 32` 產生；不能和 `login_state_key` 相同；公開網站不准寫在設定檔裡。 |
 | `auth.login_state_key_file`（或 `auth.login_state_key_env`） | 加密「等待完成的登入」。單台可以不設（啟動時隨機產生，重啟時進行中的登入作廢）；**開多台就必須設成每台一致的值**（至少 32 位元組、和 `session_key` 不同），否則登入從一台開始、回呼落在另一台時失敗。來源與 `session_key` 一樣三選一，公開網站不准直接寫在設定檔裡。 |
 | `admin_groups` | 屬於其中任一群組的人是管理者。管理群組專屬於管理，不要和內容群組共用。 |

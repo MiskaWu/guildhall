@@ -17,13 +17,20 @@ func TestConfigRejectsUnsafeSettings(t *testing.T) {
 	t.Setenv(goodSecretEnv, "a-long-random-secret-from-the-environment")
 	useSessionKeyEnv(t)
 	good := map[string]string{
-		"本機開發":       localYAML("http://localhost:8080") + "auth: {issuer: 'http://localhost:8000', client_secret: dev-only}\n",
-		"公開網站":       publicYAML("https://wiki.example") + "auth: {issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + ", session_key_env: " + sessionKeyEnv + "}\n",
-		"公開網站（非預設埠）": publicYAML("https://wiki.example:8443") + "auth: {issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + ", session_key_env: " + sessionKeyEnv + "}\n",
+		"本機開發":       localYAML("http://localhost:8080") + "auth: {client_id: guildhall, issuer: 'http://localhost:8000', client_secret: dev-only}\n",
+		"公開網站":       publicYAML("https://wiki.example") + "auth: {client_id: guildhall, issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + ", session_key_env: " + sessionKeyEnv + "}\n",
+		"公開網站（非預設埠）": publicYAML("https://wiki.example:8443") + "auth: {client_id: guildhall, issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + ", session_key_env: " + sessionKeyEnv + "}\n",
+		"公開網站（公開用戶端，不給 client secret、只靠 PKCE）": publicYAML("https://wiki.example") + "auth: {client_id: guildhall, issuer: 'https://login.example', session_key_env: " + sessionKeyEnv + "}\n",
 	}
 	for name, y := range good {
-		if _, err := ParseConfig([]byte(y)); err != nil {
+		cfg, err := ParseConfig([]byte(y))
+		if err != nil {
 			t.Fatalf("對照組「%s」應通過: %v", name, err)
+		}
+		// 啟動時還要過登入元件自己的檢查（cmd/server 的 run）；兩層都過才算「合法、起得來」。
+		// 曾經這裡放行不給 client secret、登入元件卻把它當必填，設定檔測試全綠、伺服器卻起不來。
+		if err := cfg.Auth.WithDefaults().Validate(); err != nil {
+			t.Fatalf("對照組「%s」過了設定檔檢查，登入元件卻拒絕（伺服器會起不來）: %v", name, err)
 		}
 	}
 	t.Setenv("GUILDHALL_TEST_LOGIN_KEY_SHORT", "a")

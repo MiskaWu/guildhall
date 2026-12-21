@@ -52,9 +52,15 @@ func (c *fakeClock) Advance(d time.Duration) {
 // newEnv 起一個假提供者，和一個只掛登入路由與 /whoami 的應用程式。
 func newEnv(t *testing.T, mutate func(*auth.Config), opts ...auth.Option) *env {
 	t.Helper()
-	idp := authtest.New(t, clientID, clientSecret)
+	return newEnvWithSecret(t, clientSecret, mutate, opts...)
+}
+
+// newEnvWithSecret 同 newEnv，但提供者與應用程式都用指定的 client secret；空字串是公開用戶端（只靠 PKCE）。
+func newEnvWithSecret(t *testing.T, secret string, mutate func(*auth.Config), opts ...auth.Option) *env {
+	t.Helper()
+	idp := authtest.New(t, clientID, secret)
 	e := &env{idp: idp, store: auth.NewMemoryStore(), clock: &fakeClock{t: time.Now()}, opts: opts}
-	e.cfg = auth.Config{Issuer: idp.URL, ClientID: clientID, ClientSecret: clientSecret}
+	e.cfg = auth.Config{Issuer: idp.URL, ClientID: clientID, ClientSecret: secret}
 	if mutate != nil {
 		mutate(&e.cfg)
 	}
@@ -685,6 +691,29 @@ func (e *env) loginAs(t *testing.T, claims map[string]any) (*http.Client, *http.
 	}
 	t.Fatal("登入後沒有工作階段 cookie")
 	return nil, nil
+}
+
+// 公開用戶端：不給 client secret，只靠 PKCE。有些提供者規定應用程式的 client secret 不離開它的主機
+// （例如 Casdoor 的應用程式 secret 能呼叫它的管理 API）；Casdoor 3.128 的授權碼換權杖在有 PKCE 時、
+// 換新權杖在沒帶 secret 時都不檢查 secret。這裡守住 Guildhall 這一側：沒有 secret 也能登入，
+// 過了 claims_max_age 向提供者換新權杖也照常，不會每隔一段時間就把人登出。
+func TestPublicClientWithoutSecretLogsInAndRefreshes(t *testing.T) {
+	e := newEnvWithSecret(t, "", nil)
+	c, _ := e.loginAs(t, alice())
+	e.idp.UpdateUser("u-alice", func(cl map[string]any) { cl["groups"] = []string{"全體"} })
+	e.clock.Advance(11 * time.Minute)
+	v, status := e.whoami(t, c)
+	if status != 200 || !reflect.DeepEqual(v.Groups, []string{"全體"}) || e.idp.RefreshCalls() != 1 {
+		t.Fatalf("公開用戶端換新權杖後應看到新群組 [全體]：%+v（%d），refresh %d 次", v.Groups, status, e.idp.RefreshCalls())
+	}
+
+	// 對照：提供者要求 secret 時，應用程式不給就換不到權杖（確認假提供者真的有檢查，上面不是白過）。
+	strict := newEnvWithSecret(t, clientSecret, func(c *auth.Config) { c.ClientSecret = "" })
+	sc := strict.browser(t)
+	strict.login(t, sc, alice())
+	if _, status := strict.whoami(t, sc); status == 200 {
+		t.Fatal("提供者要求 secret、應用程式沒給，卻登入成功：假提供者沒有檢查 secret")
+	}
 }
 
 func TestGroupChangesTakeEffectWithinClaimsMaxAge(t *testing.T) {
