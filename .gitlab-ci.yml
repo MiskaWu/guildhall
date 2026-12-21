@@ -1,0 +1,44 @@
+# 版本 tag 推上 GitLab 時，建容器映像、推到這個專案的映像庫。只做這件事：
+# - 測試與驗收在 GitHub Actions（.github/workflows/verify.yml）跑；打 tag 的那一顆要先在那邊綠。
+# - 建置參數與 tools/image.mjs 相同，內容取自 tag 指向的 commit（git archive）；tools/checks/gitlab-ci.mjs 逐項比對。
+# - 同一個版本只建一次：映像庫明確回「沒有這個 tag」才建，其他任何結果都停，重跑也不會換掉已發布的映像。
+# - 不推 latest，部署只認版本號；推完印出 digest，部署宣告寫 digest。
+# 需要一顆有 rootless podman 的 shell runner，tag 是 image-build。只用 GitLab 內建的變數，不寫主機名稱。
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+image:
+  tags: [image-build]
+  variables:
+    REF: ${CI_REGISTRY_IMAGE}:${CI_COMMIT_TAG}
+    CTX: /tmp/guildhall-ci-${CI_JOB_ID}
+    REGISTRY_AUTH_FILE: /tmp/guildhall-ci-${CI_JOB_ID}.auth.json
+  script:
+    - printf '%s' "${CI_REGISTRY_PASSWORD}" | podman login -u "${CI_REGISTRY_USER}" --password-stdin "${CI_REGISTRY}"
+    - |
+      if podman manifest inspect "${REF}" >/dev/null 2>"${CTX}.err"; then
+        echo "映像庫已經有 ${REF}，不重建、不覆蓋。要改內容請打新的版本號。" >&2
+        exit 1
+      fi
+      if ! grep -q "manifest unknown" "${CTX}.err"; then
+        echo "映像庫沒有明確回「沒有這個 tag」，可能已經有 ${REF}，也可能查詢失敗；為了不覆蓋已發布的映像，停在這裡：" >&2
+        cat "${CTX}.err" >&2
+        exit 1
+      fi
+    - mkdir -p "${CTX}"
+    - git archive --format=tar -o "${CTX}.tar" "${CI_COMMIT_SHA}"
+    - tar -x -f "${CTX}.tar" -C "${CTX}"
+    - podman build --format docker -f "${CTX}/deploy/Containerfile" --build-arg "VERSION=${CI_COMMIT_TAG}" -t "${REF}" "${CTX}"
+    - |
+      got="$(podman image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "${REF}")"
+      if [ "${got}" != "${CI_COMMIT_TAG}" ]; then
+        echo "映像標示的版本是「${got}」，不是 ${CI_COMMIT_TAG}，不推。" >&2
+        exit 1
+      fi
+    - podman push --digestfile "${CTX}.digest" "${REF}"
+    - echo "已推 ${REF}@$(cat "${CTX}.digest")；部署宣告寫這個 digest。"
+  after_script:
+    - rm -rf "${CTX}" "${CTX}".*
+    - podman rmi "${REF}" >/dev/null 2>&1 || true

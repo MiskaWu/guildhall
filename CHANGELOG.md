@@ -5,6 +5,7 @@
 ## 未發布
 
 - 建置：Go 版本只在 `go.mod` 宣告一次（1.26.5），本機驗收、GitHub Actions 與容器映像都用這一版；主機的 Go 不同時由 Go 自己下載。v0.2.0 的映像是用 Go 1.25 建的，伺服器行為不受影響（只有一個測試依賴版本差異，已改成走 https）。
+- 建置：repo 也放在 GitLab 時，推上版本 tag 會自動建映像並推到該專案的映像庫（`.gitlab-ci.yml`）。建置參數與 `node tools/image.mjs` 相同、同一版本不覆蓋、推完印出 digest；測試仍在 GitHub Actions 跑。
 
 ## 0.2.0（2026-12-21）
 

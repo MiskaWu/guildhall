@@ -93,6 +93,10 @@ node tools/image.mjs           # 建 guildhall:v0.2.0
 不打 `latest`，部署只認 tag。開發用的建置要明寫 `--dev`，版本是 `dev-<提交編號前 12 碼>`（有未提交的修改加 `-dirty`）。
 `--name <名稱>` 換映像名稱（要推到映像庫時寫完整名稱）；指令不推送，要推由你們自己決定。
 
+repo 同時放在 GitLab 時，推上 `vX.Y.Z` tag 會自動建映像，推到那個專案的映像庫，名稱是 `$CI_REGISTRY_IMAGE:<tag>`（[.gitlab-ci.yml](../.gitlab-ci.yml)）。
+它只建映像，測試在 GitHub Actions 跑，所以先確認那一顆在 GitHub 綠了再打 tag。建置參數與 `node tools/image.mjs` 相同（`tools/checks/gitlab-ci.mjs` 逐項比對）；
+映像庫明確回「沒有這個 tag」才建，已經有或查不到都停下來，不覆蓋已發布的映像；推完在工作紀錄印出 digest，部署宣告寫 digest。需要一顆有 rootless podman、tag 是 `image-build` 的 shell runner。
+
 映像用多階段建置（[Containerfile](Containerfile)）：前端用 corepack 的 pnpm（版本與雜湊鎖在 `web/package.json`），伺服器 `CGO_ENABLED=0`，
 版本用 ldflags 帶入。最終映像是 distroless static，只有執行檔與網頁（遷移檔已編在執行檔裡）、以非 root（65532）執行、約 16 MB；
 基底映像都寫完整名稱並釘 digest。映像裡沒有任何秘密。

@@ -13,7 +13,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
-const TAG=/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+// 版本 tag 的格式。.gitlab-ci.yml 的觸發條件必須是同一個正規式（tools/checks/gitlab-ci.mjs 比對）。
+export const TAG=/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 function git(repo,args){
   const r=spawnSync('git',['-C',repo,...args],{encoding:'utf8'})
@@ -47,11 +48,16 @@ export function devVersion(repo){
   return `dev-${head.slice(0,12)}${dirty?'-dirty':''}`
 }
 
-// 實際呼叫 podman build。context 是建置內容的目錄；--format docker 才會保留 HEALTHCHECK。
-// quiet 為真時不印建置過程（冒煙測試用），失敗時才把輸出印出來。
+// podman build 的參數，建置參數只在這裡定義。context 是建置內容的目錄；--format docker 才會保留 HEALTHCHECK。
+// GitLab 上建映像的 .gitlab-ci.yml 沒有 node，直接呼叫 podman，它的參數必須和這裡逐項相同（tools/checks/gitlab-ci.mjs 比對）。
+export function buildArgs({context,version,ref}){
+  return ['build','--format','docker','-f',join(context,'deploy/Containerfile'),'--build-arg',`VERSION=${version}`,'-t',ref,context]
+}
+
+// 實際呼叫 podman build。quiet 為真時不印建置過程（冒煙測試用），失敗時才把輸出印出來。
 export function buildImage({context,version,name,quiet=false}){
   const ref=`${name}:${version}`
-  const r=spawnSync('podman',['build','--format','docker','-f',join(context,'deploy/Containerfile'),'--build-arg',`VERSION=${version}`,'-t',ref,context],
+  const r=spawnSync('podman',buildArgs({context,version,ref}),
     quiet?{encoding:'utf8',maxBuffer:64*1024*1024}:{stdio:'inherit'})
   if(r.error)throw new Error(`無法執行 podman：${r.error.message}`)
   if(r.status!==0)throw new Error(`podman build 失敗（結束碼 ${r.status}）${quiet?'\n'+r.stdout+r.stderr:''}`)
