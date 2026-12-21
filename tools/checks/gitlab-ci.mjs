@@ -24,12 +24,30 @@ export function words(line){
   return out
 }
 
+// GitLab 的全域保留字（docs.gitlab.com/ci/yaml/ 的 Global keywords，含已不建議但仍有效的全域 image、services 等）。
+const GLOBAL=new Set(['default','include','stages','variables','workflow','spec','image','services','cache','before_script','after_script'])
+// 工作底下 GitLab 認得的設定（同一頁的 Job keywords）。頂層的 workflow 底下只會有 rules、name、auto_cancel，也一起放進來。
+const JOB_KEYS=new Set(['after_script','allow_failure','artifacts','before_script','cache','coverage','dast_configuration','dependencies',
+  'environment','extends','hooks','identity','id_tokens','image','inherit','interruptible','manual_confirmation','needs','pages','parallel',
+  'release','resource_group','retry','rules','run','script','secrets','services','stage','tags','timeout','trigger','variables','when',
+  'name','auto_cancel'])
+
 // expected：buildArgs 用代號填出來的參數（CTX、VER、REF），CI 檔裡對應的是 ${CTX}、${CI_COMMIT_TAG}、${REF}。
 export function problems(ci,{tag=TAG,expected=buildArgs({context:'CTX',version:'VER',ref:'REF'})}={}){
   const out=[]
   const lines=ci.split('\n')
   const code=lines.filter(l=>!/^\s*#/.test(l))
   const body=code.join('\n')
+
+  // 〇、GitLab 讀得懂：頂層只有 workflow 與一個工作，工作名稱不能是 GitLab 的保留字（例如 image 是全域預設映像，
+  //     取這個名字整份設定就讀不懂，連 workflow 的條件都來不及判斷，推任何分支都會生出一條失敗的 pipeline），
+  //     工作底下的設定名稱要是 GitLab 認得的（打錯字一樣整份讀不懂）。
+  const top=code.map(l=>l.match(/^([^\s#][^:]*):/)?.[1]).filter(Boolean)
+  const jobs=top.filter(k=>k!=='workflow')
+  if(!top.includes('workflow')||jobs.length!==1)out.push(`頂層只能有 workflow 與一個工作（目前：${top.join('、')}）`)
+  for(const j of jobs)if(GLOBAL.has(j))out.push(`工作不能取名叫 ${j}：這是 GitLab 設定的保留字，整份設定會讀不懂`)
+  const jobKeys=code.map(l=>l.match(/^ {2}([A-Za-z_]+):/)?.[1]).filter(Boolean)
+  for(const k of jobKeys)if(!JOB_KEYS.has(k))out.push(`工作底下沒有 ${k} 這個設定（GitLab 不認得，整份設定會讀不懂）`)
 
   // 一、只在版本 tag 跑：整份只有一條 if 規則，而且就是 tools/image.mjs 的 TAG。
   const ifs=code.filter(l=>/^\s*-?\s*if:/.test(l)).map(l=>l.replace(/^\s*-?\s*if:\s*/,'').trim())
@@ -95,6 +113,9 @@ const real=readFileSync(resolve(root,'.gitlab-ci.yml'),'utf8')
 const swap=(from,to)=>{assert.ok(real.includes(from),`反例的原文找不到：${from}`);return real.replace(from,to)}
 const ruleLine=`    - if: $CI_COMMIT_TAG =~ /${TAG.source}/`
 const bad=[
+  ['工作取名叫保留字 image（2026-12-21 真的發生過，GitLab 回設定讀不懂）',swap('\nbuild-image:\n','\nimage:\n'),/保留字/],
+  ['工作底下的設定打錯字',swap('  script:\n','  scripts:\n'),/沒有 scripts 這個設定/],
+  ['多一個工作',swap('\nbuild-image:\n','\nlint:\n  script: [true]\n\nbuild-image:\n'),/一個工作/],
   ['main 也跑',swap(ruleLine,ruleLine+'\n    - if: $CI_COMMIT_BRANCH == "main"'),/觸發條件只能有一條/],
   ['tag 格式和本機不同',swap(ruleLine,'    - if: $CI_COMMIT_TAG =~ /^v.*$/'),/觸發條件只能有一條/],
   ['沒有 workflow',swap('workflow:\n','wf:\n'),/workflow: rules/],
