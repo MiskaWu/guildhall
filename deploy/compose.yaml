@@ -1,0 +1,68 @@
+# Guildhall 與 PostgreSQL 的 compose 檔：docker compose 與 podman compose 都能跑。
+#   cp deploy/compose.env.example deploy/.env  並照裡面的說明填好，然後
+#   docker compose -f deploy/compose.yaml --env-file deploy/.env up -d      （或把 docker 換成 podman）
+# 部署的步驟、設定與上線前清單看 deploy/README.md。
+#
+# 取捨：
+# - Guildhall 只綁 127.0.0.1，給同一台主機上的反向代理用；PostgreSQL 完全不對外（沒有 ports），只在 compose 的內部網路裡以服務名 db 連得到。
+# - 資料放具名 volume（guildhall-pgdata）；容器砍掉重建資料還在，`down -v` 才會連資料一起刪，不要加 -v。
+# - 金鑰與資料庫密碼用檔案掛進容器（/run/secrets/…），不放環境變數：環境變數會出現在 inspect 與行程列表。
+#   檔案權限的做法看 README 的「金鑰檔」。
+# - 映像用 tag（GUILDHALL_IMAGE 必填，不給預設值，也不用 latest）；PostgreSQL 釘 digest。
+
+services:
+  db:
+    image: ${GUILDHALL_PG_IMAGE:-docker.io/library/postgres:17.12@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49}
+    container_name: ${GUILDHALL_DB_CONTAINER:-guildhall-db} # 備份腳本用這個名稱找資料庫容器
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: guildhall
+      POSTGRES_DB: guildhall
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - guildhall-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  guildhall:
+    image: ${GUILDHALL_IMAGE:?GUILDHALL_IMAGE 必填：映像與 tag，例如 registry.example.invalid/guildhall:v0.2.0}
+    container_name: ${GUILDHALL_CONTAINER:-guildhall}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GUILDHALL_PORT:-8080}:8080" # 只綁本機：由同一台的反向代理轉進來
+    volumes:
+      - ${GUILDHALL_CONFIG:?GUILDHALL_CONFIG 必填：設定檔的路徑}:/etc/guildhall/config.yaml:ro
+    secrets:
+      - session_key
+      - client_secret
+    read_only: true # 映像只有執行檔與網頁，執行時不寫任何檔案
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck: # 寫在這裡，不依賴映像的 HEALTHCHECK（OCI 格式的映像會丟掉它）
+      test: ["CMD", "/app/guildhall-server", "-healthcheck", "-config", "/etc/guildhall/config.yaml"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+secrets:
+  db_password:
+    file: ${GUILDHALL_SECRETS_DIR:?GUILDHALL_SECRETS_DIR 必填：放金鑰檔的目錄}/db_password
+  session_key:
+    file: ${GUILDHALL_SECRETS_DIR}/session_key
+  client_secret:
+    file: ${GUILDHALL_SECRETS_DIR}/client_secret
+
+volumes:
+  guildhall-pgdata:

@@ -1,0 +1,12 @@
+# 每天凌晨 3 點跑一次備份（範例）；開機時如果錯過了就補跑一次。
+[Unit]
+Description=每天備份 Guildhall 資料庫
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+RandomizedDelaySec=10min
+Unit=guildhall-backup.service
+
+[Install]
+WantedBy=timers.target

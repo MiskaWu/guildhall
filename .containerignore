@@ -1,0 +1,14 @@
+# 建置內容不帶的東西：版本控制、本機資料與秘密、相依套件與前一次的建置結果。
+# 正式映像從 git archive 的內容建置（見 tools/image.mjs），這份清單是直接以工作目錄建置（--dev）時的防線。
+.git
+.claude
+.local
+.env*
+**/node_modules
+web/dist
+web/e2e
+coverage
+*.log
+*.tmp
+guildhall
+guildhall.exe

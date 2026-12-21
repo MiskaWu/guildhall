@@ -1,0 +1,45 @@
+# Guildhall 的容器映像：前端與伺服器各在自己的階段建置，最終映像只放執行檔與網頁（遷移檔已編在執行檔裡）。
+# 不要直接 podman build：用 node tools/image.mjs，它只從打了 tag 的 commit 建置，並把 tag 當成版本與映像標籤。
+#
+# 基底映像都寫完整名稱並釘 digest（多架構索引的 digest）：同一個 digest 永遠是同一份內容，重建結果才可重現。
+# 換基底時一次改一個，重新跑 node tools/image-smoke.mjs；digest 用 podman pull 後
+# podman image inspect --format '{{.RepoDigests}}' 取得，要選 mediaType 是 image index 的那一個。
+#
+# 映像裡不放任何秘密：設定檔掛到 /etc/guildhall/config.yaml，金鑰走設定裡的 *_env 或 *_file（見 deploy/README.md）。
+
+# ---- 前端 ----
+FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS web
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true
+WORKDIR /src/web
+# pnpm 的版本與雜湊由 web/package.json 的 packageManager 鎖定，經 corepack 下載。
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN corepack pnpm install --frozen-lockfile
+COPY web/ ./
+RUN corepack pnpm run build
+
+# ---- 伺服器 ----
+FROM docker.io/library/golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS server
+# 版本一定要由建置指令帶進來（tag 或 dev-<sha>），不給就拒絕：沒有版本的映像，出事時分不出是哪一版。
+ARG VERSION
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN test -n "$VERSION" || { echo "必須用 --build-arg VERSION=<版本> 建置（請用 node tools/image.mjs）" >&2; exit 1; }
+RUN go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/guildhall-server ./cmd/server
+
+# ---- 最終映像：distroless static（含 CA 憑證與時區資料，沒有 shell 與套件管理器），以非 root 執行 ----
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+ARG VERSION
+LABEL org.opencontainers.image.title="guildhall" org.opencontainers.image.version="$VERSION"
+COPY --from=server /out/guildhall-server /app/guildhall-server
+COPY --from=web /src/web/dist /app/web
+WORKDIR /app
+USER 65532:65532
+EXPOSE 8080
+# web_dir 要在設定檔裡寫成 /app/web；設定檔由部署掛進來。
+ENTRYPOINT ["/app/guildhall-server"]
+CMD ["-config", "/etc/guildhall/config.yaml"]
+# 健康檢查由執行檔自己做（映像裡沒有 curl）。HEALTHCHECK 只存在於 docker 格式的映像，所以 image.mjs 用 --format docker 建置。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["/app/guildhall-server", "-healthcheck", "-config", "/etc/guildhall/config.yaml"]

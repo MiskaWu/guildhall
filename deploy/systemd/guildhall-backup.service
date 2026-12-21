@@ -1,0 +1,24 @@
+# 每日備份的 service（範例）。路徑都是範例值，換成你們自己的：
+#   - 腳本放在哪（ExecStart）；
+#   - 備份硬碟的掛載點（--dir 與 RequiresMountsFor，要寫同一個）：必須是主機上「另一顆實體硬碟」，不是系統碟；
+#   - 用 docker 時把 --engine podman 改成 --engine docker（或整段拿掉，腳本會自己找）。
+# 安裝（root 的 podman 或 docker）：
+#   cp deploy/systemd/guildhall-backup.{service,timer} /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now guildhall-backup.timer
+# rootless podman 改放 ~/.config/systemd/user/，用 systemctl --user，並對該使用者執行一次 loginctl enable-linger；
+# 同時拿掉 RequiresMountsFor（user 單元不能用）並確認備份目錄該使用者寫得進去。
+# 備份失敗時 service 以非 0 結束：systemctl status guildhall-backup 與 journalctl -u guildhall-backup 看得到；
+# 要被通知，加 OnFailure= 指向你們的通知單元。
+[Unit]
+Description=Guildhall 資料庫每日備份
+Documentation=file:///opt/guildhall/deploy/README.md
+RequiresMountsFor=/mnt/backup/guildhall
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/guildhall/deploy/backup.sh --dir /mnt/backup/guildhall --keep-days 14 --require-mount --engine podman
+# 備份是讀資料庫、寫一個目錄，不需要別的：
+NoNewPrivileges=true
+PrivateTmp=true

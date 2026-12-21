@@ -27,10 +27,13 @@ var version = ""
 func main() {
 	configPath := flag.String("config", "", "YAML 設定檔路徑（必填）")
 	revokeSubject := flag.String("revoke-subject", "", "不啟動伺服器：強制登出這個 subject 的所有工作階段，印出刪了幾個後結束（只能用在 storage: postgres）")
+	check := flag.Bool("healthcheck", false, "不啟動伺服器：向設定檔 listen 的位址要 /healthz，健康就印 ok 並以 0 結束，否則以非 0 結束（給容器的健康檢查用）")
 	flag.Parse()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	var err error
-	if *revokeSubject != "" || flagSet("revoke-subject") {
+	if *check {
+		err = healthcheck(*configPath, os.Stdout)
+	} else if *revokeSubject != "" || flagSet("revoke-subject") {
 		err = revoke(*configPath, *revokeSubject, logger, os.Stdout)
 	} else {
 		err = run(*configPath, logger)

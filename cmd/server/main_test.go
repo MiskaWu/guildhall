@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,4 +85,75 @@ func TestRevokeRefusals(t *testing.T) {
 			t.Errorf("%s：失敗時不該印出成功訊息：%q", name, out.String())
 		}
 	}
+}
+
+// 容器的健康檢查：向設定檔 listen 的位址要 /healthz。健康才印 ok；連不上、非 200、本文不對都要失敗，
+// 否則容器的 HEALTHCHECK 永遠是綠的，等於沒有檢查。
+func TestHealthcheck(t *testing.T) {
+	serve := func(status int, body string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/healthz" {
+				http.NotFound(w, r)
+				return
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}))
+	}
+	configFor := func(t *testing.T, listen string) string {
+		path := filepath.Join(t.TempDir(), "c.yaml")
+		if err := os.WriteFile(path, []byte("listen: "+listen+"\nstorage: postgres # 其餘的設定這裡用不到，故意不完整\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	run := func(t *testing.T, srv *httptest.Server) (string, error) {
+		var out bytes.Buffer
+		err := healthcheck(configFor(t, strings.TrimPrefix(srv.URL, "http://")), &out)
+		return out.String(), err
+	}
+	t.Run("健康", func(t *testing.T) {
+		srv := serve(200, `{"status":"ok","version":"v1"}`)
+		defer srv.Close()
+		if out, err := run(t, srv); err != nil || out != "ok\n" {
+			t.Fatalf("應印 ok：%q %v", out, err)
+		}
+	})
+	for name, srv := range map[string]*httptest.Server{
+		"回 500":            serve(500, `{"status":"ok"}`),
+		"回 200 但狀態不是 ok":   serve(200, `{"status":"starting"}`),
+		"回 200 但本文不是 JSON": serve(200, `<html>proxy</html>`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer srv.Close()
+			if out, err := run(t, srv); err == nil || out != "" {
+				t.Fatalf("應失敗且不印 ok：%q %v", out, err)
+			}
+		})
+	}
+	t.Run("連不上", func(t *testing.T) {
+		srv := serve(200, `{"status":"ok"}`)
+		srv.Close()
+		if _, err := run(t, srv); err == nil {
+			t.Fatal("伺服器已關，應失敗")
+		}
+	})
+	t.Run("沒有設定檔或沒有 listen", func(t *testing.T) {
+		if err := healthcheck("", io.Discard); err == nil {
+			t.Fatal("沒給 -config 應失敗")
+		}
+		if err := healthcheck(configFor(t, `""`), io.Discard); err == nil {
+			t.Fatal("listen 是空的應失敗")
+		}
+	})
+	t.Run("聽萬用位址時連本機", func(t *testing.T) {
+		for listen, want := range map[string]string{
+			"0.0.0.0:8080": "http://127.0.0.1:8080/healthz", "[::]:8080": "http://127.0.0.1:8080/healthz",
+			":8080": "http://127.0.0.1:8080/healthz", "127.0.0.1:9": "http://127.0.0.1:9/healthz", "[::1]:9": "http://[::1]:9/healthz",
+		} {
+			if got, err := healthURL(listen); err != nil || got != want {
+				t.Errorf("%s → %q %v，應為 %q", listen, got, err, want)
+			}
+		}
+	})
 }
