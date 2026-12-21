@@ -6,7 +6,7 @@
 //       deploy/restore-drill.sh 還原到一次性的 PostgreSQL、用這個映像連上去，驗 /healthz 與「文件數、版本數和匯出時記下的一樣」
 //       （備份檔被改一個位元組、或記錄的筆數不符，演練都要失敗）；再還原到另一個全新的資料庫：同一把金鑰，登入、文件、原檔都在；
 //       金鑰換掉則所有人要重新登入、資料不受影響。
-//   五、compose：用 deploy/compose.yaml 與 deploy/config.example.yaml（只換掉資料庫密碼）起 Guildhall 與 PostgreSQL（podman compose），
+//   五、compose：用 deploy/compose.yaml 與 deploy/config.example.yaml（一個字都不改，密碼與金鑰全從金鑰檔來）起 Guildhall 與 PostgreSQL（podman compose），
 //       驗兩個容器都 healthy、Guildhall 只綁 127.0.0.1、PostgreSQL 沒有對外的埠、資料在具名 volume、映像唯讀；
 //       再對 compose 的資料庫容器跑一次備份腳本（備份目錄在另一個檔案系統時照常備份，在同一個時要拒絕）與還原演練。
 //       沒有 podman compose 時明講跳過，不假裝通過。
@@ -216,14 +216,14 @@ await step('五、compose（deploy/compose.yaml）',async()=>{
   if(probe.status!==0){console.log('    跳過：沒有可用的 podman compose（需要 docker-compose 外掛或 podman-compose）');return}
   const image=`localhost/${IMAGE_NAME}:${VERSION}`,project=`guildhall-smoke-${tag}`
   const dir=join(work,'compose');mkdirSync(join(dir,'secrets'),{recursive:true,mode:0o700});chmodSync(dir,0o755)
-  const dbPassword=randomBytes(12).toString('hex')
+  const dbPassword=randomBytes(12).toString('hex')+':p@ss/w?rd#%' // 含網址裡的特殊字元：Guildhall 把它組進連線網址時要正確跳脫，連不上資料庫就起不來
   // 金鑰檔：rootless 的做法——檔案 0444、放在只有部署者進得去的 0700 目錄（容器內的非 root 使用者是「其他人」，個別掛進去的檔案讀得到）。
-  for(const [name,value] of [['db_password',dbPassword],['session_key',randomBytes(32).toString('base64')],['client_secret',randomBytes(18).toString('hex')]]){
+  for(const [name,value] of [['db_password',dbPassword],['session_key',randomBytes(32).toString('base64')],['login_state_key',randomBytes(32).toString('base64')],['client_secret',randomBytes(18).toString('hex')]]){
     writeFileSync(join(dir,'secrets',name),value+'\n');chmodSync(join(dir,'secrets',name),0o444)
   }
-  // 設定用部署範本，只把資料庫密碼換成這次的（範本放的是 CHANGE-ME）。
-  const example=readFileSync(join(repo,'deploy/config.example.yaml'),'utf8');assert.match(example,/CHANGE-ME/)
-  writeFileSync(join(dir,'config.yaml'),example.replace('CHANGE-ME',dbPassword));chmodSync(join(dir,'config.yaml'),0o644)
+  // 設定直接用部署範本，一個字都不改：它沒有任何秘密，密碼與金鑰全從上面的檔案來。
+  const example=readFileSync(join(repo,'deploy/config.example.yaml'),'utf8');assert.doesNotMatch(example,/CHANGE-ME/)
+  writeFileSync(join(dir,'config.yaml'),example);chmodSync(join(dir,'config.yaml'),0o644)
   const port=await freePort(),dbName=`${project}-db`,appName=`${project}-app`
   writeFileSync(join(dir,'env'),`GUILDHALL_IMAGE=${image}\nGUILDHALL_CONFIG=${join(dir,'config.yaml')}\nGUILDHALL_SECRETS_DIR=${join(dir,'secrets')}\nGUILDHALL_PORT=${port}\nGUILDHALL_CONTAINER=${appName}\nGUILDHALL_DB_CONTAINER=${dbName}\n`)
   const compose=(...args)=>podman(['compose','-p',project,'-f',join(repo,'deploy/compose.yaml'),'--env-file',join(dir,'env'),...args],{maxBuffer:64*1024*1024})

@@ -36,6 +36,9 @@ func TestSessionKeyConfigRules(t *testing.T) {
 	emptyFile := write("empty", " \n")
 	exact := strings.Repeat("k", auth.MinSessionKey)
 	otherLoginKey := strings.Repeat("l", auth.MinLoginStateKey)
+	const loginEnv, sameEnv = "GUILDHALL_TEST_SESSIONKEY_LOGIN", "GUILDHALL_TEST_SESSIONKEY_SAME_AS_SESSION"
+	t.Setenv(loginEnv, otherLoginKey)
+	t.Setenv(sameEnv, key) // 和工作階段金鑰相同的 login_state_key（公開網站只能用環境變數或檔案提供）
 
 	public := func(authBody string) string {
 		return publicYAML("https://wiki.example") + "auth: {issuer: 'https://login.example', client_secret_env: " + clientEnv + ", " + authBody + "}\n"
@@ -53,7 +56,7 @@ func TestSessionKeyConfigRules(t *testing.T) {
 		"公開網站，檔案":              public("session_key_file: '" + keyFile + "'"),
 		"本機開發的 postgres，寫在設定檔": local("postgres", "session_key: '"+exact+"'"),
 		"剛好最短長度":               local("postgres", "session_key: '"+exact+"'"),
-		"和 login_state_key 不同": public("session_key_env: " + sessionKeyEnv + ", login_state_key: '" + otherLoginKey + "'"),
+		"和 login_state_key 不同": public("session_key_env: " + sessionKeyEnv + ", login_state_key_env: " + loginEnv),
 		"memory 不寫金鑰":          local("memory", "client_secret: dev-only"),
 	} {
 		if _, err := ParseConfig([]byte(y)); err != nil {
@@ -62,12 +65,12 @@ func TestSessionKeyConfigRules(t *testing.T) {
 	}
 
 	for name, tc := range map[string]struct{ yaml, wantErr string }{
-		"postgres 沒寫金鑰":               {public("login_state_key: '" + otherLoginKey + "'"), "必須設工作階段金鑰"},
+		"postgres 沒寫金鑰":               {public("login_state_key_env: " + loginEnv), "必須設工作階段金鑰"},
 		"金鑰差一個位元組":                    {local("postgres", "session_key: '"+strings.Repeat("k", auth.MinSessionKey-1)+"'"), "太短"},
 		"環境變數裡的金鑰太短":                  {public("session_key_env: " + shortEnv), "太短"},
 		"公開網站把金鑰寫在設定檔":                {public("session_key: '" + exact + "'"), "session_key_env"},
-		"和 login_state_key 相同":        {local("postgres", "session_key: '"+exact+"', login_state_key: '"+exact+"'"), "login_state_key"},
-		"經由環境變數與 login_state_key 相同":  {public("session_key_env: " + sessionKeyEnv + ", login_state_key: '" + key + "'"), "login_state_key"},
+		"和 login_state_key 相同":        {local("postgres", "session_key: '"+exact+"', login_state_key: '"+exact+"'"), "不能和 auth.login_state_key 相同"},
+		"經由環境變數與 login_state_key 相同":  {public("session_key_env: " + sessionKeyEnv + ", login_state_key_env: " + sameEnv), "不能和 auth.login_state_key 相同"},
 		"兩種來源並用":                      {public("session_key_env: " + sessionKeyEnv + ", session_key_file: '" + keyFile + "'"), "只能設一個"},
 		"環境變數沒設":                      {public("session_key_env: " + unsetEnv), "沒有設"},
 		"檔案讀不到":                       {public("session_key_file: '/nonexistent/key'"), "session_key_file"},

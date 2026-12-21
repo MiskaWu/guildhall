@@ -42,7 +42,9 @@ services:
     volumes:
       - ${GUILDHALL_CONFIG:?GUILDHALL_CONFIG 必填：設定檔的路徑}:/etc/guildhall/config.yaml:ro
     secrets:
+      - db_password
       - session_key
+      - login_state_key
       - client_secret
     read_only: true # 映像只有執行檔與網頁，執行時不寫任何檔案
     cap_drop:
@@ -61,6 +63,8 @@ secrets:
     file: ${GUILDHALL_SECRETS_DIR:?GUILDHALL_SECRETS_DIR 必填：放金鑰檔的目錄}/db_password
   session_key:
     file: ${GUILDHALL_SECRETS_DIR}/session_key
+  login_state_key:
+    file: ${GUILDHALL_SECRETS_DIR}/login_state_key
   client_secret:
     file: ${GUILDHALL_SECRETS_DIR}/client_secret
 

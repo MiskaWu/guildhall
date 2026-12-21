@@ -10,7 +10,7 @@
 - 設定：`auth.claims_max_age` 不得超過 1 小時；公開網站的 `auth.redirect_url` 必須是 https 且和 `public_url` 同源；`name_claim` 要用使用者自己改不了的欄位（Casdoor 用預設的 `name`，不要用 `displayName`）。
 - 管理：`-revoke-subject <subject>` 立刻登出某個人（PostgreSQL 儲存）。
 - 資料庫：遷移 0007（工作階段的持有欄位）、0008（版本的三字組指紋，移除舊的 trigram 索引），都只新增、不破壞舊版。
-- 部署：容器映像（`deploy/Containerfile`，以非 root、唯讀執行），只從打了 tag 的 commit 建置（`node tools/image.mjs`）；`deploy/compose.yaml` 起 Guildhall 與 PostgreSQL（Guildhall 只綁 127.0.0.1，給同一台的反向代理）；`deploy/backup.sh` 每日匯出（備份目錄和資料庫在同一個檔案系統就拒絕）、`deploy/restore-drill.sh` 還原演練並比對筆數；伺服器多了 `-healthcheck` 給容器健康檢查用。上線前清單在 `deploy/README.md`。
+- 部署：容器映像（`deploy/Containerfile`，以非 root、唯讀執行），只從打了 tag 的 commit 建置（`node tools/image.mjs`）；`deploy/compose.yaml` 起 Guildhall 與 PostgreSQL（Guildhall 只綁 127.0.0.1，給同一台的反向代理）；`deploy/backup.sh` 每日匯出（備份目錄和資料庫在同一個檔案系統就拒絕）、`deploy/restore-drill.sh` 還原演練並比對筆數；伺服器多了 `-healthcheck` 給容器健康檢查用。上線前清單在 `deploy/README.md`。設定檔裡沒有秘密：資料庫密碼（新欄位 `database.password_file`／`password_env`，`database.url` 改成不帶密碼）與 `auth.login_state_key`（`_file`／`_env`）比照工作階段金鑰用檔案或環境變數提供，公開網站直接寫在設定檔（含寫在連線網址裡）會拒絕啟動。
 
 ## 0.1.0（2026-12-19）
 

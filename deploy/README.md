@@ -51,8 +51,8 @@
 
 ### 5. 金鑰檔、設定檔與變數
 
-- [ ] 建一個只有部署者進得去的目錄（例如 `/etc/guildhall/secrets`，`0700`），放三個檔案，內容各一行：`db_password`（資料庫密碼）、`session_key`（`openssl rand -base64 32`）、`client_secret`（Casdoor 給的）。
-- [ ] 從 [config.example.yaml](config.example.yaml) 複製成設定檔（例如 `/etc/guildhall/config.yaml`，`0600`），改 `public_url`、`database.url`（密碼要和 `db_password` 檔相同）、`admin_groups`、`groups`、`auth.issuer`、`auth.client_id`。多台時另加 `login_state_key`（看「必填設定」）。
+- [ ] 建一個只有部署者進得去的目錄（例如 `/etc/guildhall/secrets`，`0700`），放四個檔案，內容各一行（結尾的換行不算）：`db_password`（資料庫密碼，不要以空白開頭或結尾）、`session_key` 與 `login_state_key`（各自用 `openssl rand -base64 32` 產生，兩個值不能相同）、`client_secret`（Casdoor 給的）。
+- [ ] 從 [config.example.yaml](config.example.yaml) 複製成設定檔（例如 `/etc/guildhall/config.yaml`），改 `public_url`、`admin_groups`、`groups`、`auth.issuer`、`auth.client_id`。**設定檔裡沒有任何秘密**（密碼與金鑰都在上面四個檔案），權限 `0644` 即可，也可以放進版控；公開網站把它們直接寫進設定檔，伺服器會拒絕啟動。單台不需要 `login_state_key` 時，把範本裡那一行與 compose 的那個 secret 一起拿掉。
 - [ ] 從 [compose.env.example](compose.env.example) 複製成 `deploy/.env`（不進版控），填映像 tag、設定檔路徑、金鑰目錄。
 - [ ] 這幾份檔案另外保管一份（密碼管理器或公司的秘密庫），和資料庫備份分開放（見「備份」）。
 
@@ -124,6 +124,9 @@ node tools/image-smoke.mjs
 - **rootless podman**：容器內的 65532 對主機上的檔案來說是「其他人」。把金鑰目錄設成 `0700`（擁有者是跑 compose 的使用者），裡面的檔案設成 `0444`：目錄擋住主機上的其他人，個別掛進去的檔案容器讀得到。
 - **root 的 docker 或 podman**：`chown root:65532 secrets/*` 並 `chmod 0440 secrets/*`，目錄 `0700`。
 
+四個金鑰檔（`db_password`、`session_key`、`login_state_key`、`client_secret`）內容各一行，結尾的換行不算；`db_password` 由資料庫容器與 Guildhall 讀同一個檔案，所以兩邊一定一致。
+設定檔本身沒有秘密，不必比照辦理：權限 `0644`，容器讀得到即可。
+
 ## 必填設定
 
 設定檔從 [config.example.yaml](config.example.yaml) 改，掛到 `/etc/guildhall/config.yaml`（唯讀）。這份範本有測試守著：用伺服器自己的載入器驗它，伺服器拒絕的值寫不進去。
@@ -135,15 +138,16 @@ node tools/image-smoke.mjs
 | `auth.issuer`、`client_id` | 必須和身分提供者完全一致；公開網站的 issuer 必須 https。 |
 | `auth.client_secret_file`（或 `_env`） | 身分提供者的 client secret。公開網站不准寫在設定檔裡；也不准用 repo 裡公開的開發用值。compose 把它掛在 `/run/secrets/client_secret`。 |
 | `auth.session_key_file`（或 `_env`） | 工作階段金鑰：登入的工作階段存在資料庫，refresh token 用它加密後才存。至少 32 位元組，`openssl rand -base64 32` 產生；不能和 `login_state_key` 相同；公開網站不准寫在設定檔裡。 |
-| `auth.login_state_key` | 加密「等待完成的登入」。單台可以不設（啟動時隨機產生，重啟時進行中的登入作廢）；**開多台就必須設成每台一致的值**（至少 32 位元組、和 `session_key` 不同），否則登入從一台開始、回呼落在另一台時失敗。它目前只能寫在設定檔裡（沒有 `_env`／`_file`），所以設定檔要當秘密保管。 |
+| `auth.login_state_key_file`（或 `auth.login_state_key_env`） | 加密「等待完成的登入」。單台可以不設（啟動時隨機產生，重啟時進行中的登入作廢）；**開多台就必須設成每台一致的值**（至少 32 位元組、和 `session_key` 不同），否則登入從一台開始、回呼落在另一台時失敗。來源與 `session_key` 一樣三選一，公開網站不准直接寫在設定檔裡。 |
 | `admin_groups` | 屬於其中任一群組的人是管理者。管理群組專屬於管理，不要和內容群組共用。 |
 | `auth.groups_claim`、`groups` | 身分提供者放群組的 claim；`groups` 是群組的顯示名稱對照。 |
 | `auth.name_claim` | **要用使用者在身分提供者那邊自己改不了的欄位**，不寫就是 `name`。畫面上「由誰收錄」與頁首的人名取自這個欄位。Casdoor 的 `name` 是帳號、使用者改不了（實測 2.404.0，2026-12-21）；`displayName` 使用者能自改，有人會改成「某某（管理者）」冒充，不要用。換別家身分提供者前先確認同一件事。 |
 | `auth.claims_max_age` | 群組或停權的變動最遲多久生效，不超過 1 小時，沒寫是 10 分鐘。 |
-| `storage`、`database.url` | 公開網站只准 `postgres`。`database.url` 含資料庫密碼（要和 `db_password` 檔相同），目前也只能寫在設定檔裡。 |
+| `storage`、`database.url` | 公開網站只准 `postgres`。`database.url` 不帶密碼（`postgres://guildhall@db:5432/guildhall?sslmode=disable`）；公開網站的 URL 裡帶了密碼會被拒絕。 |
+| `database.password_file`（或 `database.password_env`） | 資料庫密碼：讀到後組進連線網址（特殊字元會正確跳脫）。三種來源只能設一個：`database.password`（直接寫，只給本機開發）、`password_env`（環境變數名稱）、`password_file`（檔案路徑，結尾的換行不算）；公開網站只准後兩種。`database.url` 要是 `postgres://使用者@主機/資料庫` 的形式。 |
 | `web_dir` | 映像裡前端的位置，寫 `/app/web`。 |
 
-資料庫密碼與 `login_state_key` 在設定檔裡，所以設定檔要當秘密保管：不進版控、權限只讓部署者讀。
+設定檔裡已經沒有秘密：資料庫密碼、工作階段金鑰、`login_state_key` 與 client secret 都在金鑰檔，公開網站把任何一個直接寫進設定檔（含寫在 `database.url` 裡），伺服器都會拒絕啟動。
 身分提供者暫時連不上時，使用者收到「請稍後再試」（503）而不是被登出；停權、撤銷與帳號被刪除才登出。多台部署與強制登出的指令見 [dev/README.md](dev/README.md) 的「多台部署與強制登出」。
 
 ## 反向代理

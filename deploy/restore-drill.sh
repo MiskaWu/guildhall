@@ -88,13 +88,15 @@ got="$(restored_counts)" || die "還原後查不到筆數（備份的內容不�
 chmod 755 "$WORK"
 head -c 32 /dev/urandom | base64 > "$WORK/session_key"
 head -c 18 /dev/urandom | base64 | tr -d '/+=' > "$WORK/client_secret"
+printf '%s\n' "$PGPASS" > "$WORK/db_password"
 cat > "$WORK/config.yaml" <<YAML
 listen: 0.0.0.0:8080
 public_url: http://127.0.0.1:8080
 web_dir: /app/web
 storage: postgres
 database:
-  url: postgres://postgres:$PGPASS@$DB:5432/postgres?sslmode=disable
+  url: postgres://postgres@$DB:5432/postgres?sslmode=disable
+  password_file: /run/secrets/db_password
 admin_groups: [drill/admins]
 branding: {name: 還原演練}
 auth:
@@ -104,9 +106,9 @@ auth:
   session_key_file: /run/secrets/session_key
   groups_claim: groups
 YAML
-chmod 644 "$WORK/config.yaml" "$WORK/session_key" "$WORK/client_secret" # 一次性的假值，容器裡的非 root 使用者要讀得到
+chmod 644 "$WORK/config.yaml" "$WORK/session_key" "$WORK/client_secret" "$WORK/db_password" # 一次性的假值，容器裡的非 root 使用者要讀得到
 "$ENGINE" run -d --rm --name "$APP" --network "$NET" -p 127.0.0.1::8080 \
-  -v "$WORK/config.yaml:/etc/guildhall/config.yaml:ro" -v "$WORK/session_key:/run/secrets/session_key:ro" -v "$WORK/client_secret:/run/secrets/client_secret:ro" \
+  -v "$WORK/config.yaml:/etc/guildhall/config.yaml:ro" -v "$WORK/session_key:/run/secrets/session_key:ro" -v "$WORK/client_secret:/run/secrets/client_secret:ro" -v "$WORK/db_password:/run/secrets/db_password:ro" \
   "$IMAGE" >/dev/null || die "起不了 Guildhall 容器（映像 $IMAGE）"
 port="$("$ENGINE" port "$APP" 8080/tcp | head -n1)"
 port="${port##*:}"

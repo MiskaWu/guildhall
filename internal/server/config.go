@@ -59,7 +59,13 @@ type GroupName struct {
 
 // Database 是 storage: postgres 時的連線設定。
 type Database struct {
-	URL string `yaml:"url"`
+	// URL 是連線網址（postgres://使用者@主機:埠/資料庫?sslmode=…）。密碼有三種提供方式、只能設一個：
+	// 寫在 URL 裡（只給本機開發）、password（直接寫，只給本機開發）、password_env（環境變數名稱）、password_file（檔案路徑，結尾的換行不算）。
+	// 用後面三種時 URL 不帶密碼，解析設定時把讀到的密碼組進 URL（特殊字元會正確跳脫）。公開網站只准 password_env 與 password_file。
+	URL          string `yaml:"url"`
+	Password     string `yaml:"password"`
+	PasswordEnv  string `yaml:"password_env"`
+	PasswordFile string `yaml:"password_file"`
 	// ConnectTimeout 是啟動時連上資料庫並完成遷移的時間上限（例如 30s）；超過就拒絕啟動。沒寫是 30 秒。
 	// 位址連不上或對方不回應時，沒有上限的話伺服器會一直卡住、什麼紀錄都沒有。
 	ConnectTimeout time.Duration `yaml:"connect_timeout"`
@@ -144,6 +150,9 @@ func ParseConfig(raw []byte) (Config, error) {
 	if err := c.checkStorage(local); err != nil {
 		return Config{}, err
 	}
+	if err := c.resolveDatabase(local); err != nil {
+		return Config{}, err
+	}
 	if c.Database.ConnectTimeout < 0 {
 		return Config{}, errors.New("database.connect_timeout 不能是負的")
 	}
@@ -222,9 +231,10 @@ func (c Config) checkStorage(local bool) error {
 }
 
 // resolveSource 把一個祕密值從三種來源（設定檔本身、環境變數、檔案）擇一讀出來。
-// field 是設定鍵的名稱（例如 client_secret），三種來源的鍵就是 field、field_env、field_file。
-// 回傳讀到的值，以及它是不是直接寫在設定檔裡；三個都沒設就回空字串。
-func resolveSource(field, inline, env, file string) (value string, wasInline bool, err error) {
+// section 與 field 是設定鍵的路徑（例如 auth 與 client_secret），三種來源的鍵就是 section.field、section.field_env、section.field_file。
+// 回傳讀到的值（結尾的換行與空白不算），以及它是不是直接寫在設定檔裡；三個都沒設就回空字串。
+func resolveSource(section, field, inline, env, file string) (value string, wasInline bool, err error) {
+	key := section + "." + field
 	n := 0
 	for _, set := range []bool{inline != "", env != "", file != ""} {
 		if set {
@@ -232,32 +242,88 @@ func resolveSource(field, inline, env, file string) (value string, wasInline boo
 		}
 	}
 	if n > 1 {
-		return "", false, fmt.Errorf("auth.%[1]s、%[1]s_env、%[1]s_file 只能設一個", field)
+		return "", false, fmt.Errorf("%[1]s、%[2]s_env、%[2]s_file 只能設一個", key, field)
 	}
 	switch {
 	case env != "":
 		v, ok := os.LookupEnv(env)
 		if !ok || strings.TrimSpace(v) == "" {
-			return "", false, fmt.Errorf("auth.%s_env 指的環境變數 %s 沒有設或是空的", field, env)
+			return "", false, fmt.Errorf("%s_env 指的環境變數 %s 沒有設或是空的", key, env)
 		}
 		return strings.TrimSpace(v), false, nil
 	case file != "":
 		raw, err := os.ReadFile(file)
 		if err != nil {
-			return "", false, fmt.Errorf("讀不到 auth.%s_file: %w", field, err)
+			return "", false, fmt.Errorf("讀不到 %s_file: %w", key, err)
 		}
 		if strings.TrimSpace(string(raw)) == "" {
-			return "", false, fmt.Errorf("auth.%s_file %s 是空的", field, file)
+			return "", false, fmt.Errorf("%s_file %s 是空的", key, file)
 		}
 		return strings.TrimSpace(string(raw)), false, nil
 	}
 	return inline, inline != "", nil
 }
 
+// dbURLHasPassword 判斷連線字串裡有沒有帶密碼：postgres:// 網址看使用者資訊與 password 參數，
+// 其他格式（鍵值式）看有沒有 password=。
+func dbURLHasPassword(raw string) bool {
+	if u, err := url.Parse(raw); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		if u.User != nil {
+			if _, ok := u.User.Password(); ok {
+				return true
+			}
+		}
+		return u.Query().Has("password")
+	}
+	return strings.Contains(strings.ToLower(raw), "password=")
+}
+
+// resolveDatabase 處理資料庫密碼：三種來源擇一，公開網站不准寫在設定檔（含寫在 database.url 裡），
+// 讀到的密碼組進 database.url。錯誤訊息不含連線網址（它可能帶密碼）。memory 不能設密碼（沒有資料庫可連）。
+func (c *Config) resolveDatabase(local bool) error {
+	d := &c.Database
+	written := d.Password != "" || d.PasswordEnv != "" || d.PasswordFile != ""
+	if c.Storage == StorageMemory {
+		if written {
+			return errors.New("storage 是 memory，卻設了資料庫密碼（database.password、password_env 或 password_file）：記憶體儲存沒有資料庫可連")
+		}
+		return nil
+	}
+	pw, inline, err := resolveSource("database", "password", d.Password, d.PasswordEnv, d.PasswordFile)
+	if err != nil {
+		return err
+	}
+	embedded := dbURLHasPassword(d.URL)
+	if !local {
+		if inline {
+			return errors.New("public_url 不是本機時，資料庫密碼不能寫在設定檔裡：改用 database.password_env 或 database.password_file")
+		}
+		if embedded {
+			return errors.New("public_url 不是本機時，database.url 裡不能帶密碼：拿掉它，改用 database.password_env 或 database.password_file")
+		}
+	}
+	if pw == "" {
+		return nil
+	}
+	if embedded {
+		return errors.New("資料庫密碼只能擇一：database.url 裡已經帶了密碼，又設了 database.password、password_env 或 password_file")
+	}
+	u, err := url.Parse(d.URL)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return errors.New("用 database.password、password_env 或 password_file 提供密碼時，database.url 必須是 postgres://使用者@主機/資料庫 這種網址")
+	}
+	if u.User == nil || u.User.Username() == "" {
+		return errors.New("database.url 要含使用者名稱（postgres://使用者@主機/資料庫），密碼才組得進去")
+	}
+	u.User = url.UserPassword(u.User.Username(), pw)
+	d.URL = u.String()
+	return nil
+}
+
 // resolveSecret 把 client secret 讀出來填進 Auth.ClientSecret。
 func (c *Config) resolveSecret() (inline bool, err error) {
 	a := &c.Auth
-	a.ClientSecret, inline, err = resolveSource("client_secret", a.ClientSecret, a.ClientSecretEnv, a.ClientSecretFile)
+	a.ClientSecret, inline, err = resolveSource("auth", "client_secret", a.ClientSecret, a.ClientSecretEnv, a.ClientSecretFile)
 	return inline, err
 }
 
@@ -275,7 +341,7 @@ func (c *Config) checkSessionKey(local bool) error {
 	if !written {
 		return errors.New("storage 是 postgres，必須設工作階段金鑰：auth.session_key_env（環境變數名稱）或 auth.session_key_file（檔案路徑），本機開發可直接寫 auth.session_key；請用隨機產生的值，例如 openssl rand -base64 32；多台伺服器共用同一個資料庫時，每台的金鑰要一致")
 	}
-	key, inline, err := resolveSource("session_key", a.SessionKey, a.SessionKeyEnv, a.SessionKeyFile)
+	key, inline, err := resolveSource("auth", "session_key", a.SessionKey, a.SessionKeyEnv, a.SessionKeyFile)
 	if err != nil {
 		return err
 	}
@@ -318,6 +384,15 @@ func (c *Config) checkAuth(local bool) error {
 	if err := c.Auth.CheckClaimsMaxAge(); err != nil {
 		return err
 	}
+	a := &c.Auth
+	loginKey, inlineLogin, err := resolveSource("auth", "login_state_key", a.LoginStateKey, a.LoginStateKeyEnv, a.LoginStateKeyFile)
+	if err != nil {
+		return err
+	}
+	if inlineLogin && !local {
+		return errors.New("public_url 不是本機時，login_state_key 不能寫在設定檔裡：改用 auth.login_state_key_env 或 auth.login_state_key_file")
+	}
+	a.LoginStateKey = loginKey
 	if err := c.Auth.CheckLoginStateKey(); err != nil {
 		return err
 	}

@@ -130,7 +130,8 @@ Casdoor 管理介面 <http://localhost:8000>：預設管理員 `built-in/admin`�
 - `public_url` 只能是 `https://主機` 或 `https://主機:非預設埠`：不能帶路徑、結尾斜線、查詢、帳密，也不能寫 `:443`；不是本機的網址不能用 http。
 - `storage` 不能是 `memory`（重啟資料全沒），要用 `postgres`。
 - `auth.issuer` 不是本機就必須是 https。
-- `auth.login_state_key` 有設的話至少 32 個位元組（例如 `openssl rand -base64 32`）；不設就每次啟動隨機產生。
+- `auth.login_state_key` 有設的話至少 32 個位元組（例如 `openssl rand -base64 32`）；不設就每次啟動隨機產生。來源和 `client_secret` 一樣有三種、只能設一個：`auth.login_state_key_env`、`auth.login_state_key_file`，或直接寫 `auth.login_state_key`（只有本機開發准）。
+- 資料庫密碼（`storage: postgres`）：`database.url` 寫成不帶密碼的 `postgres://使用者@主機/資料庫`，密碼用 `database.password_env`、`database.password_file` 提供，或直接寫 `database.password`（只有本機開發准）；三種只能設一個，讀到後組進連線網址。公開網站的 `database.url` 裡不能帶密碼；本機開發可以照舊寫在網址裡，但不能再同時設上面三種。
 - 工作階段金鑰（`storage: postgres` 時必填）：登入的工作階段存在資料庫裡，重啟後同一個 cookie 仍是登入狀態；refresh token 用這把金鑰加密後才存，金鑰不在資料庫裡。來源和 `client_secret` 一樣有三種、只能設一個：`auth.session_key_env`（環境變數名稱）、`auth.session_key_file`（檔案路徑，內容去掉頭尾空白），或直接寫 `auth.session_key`（只有本機開發准）。至少 32 個位元組（例如 `openssl rand -base64 32`），**不能和 `auth.login_state_key` 相同**（兩把金鑰各管各的）。`storage: memory` 時寫了就拒絕啟動，記憶體裡的工作階段用不到金鑰。**兩台伺服器共用同一個資料庫時，兩台的這把金鑰都要一致**，不然一台寫的工作階段另一台解不開，使用者會隨機被登出（紀錄會有一行「工作階段的 refresh token 解不開」）。換金鑰等於讓所有人重新登入，資料不受影響。兩台之間 `auth.login_state_key` 也建議設成一致，否則登入從一台開始、回呼落在另一台就會失敗。
 - `auth.name_claim`（畫面上「由誰收錄」、分享者預設值、頁首的人名都取自這個 claim）**要用使用者在身分提供者那邊自己改不了的欄位**，不寫就是 `name`。
   Casdoor 的 `name` 是帳號，使用者自己改不了：實測版本 2.404.0，2026-12-21，一般使用者改 `name` 得到 `Only admin can modify the Name.`，ID token 的 `name` 就是帳號（例如 `alice`）。

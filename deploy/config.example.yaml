@@ -2,15 +2,17 @@
 # 所有網址、群組與名稱都是範例，換成你們自己的；說明見 deploy/README.md。
 # 本檔有測試守著（internal/server/deploy_test.go）：缺必填項或寫了伺服器會拒絕的值，測試會紅。
 #
-# 這份檔案裡會有資料庫密碼（database.url），所以不要進版控、檔案權限用 0600 之類只讓部署者讀。
-# 工作階段金鑰與身分提供者的 client secret 不寫在這裡：用掛進容器的檔案（*_file，compose.yaml 掛在 /run/secrets/）交給伺服器。
+# 這份檔案裡沒有任何秘密：資料庫密碼、工作階段金鑰、login_state_key 與身分提供者的 client secret 都用掛進容器的檔案
+# （*_file，compose.yaml 掛在 /run/secrets/）交給伺服器，公開網站也不准把它們寫在這裡（寫了伺服器拒絕啟動）。
+# 所以這份檔案可以放進版控或設定管理，不必特別保管。
 
 listen: :8080 # 容器內聽所有網卡；對外由反向代理轉進來，不要把這個埠直接開到網路上
 public_url: https://guildhall.example.com # 使用者在瀏覽器看到的網址（https、不帶路徑）；改狀態請求的 Origin 必須等於它
 web_dir: /app/web # 映像裡前端的位置，照寫
 storage: postgres # 公開網站只准 postgres
 database:
-  url: postgres://guildhall:CHANGE-ME@db:5432/guildhall?sslmode=disable # db 是 compose 裡資料庫的服務名；密碼要和 db_password 檔相同。容器內部網路可用 disable；跨主機要 require 以上
+  url: postgres://guildhall@db:5432/guildhall?sslmode=disable # 不帶密碼；db 是 compose 裡資料庫的服務名。容器內部網路可用 disable；跨主機要 require 以上
+  password_file: /run/secrets/db_password # 資料庫密碼；和資料庫容器用的是同一個檔案（compose 的 db_password）。也可用 password_env 指定環境變數
 
 # 屬於其中任一群組的人是管理者（可以撤下文件）。管理群組專屬於管理，不要和內容群組共用。
 admin_groups: [example-org/guildhall-admins]
@@ -29,9 +31,9 @@ auth:
   client_id: guildhall
   client_secret_file: /run/secrets/client_secret # 公開網站不准把 secret 寫進這份檔案；用檔案（或 client_secret_env 指定環境變數）
   session_key_file: /run/secrets/session_key # 工作階段金鑰（至少 32 位元組，openssl rand -base64 32）；不能和 login_state_key 相同
+  login_state_key_file: /run/secrets/login_state_key # 加密「等待完成的登入」；至少 32 位元組、openssl rand -base64 32；開多台時每台要一致，單台可以不設（拿掉這行與檔案）
   groups_claim: groups # 身分提供者放群組的 claim
   # name_claim 不寫（預設 name）：要用使用者在身分提供者那邊自己改不了的欄位。Casdoor 的 name 是帳號，displayName 能自改，不要用。
   # redirect_url 不寫：由 public_url 推出 https://guildhall.example.com/auth/callback，要登記在身分提供者的應用程式裡。
-  # 多台伺服器共用同一個資料庫時，另加 login_state_key（至少 32 位元組、每台一致，和 session_key 不同），見 deploy/README.md。
   claims_max_age: 10m # 群組或停權的變動最遲多久生效；上限 1 小時
   session_ttl: 8h

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -36,8 +37,10 @@ func exampleConfig(t *testing.T, secretFiles map[string]string) (Config, error) 
 }
 
 var goodSecrets = map[string]string{
-	"client_secret": "example-client-secret-from-a-file",
-	"session_key":   "example-session-key-at-least-32-bytes-long-0123456789",
+	"client_secret":   "example-client-secret-from-a-file",
+	"session_key":     "example-session-key-at-least-32-bytes-long-0123456789",
+	"login_state_key": "example-login-state-key-at-least-32-bytes-long-abcdef",
+	"db_password":     "example-db-password:with/special?chars#x",
 }
 
 func TestDeployExampleConfigIsValid(t *testing.T) {
@@ -51,6 +54,15 @@ func TestDeployExampleConfigIsValid(t *testing.T) {
 	if !strings.Contains(cfg.Database.URL, "@db:5432/") {
 		t.Errorf("database.url 的主機要是 compose 裡資料庫的服務名 db：%q", cfg.Database.URL)
 	}
+	if pc, err := pgconn.ParseConfig(cfg.Database.URL); err != nil || pc.User != "guildhall" || pc.Password != goodSecrets["db_password"] {
+		t.Errorf("資料庫密碼要從 db_password 檔讀進連線網址：%v %+v", err, pc)
+	}
+	if cfg.Auth.LoginStateKey != goodSecrets["login_state_key"] || cfg.Auth.SessionKey != goodSecrets["session_key"] || cfg.Auth.ClientSecret != goodSecrets["client_secret"] {
+		t.Error("login_state_key、session_key 與 client_secret 都要從各自的檔案讀進來")
+	}
+	if _, local, err := publicOrigin(cfg.PublicURL); err != nil || local {
+		t.Errorf("範本要照公開網站的規則驗（public_url 不是本機）：%q %v", cfg.PublicURL, err)
+	}
 	if len(cfg.AdminGroups) == 0 {
 		t.Error("範本要示範 admin_groups")
 	}
@@ -60,14 +72,44 @@ func TestDeployExampleConfigIsValid(t *testing.T) {
 	if cfg.Auth.ClaimsMaxAge <= 0 || cfg.Auth.ClaimsMaxAge > time.Hour {
 		t.Errorf("claims_max_age 要明寫、且不超過 1 小時：%v", cfg.Auth.ClaimsMaxAge)
 	}
-	// 秘密不寫在範本裡：金鑰與 client secret 都用檔案。
-	raw, _ := os.ReadFile(deployPath("config.example.yaml"))
-	for _, forbidden := range []string{"\n  client_secret:", "\n  session_key:", "dev-only-client-secret"} {
-		if strings.Contains(string(raw), forbidden) {
-			t.Errorf("範本不該直接寫 %q", strings.TrimSpace(forbidden))
+	// 範本裡沒有任何秘密：四個值（資料庫密碼、工作階段金鑰、login_state_key、client secret）都只能用 _file 或 _env 指向掛進來的檔案。
+	raw, err := os.ReadFile(deployPath("config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generic map[string]any
+	if err := yaml.Unmarshal(raw, &generic); err != nil {
+		t.Fatal(err)
+	}
+	secretKeys := map[string]bool{"password": true, "client_secret": true, "session_key": true, "login_state_key": true}
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, child := range x {
+				if secretKeys[k] {
+					t.Errorf("範本不能直接寫秘密的值：%s.%s 要改成 %s_file（或 %s_env）", path, k, k, k)
+				}
+				walk(path+"."+k, child)
+			}
+		case string:
+			if dbURLHasPassword(x) {
+				t.Errorf("範本的 %s 帶了密碼：%q", path, x)
+			}
 		}
 	}
-	for _, mount := range []string{"/run/secrets/session_key", "/run/secrets/client_secret"} {
+	walk("", generic)
+	for name, value := range goodSecrets {
+		if strings.Contains(string(raw), value) {
+			t.Errorf("範本裡出現了 %s 檔的內容", name)
+		}
+	}
+	for _, forbidden := range []string{"dev-only-client-secret", "CHANGE-ME"} {
+		if strings.Contains(string(raw), forbidden) {
+			t.Errorf("範本不該有 %q（沒有要替換的秘密了）", forbidden)
+		}
+	}
+	for _, mount := range []string{"/run/secrets/db_password", "/run/secrets/session_key", "/run/secrets/login_state_key", "/run/secrets/client_secret"} {
 		if !strings.Contains(string(raw), mount) {
 			t.Errorf("範本要用 compose 掛進來的 %s", mount)
 		}
@@ -175,6 +217,23 @@ func TestComposeFileKeepsItsBoundaries(t *testing.T) {
 	for name, sec := range c.Secrets {
 		if !strings.Contains(sec.File, "GUILDHALL_SECRETS_DIR") {
 			t.Errorf("secret %s 要來自金鑰目錄的檔案：%q", name, sec.File)
+		}
+	}
+	// 範本指向的每個金鑰檔，Guildhall 服務都要掛：少掛一個，容器起來才發現讀不到檔案。
+	example, err := os.ReadFile(deployPath("config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounts := regexp.MustCompile(`/run/secrets/([a-z_]+)`).FindAllStringSubmatch(string(example), -1)
+	if len(mounts) != 4 {
+		t.Errorf("範本應指向 4 個金鑰檔，實際 %d 個", len(mounts))
+	}
+	for _, m := range mounts {
+		if !slices.Contains(app.Secrets, m[1]) {
+			t.Errorf("設定範本用到 /run/secrets/%s，Guildhall 服務沒有掛這個 secret", m[1])
+		}
+		if _, ok := c.Secrets[m[1]]; !ok {
+			t.Errorf("secret %s 沒有在 compose.yaml 頂層宣告", m[1])
 		}
 	}
 	if !slices.ContainsFunc(app.Volumes, func(v string) bool { return strings.HasSuffix(v, ":/etc/guildhall/config.yaml:ro") }) {
@@ -289,9 +348,16 @@ func TestDeployDocsCoverWhatOperatorsNeed(t *testing.T) {
 		"node tools/image.mjs", "node tools/image-smoke.mjs",
 		"compose.yaml", "backup.sh", "restore-drill.sh", "--allow-same-disk", "guildhall-backup.timer", "nginx.example.conf", // 部署與備份
 		"上線前清單", "備份硬碟", "/auth/callback", "整台主機", // 上線前清單與備份的限制
+		"database.password_file", "login_state_key_file", "login_state_key_env", "password_env", // 資料庫密碼與 login_state_key 的來源
 	} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("deploy/README.md 沒有提到 %q", want)
+		}
+	}
+	// 設定檔裡已經沒有秘密：文件不能再叫人把設定檔當秘密保管，也不能說這兩個值只能寫在設定檔。
+	for _, stale := range []string{"設定檔要當秘密保管", "只能寫在設定檔裡", "沒有 `_env`／`_file`"} {
+		if strings.Contains(doc, stale) {
+			t.Errorf("deploy/README.md 還有過時的說法 %q：資料庫密碼與 login_state_key 已經可以用檔案或環境變數提供", stale)
 		}
 	}
 	// 設定檔掛載位置：文件、Containerfile 的 CMD 與健康檢查要一致。

@@ -362,6 +362,21 @@ try{
     await stop(second)
     await stop(s)
 
+    // 密碼與金鑰都從檔案來：連線網址不帶密碼（database.password_file）、login_state_key 也用檔案，伺服器照常起來、能登入。
+    // 這是部署範本（deploy/config.example.yaml）的寫法；單元測試驗規則，這裡驗真的行程組得出能連上資料庫的網址。
+    {
+      const u=new URL(dsn),pwFile=join(work,'db_password'),loginKeyFile=join(work,'login_state_key')
+      writeFileSync(pwFile,decodeURIComponent(u.password)+'\n');writeFileSync(loginKeyFile,randomBytes(32).toString('base64')+'\n')
+      u.password=''
+      const viaFiles=await startServer(bin,'postgres-secret-files',{issuer:idpURL,storage:'postgres',
+        extra:`database: {url: ${JSON.stringify(u.toString())}, password_file: ${JSON.stringify(pwFile)}}\n`,
+        authExtra:`  login_state_key_file: ${JSON.stringify(loginKeyFile)}\n`})
+      assert.equal((await meOf(new Session(viaFiles.base))).status,401,'沒登入是 401（伺服器起來了，連得上資料庫）')
+      const fresh=new Session(viaFiles.base);await fresh.login('alice')
+      assert.equal((await meOf(fresh)).status,200,'用 login_state_key_file 完成登入')
+      await stop(viaFiles)
+    }
+
     // 重啟後資料還在：證明資料真的在資料庫裡，不是記憶體。
     s=await startServer(bin,'postgres-again',{issuer:idpURL,storage:'postgres',extra:config})
     const survivorAfter=new Session(s.base);survivorAfter.cookies=new Map(survivor.cookies)
@@ -494,6 +509,12 @@ try{
     await refuse('postgres-short-session-key',{storage:'postgres',key:'too-short',extra:db},/session_key 太短/)
     await refuse('postgres-session-key-is-login-state-key',{storage:'postgres',key:goodKey,authExtra:`  login_state_key: ${JSON.stringify(goodKey)}\n`,extra:db},/login_state_key/)
     await refuse('memory-with-session-key',{key:goodKey},/storage 是 memory，卻設了工作階段金鑰/)
+    // 資料庫密碼與 login_state_key 的來源：只能設一個、檔案讀不到都拒絕（公開網站不准寫在設定檔的規則，單元測試驗過）。
+    const pwFile=join(work,'refuse_db_password');writeFileSync(pwFile,'x\n')
+    await refuse('database-password-twice',{storage:'postgres',extra:`database: {url: "postgres://u:pw@127.0.0.1:1/db", password_file: ${JSON.stringify(pwFile)}}\n`},/只能擇一/)
+    await refuse('database-password-file-missing',{storage:'postgres',extra:`database: {url: "postgres://u@127.0.0.1:1/db", password_file: ${JSON.stringify(join(work,'none'))}}\n`},/database\.password_file/)
+    await refuse('login-state-key-two-sources',{storage:'postgres',key:goodKey,authExtra:`  login_state_key: ${JSON.stringify(goodKey+'x')}\n  login_state_key_file: ${JSON.stringify(pwFile)}\n`,extra:db},/只能設一個/)
+    await refuse('login-state-key-env-unset',{storage:'postgres',key:goodKey,authExtra:'  login_state_key_env: GUILDHALL_NO_SUCH_VARIABLE\n',extra:db},/login_state_key_env/)
     // 資料庫連得上、卻永遠不回應：要在 connect_timeout 內以非 0 結束，並說「連不上」，不能卡住。
     const silent=createServer(()=>{});silent.on('connection',c=>c.on('error',()=>{}))
     await new Promise(r=>silent.listen(0,'127.0.0.1',r))

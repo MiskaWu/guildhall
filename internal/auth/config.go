@@ -39,7 +39,11 @@ type Config struct {
 	ClaimsMaxAge time.Duration `yaml:"claims_max_age"`
 	// LoginStateKey 用來加密「等待完成的登入」cookie。沒設就在啟動時隨機產生
 	// （重啟時進行中的登入會作廢；多個實例要共用同一個值）。設了就至少要 MinLoginStateKey 個位元組。
-	LoginStateKey string `yaml:"login_state_key"`
+	// 來源有三種、只能設一個：login_state_key（直接寫，只給本機開發）、login_state_key_env（環境變數名稱）、
+	// login_state_key_file（檔案路徑，結尾的換行不算）。server 解析設定時把讀到的值填進 LoginStateKey。
+	LoginStateKey     string `yaml:"login_state_key"`
+	LoginStateKeyEnv  string `yaml:"login_state_key_env"`
+	LoginStateKeyFile string `yaml:"login_state_key_file"`
 
 	// SessionKey 是資料庫版工作階段用來加密 refresh token 的金鑰；storage 是 postgres 時必填，是 memory 時不能寫。
 	// 與 client secret 一樣有三種來源（設定檔本身、環境變數、檔案），只能擇一，公開網站不准寫在設定檔裡；

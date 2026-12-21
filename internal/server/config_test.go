@@ -26,6 +26,8 @@ func TestConfigRejectsUnsafeSettings(t *testing.T) {
 			t.Fatalf("對照組「%s」應通過: %v", name, err)
 		}
 	}
+	t.Setenv("GUILDHALL_TEST_LOGIN_KEY_SHORT", "a")
+	t.Setenv("GUILDHALL_TEST_LOGIN_KEY_ALMOST", strings.Repeat("k", auth.MinLoginStateKey-1))
 	publicAuth := func(auth string) string { return publicYAML("https://wiki.example") + "auth: {" + auth + "}\n" }
 	okAuth := "issuer: 'https://login.example', client_secret_env: " + goodSecretEnv + ", session_key_env: " + sessionKeyEnv
 	secretFile := filepath.Join(t.TempDir(), "secret")
@@ -57,8 +59,8 @@ func TestConfigRejectsUnsafeSettings(t *testing.T) {
 		"issuer 不是 http(s) 網址": {localYAML("http://localhost:8080") + "auth: {issuer: 'ftp://localhost'}\n", "issuer"},
 		"本機網站接公開的 http issuer": {localYAML("http://localhost:8080") + "auth: {issuer: 'http://login.example'}\n", "https"},
 		// login_state_key
-		"login_state_key 太短":     {publicAuth(okAuth + ", login_state_key: a"), "login_state_key"},
-		"login_state_key 差一個位元組": {publicAuth(okAuth + ", login_state_key: '" + strings.Repeat("k", auth.MinLoginStateKey-1) + "'"), "login_state_key"},
+		"login_state_key 太短":     {publicAuth(okAuth + ", login_state_key_env: GUILDHALL_TEST_LOGIN_KEY_SHORT"), "太短"},
+		"login_state_key 差一個位元組": {publicAuth(okAuth + ", login_state_key_env: GUILDHALL_TEST_LOGIN_KEY_ALMOST"), "太短"},
 		// client secret
 		"公開網站把 secret 寫在設定檔":       {publicAuth("issuer: 'https://login.example', client_secret: 'some-real-looking-secret'"), "client_secret_env"},
 		"公開網站用 repo 公開的開發用 secret": {publicAuth("issuer: 'https://login.example', client_secret_env: DEV_SECRET_ENV"), "公開的開發用"},
