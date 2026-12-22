@@ -17,6 +17,9 @@ import (
 const MaxBytes = 8 << 20
 const maxExpanded = 24 << 20
 
+// ErrUnsupported: Extract does not read this kind of file.
+var ErrUnsupported = errors.New("unsupported type")
+
 var supportedPart = regexp.MustCompile("^(ppt/slides/slide[0-9]+|xl/(worksheets/sheet[0-9]+|sharedStrings))\\.xml$")
 
 // Extract is for explicitly granted local fixtures only. Hidden sheets and
@@ -78,7 +81,7 @@ func Extract(name string, raw []byte) (Version, error) {
 		}
 		v.Text = b.String()
 	default:
-		return Version{}, fmt.Errorf("unsupported type %s", ext)
+		return Version{}, fmt.Errorf("%w %s", ErrUnsupported, ext)
 	}
 	return v, nil
 }
