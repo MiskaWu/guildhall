@@ -34,6 +34,7 @@ type env struct {
 	clock *fakeClock
 	cfg   auth.Config
 	opts  []auth.Option
+	wrap  func(auth.SessionStore) auth.SessionStore // 測試要攔截儲存時用；沒給就直接用 store
 }
 
 // fakeClock 讓測試把時間往前撥，不必真的等十分鐘。
@@ -86,7 +87,11 @@ func (e *env) mount(t *testing.T) {
 	if cfg.RedirectURL == "" {
 		cfg.RedirectURL = e.app.URL + "/auth/callback"
 	}
-	svc, err := auth.New(cfg, e.store, append([]auth.Option{auth.WithClock(e.clock.Now)}, e.opts...)...)
+	var store auth.SessionStore = e.store
+	if e.wrap != nil {
+		store = e.wrap(store)
+	}
+	svc, err := auth.New(cfg, store, append([]auth.Option{auth.WithClock(e.clock.Now)}, e.opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1072,27 +1077,93 @@ func TestTemporaryFailureDoesNotResurrectRevokedSession(t *testing.T) {
 	}
 }
 
-// 持有者掛了（持有的期限沒到、也沒人完成）：等待的請求最多等到上限，然後請對方稍後再試；持有到期後下一個請求就接得上。
-func TestWaiterGivesUpAtTheLimitAndNextRequestTakesOver(t *testing.T) {
+// 持有者還沒消息（持有的期限沒到、也沒人完成）：等待的請求等到上限就請對方稍後再試，不自己去問提供者。
+// 持有的期限要遠比等待上限長：兩個一樣長時，等待的人會不會在最後一刻接手看運氣（2026-12-22 在 GitHub Actions 上因此紅過）。
+func TestWaiterGivesUpAtTheLimit(t *testing.T) {
 	e := newEnv(t, nil, auth.WithReconfirmWait(400*time.Millisecond))
 	c, cookie := e.loginAs(t, alice())
 	e.clock.Advance(11 * time.Minute)
-	// 另一台拿了持有，然後再也沒有消息。
-	if ok, err := e.store.Claim(context.Background(), cookie.Value, time.Now().Add(400*time.Millisecond)); !ok || err != nil {
+	if ok, err := e.store.Claim(context.Background(), cookie.Value, time.Now().Add(time.Hour)); !ok || err != nil {
 		t.Fatalf("測試前置：拿持有 %v %v", ok, err)
 	}
 	start := time.Now()
 	if _, st := e.whoami(t, c); st != http.StatusServiceUnavailable {
 		t.Fatalf("等不到持有者：應回 503，實際 %d", st)
 	}
-	if d := time.Since(start); d < 300*time.Millisecond || d > 3*time.Second {
+	if d := time.Since(start); d < 300*time.Millisecond || d > 5*time.Second {
 		t.Fatalf("應等到上限（約 400ms）才放棄，實際 %v", d)
 	}
 	if e.idp.RefreshCalls() != 0 {
 		t.Fatal("沒拿到持有的不能自己去問提供者")
 	}
-	if _, st := e.whoami(t, c); st != http.StatusOK {
-		t.Fatalf("持有到期後下一個請求應接手並成功，實際 %d", st)
+}
+
+// 持有者掛了：持有到期後，下一個請求就接得上。
+func TestNextRequestTakesOverAnExpiredHold(t *testing.T) {
+	e := newEnv(t, nil)
+	c, cookie := e.loginAs(t, alice())
+	e.clock.Advance(11 * time.Minute)
+	until := time.Now().Add(20 * time.Millisecond)
+	if ok, err := e.store.Claim(context.Background(), cookie.Value, until); !ok || err != nil {
+		t.Fatalf("測試前置：拿持有 %v %v", ok, err)
+	}
+	time.Sleep(time.Until(until) + 10*time.Millisecond)
+	if _, st := e.whoami(t, c); st != http.StatusOK || e.idp.RefreshCalls() != 1 {
+		t.Fatalf("持有到期後下一個請求應接手並成功，實際 %d（refresh %d 次）", st, e.idp.RefreshCalls())
+	}
+}
+
+// lateHold 模擬別台持有著：前 deny 次都拿不到，之後才拿得到，並記下最後一次的期限。
+type lateHold struct {
+	auth.SessionStore
+	deny       int
+	lastDenied time.Time
+	until      time.Time
+}
+
+func (l *lateHold) Claim(ctx context.Context, id string, until time.Time) (bool, error) {
+	if l.deny > 0 {
+		l.deny--
+		l.lastDenied = time.Now()
+		return false, nil
+	}
+	l.until = until
+	return l.SessionStore.Claim(ctx, id, until)
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// 等了一陣子才接手的請求，問提供者的時間要從接手那一刻重新算，不能只剩等待剩下的零頭：
+// 提供者可能已經換發新的 refresh token、舊的作廢，而我們沒等到回應，下一次確認就被拒、把人登出。
+// 比的是期限本身，不靠真的跑得多快。
+func TestLateTakeoverGetsTheFullTimeToAskTheProvider(t *testing.T) {
+	const wait = 5 * time.Second
+	var asked time.Time
+	hold := &lateHold{deny: 3}
+	base := newEnv(t, nil, auth.WithReconfirmWait(wait), auth.WithHTTPClient(&http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost {
+			asked, _ = r.Context().Deadline()
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}))
+	e := *base
+	e.wrap = func(s auth.SessionStore) auth.SessionStore { hold.SessionStore = s; return hold }
+	e.mount(t)
+	c, _ := e.loginAs(t, alice())
+	e.clock.Advance(11 * time.Minute)
+	if _, st := e.whoami(t, c); st != http.StatusOK || e.idp.RefreshCalls() != 1 {
+		t.Fatalf("接手後應確認成功，實際 %d（refresh %d 次）", st, e.idp.RefreshCalls())
+	}
+	if hold.deny != 0 || hold.lastDenied.IsZero() {
+		t.Fatal("測試前置：這個請求應該先等過別台")
+	}
+	if full := hold.lastDenied.Add(wait); asked.Before(full) {
+		t.Fatalf("接手後問提供者的時間少了 %v，應有完整的 %v", full.Sub(asked), wait)
+	}
+	if asked.After(hold.until) {
+		t.Fatalf("問提供者的期限不能超過持有的期限（超過 %v），不然別台會同時去問", asked.Sub(hold.until))
 	}
 }
 

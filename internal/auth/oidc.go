@@ -29,7 +29,7 @@ type Service struct {
 	login  *sealer
 	flight flights
 
-	reconfirmWait time.Duration // 重新確認身分最久等多久（也是持有的期限）
+	reconfirmWait time.Duration // 等別台重新確認最久等多久；拿到持有後問提供者的時間與持有的期限也是這麼長
 	pollEvery     time.Duration // 沒拿到持有的請求多久看一次別人完成了沒
 
 	mu       sync.Mutex // 保護下面兩個欄位；探索（discovery）失敗時下次再試
@@ -46,7 +46,8 @@ func WithHTTPClient(c *http.Client) Option { return func(s *Service) { s.client 
 // WithLogger 指定紀錄器。
 func WithLogger(l *slog.Logger) Option { return func(s *Service) { s.logger = l } }
 
-// WithReconfirmWait 指定重新確認身分最久等多久（預設 10 秒），也是向提供者要的時間上限與多台之間持有的期限。
+// WithReconfirmWait 指定重新確認身分時，等別台最久等多久（預設 10 秒）；拿到持有的那台問提供者的時間上限與持有的期限也是這麼長，
+// 從拿到的那一刻算起，所以等過別台才接手的請求最久是兩倍。
 func WithReconfirmWait(d time.Duration) Option { return func(s *Service) { s.reconfirmWait = d } }
 
 // WithClock 指定時鐘（測試用），工作階段的過期與 claims 重新確認都看它。
@@ -300,11 +301,12 @@ func (s *Service) storeCtx(ctx context.Context) (context.Context, context.Cancel
 //   - 重讀工作階段，別人剛確認過就直接用。
 //   - 否則 Claim 到「現在＋等待上限」：拿到的去問提供者；沒拿到的輪詢，看到別人確認完就用新的，工作階段消失就是沒登入，
 //     等滿上限還沒結果就當暫時失敗（持有者掛了時，持有到期後下一個請求就接得上）。
+//   - 等過才接手的，問提供者的時間從接手那一刻重新算，和持有的期限是同一個時間點。不能只用等待剩下的零頭：
+//     提供者可能已經換發新的 token、我們卻沒等到回應，下一次確認就被拒、把人登出。
 func (s *Service) reconfirm(ctx context.Context, id string) confirmed {
 	// 不跟著觸發的那個請求一起被取消；它斷線不該害同時在等的其他請求失敗。
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.reconfirmWait)
 	defer cancel()
-	hold := time.Now().Add(s.reconfirmWait) // 持有的期限用儲存的時鐘比，所以是真實時間，不是 WithClock 的假時間
 	for {
 		sess, ok, err := s.store.Get(ctx, id)
 		switch {
@@ -316,13 +318,16 @@ func (s *Service) reconfirm(ctx context.Context, id string) confirmed {
 		case s.fresh(sess):
 			return confirmed{sess, sessionOK}
 		}
-		won, err := s.store.Claim(ctx, id, hold)
+		until := time.Now().Add(s.reconfirmWait) // 持有的期限用儲存的時鐘比，所以是真實時間，不是 WithClock 的假時間
+		won, err := s.store.Claim(ctx, id, until)
 		if err != nil {
 			s.logger.Error("重新確認身分時取得持有失敗", "err", err)
 			return confirmed{state: sessionUnavailable}
 		}
 		if won {
-			return s.askProvider(ctx, id)
+			ask, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
+			defer cancel()
+			return s.askProvider(ask, id)
 		}
 		select {
 		case <-ctx.Done():
