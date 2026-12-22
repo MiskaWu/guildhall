@@ -37,7 +37,7 @@
 ### 3. Casdoor 要登記什麼
 
 - [ ] 在 Casdoor 為 Guildhall 建一個應用程式，**回呼網址（Redirect URLs）**登記 `https://<public_url 的主機>/auth/callback`（例如 `https://guildhall.example.invalid/auth/callback`）。要和 `public_url` 同源、https，一個字都不能差。
-- [ ] 應用程式的授權類型要有 `authorization_code` 與 `refresh_token`（沒有 refresh token，伺服器每次登入都會拒絕，因為它要靠 refresh token 定期重新確認群組與停權）。Token 格式用 JWT。
+- [ ] 應用程式的授權類型要有 `authorization_code` 與 `refresh_token`（沒有 refresh token，伺服器每次登入都會拒絕，因為它要靠 refresh token 定期重新確認群組與停權；Casdoor 3.128 沒勾 `refresh_token` 也照發，登入會成功，過了 `claims_max_age`（預設 10 分鐘）才被登出）。Token 格式用 JWT。
 - [ ] 記下 client id 與 client secret：client id 寫進設定檔，client secret 放金鑰檔 `client_secret`。
 - [ ] ID token 要帶 `groups`（群組 ID 的陣列，格式與設定檔 `admin_groups`、`groups` 的 ID 完全一致）與 `name`（帳號）。**`auth.name_claim` 不要設成 `displayName`**（使用者能自己改，會被拿來冒充）。
 - [ ] 建好之後用一個測試帳號確認 ID token 的內容（群組、`name`）。
