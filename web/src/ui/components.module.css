@@ -8,6 +8,7 @@
 .inline { width: auto; flex: 0 1 auto; }
 .label { font-size: .85rem; color: var(--color-muted); font-weight: 600; }
 .input, .trigger { font: inherit; min-height: var(--control-height); padding: 0 12px; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface); color: inherit; width: 100%; text-align: left; }
+.area { padding: 10px 12px; line-height: 1.6; resize: vertical; overflow-wrap: anywhere; }
 .trigger { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .input[data-invalid], .trigger[data-invalid] { border-color: var(--color-danger); }
 .hint { font-size: .8rem; color: var(--color-muted); }

@@ -32,7 +32,7 @@
 |---|---|
 | M1 | 規則改對（分享釘住版本、群組可見、狀態分開），出畫面設計稿 |
 | M2 | 網頁版：登入、群組權限、收錄頁、搜尋與閱讀、固定版本連結、品牌設定、PostgreSQL |
-| M3 | Discord 右鍵收錄附件；先在測試伺服器，再進組織試用。之後接著做訊息裡的 Google 文件連結（原本排在 M5；同事兩種都會用，2026-12-23） |
+| M3 | Discord 右鍵收錄附件；先在測試伺服器，再進組織試用。Google 文件的連結（原本排在 M5）負責人 2026-12-23 改成最優先，先在網頁上貼連結收，之後 Discord 訊息裡的連結沿用同一套 |
 | M4 | NAS 白名單、簡報與試算表預覽、分割閱讀 |
 | M5 | 物件儲存、Google 資料夾的明確授權同步、備份還原演練 |
 
@@ -43,8 +43,12 @@
 - 部署（負責人 2026-12-21 拍板走公司平台，取代同日先定的 compose）：公司主機上的 k3s 由 ArgoCD 讀部署宣告的 repo 部署，資料庫用平台共用的 PostgreSQL（平台每晚匯出到備份硬碟），秘密放平台的秘密庫、以檔案掛進容器；登入不給 client secret，以 PKCE 公開用戶端登入（公司的身分提供者規定應用程式的 secret 不離開它的主機）。部署宣告與平台設定不在這個 repo。原始碼正本在 GitHub（跑驗收），公司 GitLab 放一份鏡像，本機推一次同時送兩邊；GitLab 只在推上版本 tag 時建映像並推到該專案的映像庫（`.gitlab-ci.yml`，參數與 `tools/image.mjs` 相同，`tools/checks/gitlab-ci.mjs` 比對），部署宣告寫這個映像的 digest。`deploy/` 裡的 compose、每日備份與還原演練是沒有平台時的通用做法（podman 驗過），公司不用；本機建映像用 `node tools/image.mjs`，冒煙測試 `node tools/image-smoke.mjs` 約 2 分鐘，不在驗收主程式裡。
 - 公司平台已上線（2026-12-22）：開通做完（權杖、秘密、資料庫、身分提供者、管理者群組、監控；步驟與指令不在這個 repo），`/healthz` 回 v0.2.1，負責人在正式網址登入，隔 11 分鐘再操作仍在登入。開通時發現身分提供者的範本沒允許 refresh token，照原樣上線會在約 10 分鐘後把人登出；上線前已改（需求寫在 `deploy/README.md`）。
 - 之後再排：管理者撤下要手打編號、自己又看不到文件；等試用有人真的要撤時再改入口。
+- 貼連結收錄做好了（2026-12-23）：網頁一次貼多個 Google 連結，伺服器不登入去抓內容。規則在 `internal/gdocs/doc.go`，接口是 `POST /api/captures/link`，一次一個連結，收不了的原因是契約的 `LinkReason`。在本機對真的 Google 公開範例驗過（文件、試算表、簡報、有圖的文件；第二次貼不增版）。
+  - 只收「知道連結就能看」的；要登入的文件之後要做的話，得先定由誰授權伺服器去讀。
+  - 還沒驗的：真的「要登入」與「關閉下載」的文件 Google 怎麼回（程式把登入頁、401、403、404 都當成沒開放）；一份文件有好幾個分頁時匯出是不是全部；公司平台連不連得到 Google。
+  - 之後才做：Discord 訊息裡的連結（`internal/discord` 現在只列出來，請人到網頁貼）；文件頁一鍵重新抓取。
 - M3 進行中（2026-12-23）：從設定檔開啟、連上 Discord、按右鍵、連結帳號到網頁上查得到，對著假的 Discord 與假登入服務整條走通（`cmd/server/discord_test.go`）；還沒接過真的 Discord，公司的站也還沒開。設定檔沒有 `discord` 這一段時不連、連結的路由回 404。
-  - 收錄規則在 `internal/discord/doc.go`：只收設定列出的頻道、每個頻道對一個群組，私人討論串與轉傳的訊息拒絕，權限直接沿用網頁上傳的規則，同一則訊息收第二次回原來那份。Google 連結只認出來，還不抓。
+  - 收錄規則在 `internal/discord/doc.go`：只收設定列出的頻道、每個頻道對一個群組，私人討論串與轉傳的訊息拒絕，權限直接沿用網頁上傳的規則，同一則訊息收第二次回原來那份。Google 連結只認出來，請人到網頁的收錄頁貼。
   - 用誰的身分收錄：按右鍵的本人（負責人 2026-12-23 拍板）。第一次按會拿到一個連結帳號的按鈕，在網頁登入一次；之後每次收錄前都向身分提供者確認身分與群組，確認不了就什麼都不收。規則在 `internal/auth/link.go` 開頭，`port.go` 也寫明機器人只能走 `Upload`。連結另存一份授權（遷移 0009 的 `auth_links`），和網頁的工作階段互不影響（在本機的 Casdoor 3.128 與 4.22 上，同一個人的兩份授權輪流換新三輪，沒有互相作廢）；`-revoke-subject` 兩種一起刪。
   - 已知取捨：把自己的連結按鈕傳給別人、對方又按了確認，自己的 Discord 帳號就會連到對方名下。技術上擋不掉（和騙人按授權相同），所以確認頁寫明是哪個 Discord 帳號，每次收錄的回覆也寫記在誰名下。
   - 連線：伺服器往外連 Gateway（網站在內網，Discord 連不進來），套件用 `disgo`（2026-12-23 查，三個 Go 套件裡唯一仍持續發版的）。行為規格在 `internal/discord/gateway/gateway.go` 開頭：網頁不等 Discord、斷線自己接回去、權杖錯誤就停下來說清楚、先回「處理中」被收下才動手、權杖與訊息內容不進紀錄。
@@ -63,7 +67,7 @@
 | 負責人：規格、預期模型、介面、API 契約、CI、驗收主程式、整合 | `docs/`、`api/`、`internal/knowledge/port.go`、`internal/knowledge/knowledgetest/`、`internal/auth/sessiontest/`、`.github/`、`tools/verify.mjs` |
 | 後端骨架與登入 | `cmd/server/`、`cmd/devidp/`、`internal/server/`、`internal/auth/`、`deploy/dev/`、`tools/checks/server.mjs`、`tools/checks/serverdb/` |
 | 前端骨架 | `web/`、`tools/checks/web.mjs` |
-| Discord 收錄的規則與連線 | `internal/discord/` |
+| Discord 收錄的規則與連線、Google 文件的抓取 | `internal/discord/`、`internal/gdocs/` |
 | 領域實作（M1 期間也負責命令列與突變檢查） | `internal/knowledge/`（不含 `port.go` 與 `knowledgetest/`）、根目錄 `main.go` 與 `main_test.go`、`tools/mutation.mjs` |
 | 儲存層 | `internal/store/`、`migrations/`、`tools/checks/store.mjs` |
 

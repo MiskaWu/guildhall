@@ -156,6 +156,10 @@ node tools/image-smoke.mjs
 設定檔裡已經沒有秘密：資料庫密碼、工作階段金鑰、`login_state_key` 與 client secret 都在金鑰檔，公開網站把任何一個直接寫進設定檔（含寫在 `database.url` 裡），伺服器都會拒絕啟動。
 身分提供者暫時連不上時，使用者收到「請稍後再試」（503）而不是被登出；停權、撤銷與帳號被刪除才登出。多台部署與強制登出的指令見 [dev/README.md](dev/README.md) 的「多台部署與強制登出」。
 
+## 從連結收錄 Google 文件
+
+收錄頁可以貼 Google 文件的連結，伺服器自己去抓內容，不用設定。伺服器要能往外連 `docs.google.com`、`drive.usercontent.google.com` 與 `*.googleusercontent.com`（都是 443）；連不到時同事會看到「Google 暫時沒有回應」，其他功能照常。伺服器不登入 Google，只抓得到「知道連結的人就能看」的文件；規則在 `internal/gdocs/doc.go`。
+
 ## 從 Discord 收錄（選用）
 
 開啟後，同事對訊息按右鍵 →「應用程式」→「收錄」，訊息裡的檔案就以他本人的身分收進 Guildhall。伺服器自己往外連 `gateway.discord.gg` 與 `discord.com`，並從 `cdn.discordapp.com`、`media.discordapp.net` 下載附件（都是 443）；Discord 不需要連得進來。連線的規則在 `internal/discord/gateway`，收錄的規則在 `internal/discord`。

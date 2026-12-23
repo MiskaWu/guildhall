@@ -3,7 +3,6 @@ package discord
 import (
 	"errors"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -84,34 +83,4 @@ func clip(s string) string {
 		return string(r[:maxField])
 	}
 	return s
-}
-
-// GoogleLink 是訊息裡的一個 Google 文件。
-type GoogleLink struct {
-	Kind string // document、spreadsheets、presentation，或 file（雲端硬碟裡的檔案）
-	ID   string
-}
-
-var (
-	googleDoc  = regexp.MustCompile(`https://docs\.google\.com/(document|spreadsheets|presentation)/(?:u/\d+/)?d/([A-Za-z0-9_-]{20,})`)
-	googleFile = regexp.MustCompile(`https://drive\.google\.com/(?:file/(?:u/\d+/)?d/|open\?id=)([A-Za-z0-9_-]{20,})`)
-)
-
-// googleLinks 依種類列出訊息裡的 Google 文件，同一份只列一次。資料夾與「發佈到網路」的網址不算文件。
-func googleLinks(content string) []GoogleLink {
-	var out []GoogleLink
-	seen := map[string]bool{}
-	add := func(kind, id string) {
-		if !seen[id] {
-			seen[id] = true
-			out = append(out, GoogleLink{kind, id})
-		}
-	}
-	for _, m := range googleDoc.FindAllStringSubmatch(content, -1) {
-		add(m[1], m[2])
-	}
-	for _, m := range googleFile.FindAllStringSubmatch(content, -1) {
-		add("file", m[1])
-	}
-	return out
 }

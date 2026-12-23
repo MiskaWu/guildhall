@@ -122,6 +122,7 @@ func serve(ctx context.Context, cfg server.Config, logger *slog.Logger, out outs
 	}
 	v := buildVersion()
 	app := server.New(cfg, authSvc, storage.Library, v, logger)
+	app.FetchGoogle(out.google)
 	if cfg.Discord != nil {
 		// 比資料庫先停：進行中的收錄還要寫資料庫。
 		defer startDiscord(ctx, cfg.Discord, app, authSvc, storage.Library, logger, out)()

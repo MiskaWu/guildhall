@@ -112,7 +112,7 @@ func validateUpload(v Viewer, u Upload) (capturing, error) {
 }
 
 func validateQuery(q Query) error {
-	if err := cleanText(q.Terms, q.Source, q.Channel, q.SharedBy, q.From, q.To); err != nil {
+	if err := cleanText(q.Terms, q.Source, q.Channel, q.SharedBy, q.URL, q.From, q.To); err != nil {
 		return err
 	}
 	if q.Source != "" && !slices.ContainsFunc(sources, func(o string) bool { return strings.EqualFold(o, q.Source) }) {
@@ -404,6 +404,7 @@ func filtered(s Sharing, q Query) bool {
 	return (q.Source == "" || strings.EqualFold(q.Source, s.Source)) &&
 		(q.Channel == "" || strings.EqualFold(q.Channel, s.Channel)) &&
 		(q.SharedBy == "" || strings.EqualFold(q.SharedBy, s.SharedBy)) &&
+		(q.URL == "" || q.URL == s.URL) &&
 		(q.From == "" || s.SharedOn >= q.From) && (q.To == "" || s.SharedOn <= q.To)
 }
 

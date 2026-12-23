@@ -49,3 +49,9 @@ export async function dropFileOnto(page: Page, selector: string, filePath: strin
 export async function openAccountMenu(page: Page) {
   await page.getByLabel(/^帳號選單/).click()
 }
+
+/** 收錄頁先顯示貼連結；要上傳檔案的測試從這裡開始。 */
+export async function openUpload(page: Page): Promise<void> {
+  await page.goto('/capture')
+  await page.getByRole('button', {name: '上傳檔案'}).click()
+}

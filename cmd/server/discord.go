@@ -16,6 +16,7 @@ import (
 type outside struct {
 	discord []gateway.Option
 	files   http.RoundTripper // Discord 放附件的主機
+	google  http.RoundTripper // Google 文件
 }
 
 // startDiscord 在背景連上 Discord，並每天確認帳號連結還有效。Discord 出任何問題都不影響網頁。

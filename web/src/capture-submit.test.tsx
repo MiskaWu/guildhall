@@ -31,9 +31,14 @@ vi.mock('./ui/FileDrop.tsx', () => ({
   ),
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 async function fill() {
+  const upload = await screen.findByRole('heading', {name: '收錄一次分享'}).then(() => screen.queryByRole('button', {name: '上傳檔案'}))
+  if (upload) fireEvent.click(upload) // 從文件頁來的只有上傳檔案，沒有這顆
   const form = (await screen.findByRole('button', {name: '送出收錄'})).closest('form')!
   const file = new File(['hello'], 'new.md', {type: 'text/markdown'})
   fireEvent.change(form.querySelector('input[type=file]')!, {target: {files: [file]}})
@@ -86,5 +91,114 @@ describe('送出收錄', () => {
     fireEvent.click(screen.getByRole('button', {name: '送出收錄'}))
     expect((await screen.findByRole('alert')).textContent).toContain('檔案太大')
     expect((screen.getByLabelText(/頻道或資料夾/) as HTMLInputElement).value).toBe(' 企劃目錄 ')
+  })
+})
+
+describe('貼連結收錄', () => {
+  const link = (n: number) => `https://docs.google.com/document/d/${n}/edit`
+  const closed = 'https://docs.google.com/document/d/private/edit'
+  async function paste(text: string) {
+    fireEvent.change(await screen.findByLabelText('連結'), {target: {value: text}})
+    fireEvent.change(screen.getByLabelText('誰看得到（群組）'), {target: {value: 'planning'}})
+    fireEvent.change(screen.getByLabelText(/分享日期/), {target: {value: '2026-12-18'}})
+  }
+  const press = () => fireEvent.click(screen.getByRole('button', {name: '收錄這些連結'}))
+  const rows = () => screen.getAllByRole('listitem').map((li) => li.textContent)
+
+  it('一個一個送，每個都帶同樣的分享資料；沒選來源記成雲端硬碟', async () => {
+    const api = createFakeApi(0)
+    renderAt('/capture', api)
+    await paste(`規格 ${link(1)}\n機率 ${link(2)}`)
+    fireEvent.change(screen.getByLabelText(/^分享者/), {target: {value: ' 小明 '}})
+    fireEvent.change(screen.getByLabelText(/頻道或資料夾/), {target: {value: '#規格'}})
+    press()
+    await screen.findByText('收好 2 個。')
+    const same = {group: 'planning', source: 'drive', sharedOn: '2026-12-18', sharedBy: '小明', channel: '規格'}
+    expect(api.calls.captureLink).toEqual([{...same, url: link(1)}, {...same, url: link(2)}])
+    expect(screen.getAllByRole('link', {name: '新收錄的文件'})[0]!.getAttribute('href')).toBe('/docs/doc-100?v=1')
+    // 收好的從輸入框拿掉，分享資料留給下一批；離開時不問。
+    expect((screen.getByLabelText('連結') as HTMLTextAreaElement).value).toBe('')
+    expect((screen.getByLabelText(/^分享者/) as HTMLInputElement).value).toBe(' 小明 ')
+    const confirm = vi.spyOn(window, 'confirm')
+    fireEvent.click(screen.getByRole('link', {name: '取消'}))
+    await waitFor(() => expect(screen.queryByLabelText('連結')).toBeNull())
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('一個失敗不影響其他的；失敗的說原因、留在輸入框，再送只送它', async () => {
+    const api = createFakeApi(0)
+    renderAt('/capture', api)
+    await paste([link(1), closed, 'https://example.com/a', link(2)].join('\n'))
+    press()
+    await screen.findByText(/收好 2 個；2 個沒有收成/)
+    expect(rows()[1]).toContain('不登入打不開')
+    expect(rows()[2]).toContain('這種連結還不收')
+    expect((screen.getByLabelText('連結') as HTMLTextAreaElement).value).toBe(`${closed}\nhttps://example.com/a`)
+    press()
+    await waitFor(() => expect(api.calls.captureLink).toHaveLength(6))
+    expect(api.calls.captureLink.slice(4).map((c) => c.url)).toEqual([closed, 'https://example.com/a'])
+  })
+
+  it('內容沒變、只收了文字，都照實說', async () => {
+    const api = createFakeApi(0)
+    api.captureLink = async ({url}) => ({doc: 'hero', version: 2, created: url !== link(1), title: url, textOnly: url === link(2)})
+    renderAt('/capture', api)
+    await paste(`${link(1)} ${link(2)}`)
+    press()
+    await screen.findByText('收好 2 個。')
+    expect(rows()[0]).toContain('內容和第 2 版相同，沒有新增版本')
+    expect(rows()[1]).toMatch(/已收錄為第 2 版。原檔太大，只收了文字/)
+  })
+
+  it('送到一半登入失效：停下來，還沒收的都留著', async () => {
+    const api = createFakeApi(0)
+    const {ApiError} = await import('./api/index.ts')
+    const sent: string[] = []
+    api.captureLink = async ({url}) => {
+      sent.push(url)
+      if (url === link(2)) throw new ApiError(401, 'unauthenticated', '需要登入')
+      return {doc: 'hero', version: 1, created: true, title: '一', textOnly: false}
+    }
+    renderAt('/capture', api)
+    await paste([link(1), link(2), link(3)].join('\n'))
+    press()
+    await screen.findByText('收好 1 個；2 個還沒送。')
+    expect(sent).toEqual([link(1), link(2)])
+    expect((screen.getByLabelText('連結') as HTMLTextAreaElement).value).toBe(`${link(2)}\n${link(3)}`)
+    expect(await screen.findByText(/登入已失效/)).toBeTruthy()
+  })
+
+  it('離開這一頁之後，剩下的不再送', async () => {
+    const api = createFakeApi(0)
+    const sent: string[] = []
+    let release = () => {}
+    api.captureLink = async ({url}) => {
+      sent.push(url)
+      await new Promise<void>((r) => (release = r))
+      return {doc: 'hero', version: 1, created: true, title: '一', textOnly: false}
+    }
+    renderAt('/capture', api)
+    await paste(`${link(1)}\n${link(2)}`)
+    press()
+    await screen.findByText('正在收第 1 個，共 2 個。')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByRole('link', {name: '取消'}))
+    await waitFor(() => expect(screen.queryByRole('button', {name: '收錄中…'})).toBeNull())
+    release()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(sent).toEqual([link(1)])
+  })
+
+  it('切換收法，填過的不會不見；從文件頁來的只能上傳檔案', async () => {
+    renderAt('/capture')
+    await paste(link(1))
+    fireEvent.click(screen.getByRole('button', {name: '上傳檔案'}))
+    expect((screen.getByLabelText('誰看得到（群組）') as HTMLSelectElement).value).toBe('planning')
+    fireEvent.click(screen.getByRole('button', {name: '貼連結'}))
+    expect((screen.getByLabelText('連結') as HTMLTextAreaElement).value).toBe(link(1))
+    cleanup()
+    renderAt('/capture?doc=hero')
+    await screen.findByRole('button', {name: '送出收錄'})
+    expect(screen.queryByRole('button', {name: '貼連結'})).toBeNull()
   })
 })

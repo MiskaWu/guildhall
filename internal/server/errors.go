@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
 	"guildhall/internal/server/problem"
 	"guildhall/internal/store"
@@ -23,6 +24,7 @@ const (
 	opAccess  op = "access"
 	opCapture op = "capture"
 	opCorrect op = "correct"
+	opLink    op = "link"
 )
 
 // errTooLarge 是伺服器自己的錯誤：上傳超過大小上限。
@@ -39,11 +41,13 @@ type errorRule struct {
 	// bug 標出「領域層在這個操作根本不該回這個錯誤」的格子：照表回應之後，仍然記成錯誤（程式有誤），
 	// 不會因為回的是 404 就悄悄吞掉。
 	bug map[op]bool
+	// reason 是連結收不了的原因（契約的 LinkReason），只有收錄連結時會有。
+	reason string
 }
 
 var (
 	readOps  = []op{opSearch, opOpen, opRaw}
-	writeOps = []op{opAccess, opCapture, opCorrect}
+	writeOps = []op{opAccess, opCapture, opCorrect, opLink}
 )
 
 func all(status int) map[op]int { return byKind(status, status) }
@@ -76,6 +80,23 @@ func flag(ops ...op) map[op]bool {
 	return m
 }
 
+// linkRule 是連結本身的問題，只會在收錄連結時出現；在別的操作出現就是程式有誤。
+func linkRule(err error, status int, reason string) errorRule {
+	others := slices.DeleteFunc(slices.Concat(readOps, writeOps), func(o op) bool { return o == opLink })
+	r := errorRule{err: err, status: all(http.StatusInternalServerError), bug: flag(others...), reason: reason,
+		detail: func(o op, _ error) string {
+			if o == opLink {
+				return "the link cannot be captured"
+			}
+			return ""
+		}}
+	r.status[opLink] = status
+	if status == http.StatusServiceUnavailable {
+		r.retryAfter = onOps(30, opLink)
+	}
+	return r
+}
+
 func busyDetail(op, error) string { return "busy; try again shortly" }
 
 // errorTable 是領域錯誤到 HTTP 狀態的唯一對照表。其他地方不寫狀態碼。
@@ -102,6 +123,12 @@ var errorTable = []errorRule{
 	// 資料庫單一陳述式超過時間上限：暫時的，請稍後再試。
 	{err: store.ErrTimeout, status: all(http.StatusServiceUnavailable), retryAfter: onOps(1, slices.Concat(readOps, writeOps)...), detail: busyDetail},
 	{err: errTooLarge, detail: func(op, error) string { return "upload too large" }, status: all(http.StatusRequestEntityTooLarge)},
+	linkRule(gdocs.ErrLink, http.StatusUnprocessableEntity, "unsupported_link"),
+	linkRule(gdocs.ErrClosed, http.StatusUnprocessableEntity, "not_public"),
+	linkRule(gdocs.ErrTooLarge, http.StatusUnprocessableEntity, "too_large"),
+	linkRule(gdocs.ErrFormat, http.StatusUnprocessableEntity, "unsupported_format"),
+	linkRule(gdocs.ErrUnreadable, http.StatusUnprocessableEntity, "unreadable"),
+	linkRule(gdocs.ErrUnavailable, http.StatusServiceUnavailable, "source_unavailable"),
 }
 
 func invalidDetail(_ op, err error) string {
@@ -114,6 +141,7 @@ type outcome struct {
 	detail     string
 	retryAfter int
 	bug        bool
+	reason     string
 }
 
 // classify 回傳 err 對 o 操作該回的結果；表裡沒有就是 500（也是程式有誤）。
@@ -121,6 +149,9 @@ func classify(o op, err error) outcome {
 	for _, r := range errorTable {
 		if errors.Is(err, r.err) {
 			out := outcome{status: r.status[o], retryAfter: r.retryAfter[o], bug: r.bug[o]}
+			if o == opLink {
+				out.reason = r.reason
+			}
 			if r.detail != nil {
 				out.detail = r.detail(o, err)
 			}
@@ -147,7 +178,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, o op, err error) {
 	if out.retryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(out.retryAfter))
 	}
-	problem.Write(w, out.status, out.detail)
+	problem.WriteReason(w, out.status, out.detail, out.reason)
 }
 
 // statusClientClosed 是用戶端已經離開時寫給請求紀錄看的狀態碼（沿用 nginx 的 499）；沒有人會收到它。

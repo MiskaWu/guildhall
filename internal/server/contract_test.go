@@ -291,6 +291,7 @@ func TestContractConformance(t *testing.T) {
 			t.Fatalf("身分提供者連不上時 /api/me 應 503，實際 %d", resp.StatusCode)
 		}
 	})
+	captureLinkRoute(t, f, alice, bob, negative)
 	discordLinkRoutes(t, f, ct, alice, negative)
 	if resp, _ := f.send(t, dave, "PUT", "/api/docs/"+rec.Doc+"/access", "application/json", strings.NewReader(`{"allowed":false}`)); resp.StatusCode != 204 {
 		t.Fatalf("撤下 %d", resp.StatusCode)

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
 )
 
@@ -36,7 +37,7 @@ type Result struct {
 	Group string // 收進去的東西給哪個群組看
 	By    string // 記成誰收錄的（名稱）
 	Items []Item // 每個附件一個，順序和訊息裡相同
-	Links []GoogleLink
+	Links []gdocs.Link
 
 	channel     string // 記在分享裡的頻道名稱
 	attachments int
@@ -63,7 +64,7 @@ func (c *Capturer) Check(m Message) (Result, error) {
 	if m.Forwarded {
 		return Result{}, ErrForwarded
 	}
-	return Result{Group: ch.Group, channel: clip(ch.Name), Links: googleLinks(m.Content), attachments: len(m.Attachments)}, nil
+	return Result{Group: ch.Group, channel: clip(ch.Name), Links: gdocs.Find(m.Content), attachments: len(m.Attachments)}, nil
 }
 
 // Capture 以 v 的身分收錄 m 的附件。
@@ -134,14 +135,14 @@ func (u *unreadable) Unwrap() error { return u.err }
 // captured 找出這則訊息已經收過的檔案（內容的 SHA-256 → 收在哪裡），只看 v 看得到的。
 // 不用頻道名稱與分享者去查：兩者都可能在兩次之間改名。
 func (c *Capturer) captured(ctx context.Context, v knowledge.Viewer, s knowledge.Sharing) (map[string]knowledge.Receipt, error) {
-	found, err := c.lib.Search(ctx, v, knowledge.Query{Source: s.Source, From: s.SharedOn, To: s.SharedOn})
+	found, err := c.lib.Search(ctx, v, knowledge.Query{URL: s.URL})
 	if err != nil {
 		return nil, err
 	}
 	had := map[string]knowledge.Receipt{}
 	for _, doc := range found.Docs {
 		for _, m := range doc.Matches {
-			if m.Sharing.URL != s.URL || m.Sharing.Group != s.Group {
+			if m.Sharing.Group != s.Group {
 				continue
 			}
 			page, err := c.lib.Open(ctx, v, doc.Doc, m.Sharing.Version)

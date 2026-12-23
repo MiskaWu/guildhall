@@ -13,12 +13,16 @@ type Body struct {
 	Title  string `json:"title"`
 	Status int    `json:"status"`
 	Detail string `json:"detail,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // Write 回應一個錯誤。detail 給人看，不要放內部細節或能分辨資源存不存在的資訊。
-func Write(w http.ResponseWriter, status int, detail string) {
+func Write(w http.ResponseWriter, status int, detail string) { WriteReason(w, status, detail, "") }
+
+// WriteReason 多帶一個給程式看的原因，畫面靠它決定要說什麼；值是契約 Problem.reason 列的那些。
+func WriteReason(w http.ResponseWriter, status int, detail, reason string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(Body{Type: "about:blank", Title: http.StatusText(status), Status: status, Detail: detail})
+	_ = json.NewEncoder(w).Encode(Body{Type: "about:blank", Title: http.StatusText(status), Status: status, Detail: detail, Reason: reason})
 }

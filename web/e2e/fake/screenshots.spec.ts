@@ -26,6 +26,16 @@ for (const [name, viewport] of [
       await page.screenshot({path: join(dir, `${name}-doc.png`), fullPage: true})
     })
 
+    test(`${name} 貼連結收錄`, async ({page}) => {
+      await page.goto('/capture')
+      await page.getByLabel('連結', {exact: true}).fill('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit\nhttps://docs.google.com/document/d/1private-private-private/edit')
+      await page.getByRole('combobox', {name: '群組'}).click()
+      await page.getByRole('option', {name: seed.group}).click()
+      await page.getByRole('button', {name: '收錄這些連結'}).click()
+      await page.getByText('收好 1 個').waitFor()
+      await page.screenshot({path: join(dir, `${name}-capture.png`), fullPage: true})
+    })
+
     test(`${name} 連結 Discord`, async ({page}) => {
       await page.goto('/connect/discord?ticket=demo-ticket')
       await page.getByRole('button', {name: '是我的帳號，連結'}).waitFor()

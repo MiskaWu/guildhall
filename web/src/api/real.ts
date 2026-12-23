@@ -55,6 +55,7 @@ export function makeRealApi(fetchImpl?: typeof fetch): Api {
           signal,
         }),
       ),
+    captureLink: (body, signal) => call(() => http.POST('/api/captures/link', {body, signal})),
     setAccess: async (id, allowed, signal) => {
       await call(() => http.PUT('/api/docs/{id}/access', {params: {path: {id}}, body: {allowed}, signal}))
     },

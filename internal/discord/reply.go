@@ -45,7 +45,7 @@ func Reply(site string, groupName func(string) string, res Result, err error) st
 		lines = append(lines, line(site, it))
 	}
 	if n := len(res.Links); n > 0 {
-		lines = append(lines, fmt.Sprintf("訊息裡有 %d 個 Google 文件連結，目前還收不了。請下載成檔案後到網頁上傳。", n))
+		lines = append(lines, fmt.Sprintf("訊息裡有 %d 個 Google 文件連結，這裡還收不了。請到網頁的收錄頁貼上連結。", n))
 	}
 	return join(lines)
 }

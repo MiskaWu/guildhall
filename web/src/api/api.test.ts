@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {describe, expect, it, vi} from 'vitest'
+import {linkReasons} from '../core/links.ts'
 import {emptySearch} from '../core/search.ts'
 import {isUnauthenticated} from './client.ts'
 import {createFakeApi} from './fake.ts'
@@ -49,6 +50,18 @@ describe('real api against the contract paths', () => {
     const err = (await real.capture({file: new File(['x'], 'a.md'), group: 'g', source: 'other', sharedOn: '2026-12-01'}).catch((e: unknown) => e)) as Error
     expect(err.message).toBe('送出的欄位不合規定，請檢查每個欄位後再送一次')
     expect(err.message).not.toMatch(/[A-Za-z]{3,}/)
+  })
+
+  it('收錄連結：送契約的欄位；連結收不了的原因變成代碼和我們寫的中文，不認得的原因當一般錯誤', async () => {
+    const link = {url: 'https://docs.google.com/document/d/x/edit', group: 'g', source: 'drive', sharedOn: '2026-12-23'} as const
+    const ok = vi.fn().mockResolvedValue(json({doc: 'd', version: 1, created: true, title: 't', textOnly: false}, 201))
+    expect(await makeRealApi(ok).captureLink(link)).toMatchObject({doc: 'd', title: 't'})
+    const req = ok.mock.calls[0]![0] as Request
+    expect([req.method, urlOf(ok).pathname, await req.json()]).toEqual(['POST', '/api/captures/link', link])
+    const refuse = (status: number, reason: string) => makeRealApi(vi.fn().mockResolvedValue(json({title: 'x', status, detail: 'the link cannot be captured', reason}, status, 'application/problem+json'))).captureLink(link)
+    await expect(refuse(422, 'not_public')).rejects.toMatchObject({status: 422, code: 'not_public', message: linkReasons.not_public})
+    await expect(refuse(503, 'source_unavailable')).rejects.toMatchObject({code: 'source_unavailable', message: linkReasons.source_unavailable})
+    await expect(refuse(422, 'toString')).rejects.toMatchObject({code: 'http_422'})
   })
 
   it('only throws a typed error on 401; what to do about it is the screen’s decision', async () => {

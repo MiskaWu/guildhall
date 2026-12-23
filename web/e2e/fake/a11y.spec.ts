@@ -1,9 +1,9 @@
 import {expect, test} from '@playwright/test'
-import {openAccountMenu} from '../support.ts'
+import {openAccountMenu, openUpload} from '../support.ts'
 import {seed} from './data.ts'
 
 test('收錄頁送出失敗：每個錯誤訊息都接在欄位上，焦點移到第一個有問題的欄位', async ({page}) => {
-  await page.goto('/capture')
+  await openUpload(page)
   await page.getByRole('button', {name: '送出收錄'}).click()
   const invalid = page.locator('[aria-invalid="true"]')
   await expect(invalid.first()).toBeFocused()

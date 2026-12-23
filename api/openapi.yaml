@@ -301,6 +301,53 @@ paths:
         "413": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Busy" }
+  /api/captures/link:
+    post:
+      operationId: captureLink
+      tags: [knowledge]
+      summary: Record what a Google document link holds right now
+      description: |
+        The server fetches the document without signing in, so it must be open
+        to anyone with the link, and stores a copy; permissions are those of
+        capture. One link per request. When the viewer already sees a document
+        captured from the same link, the copy goes there, as a new version
+        unless the content is the same; otherwise a new document is created.
+        When the link itself cannot be captured, the answer carries a reason
+        and nothing is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, group, source, sharedOn]
+              additionalProperties: false
+              properties:
+                url: { type: string, maxLength: 2000, description: "Link to a Google document, spreadsheet or presentation, or to one file in Google Drive" }
+                group: { type: string, description: "Group ID (Group.id) the sharing belongs to" }
+                source: { $ref: "#/components/schemas/Source" }
+                channel: { type: string, maxLength: 200 }
+                sharedBy: { type: string, maxLength: 200, description: Defaults to the uploader's name }
+                sharedOn: { type: string, format: date }
+      responses:
+        "201":
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [doc, version, created, title, textOnly]
+                properties:
+                  doc: { $ref: "#/components/schemas/DocID" }
+                  version: { type: integer, minimum: 1, description: The version this sharing pinned }
+                  created: { type: boolean, description: A new version was stored }
+                  title: { type: string, description: The document's title at Google }
+                  textOnly: { type: boolean, description: "The full document is over the size limit, so only its text was stored, without pictures" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Busy" }
   /api/discord/links:
     get:
       operationId: listDiscordLinks
@@ -453,6 +500,17 @@ components:
         title: { type: string }
         status: { type: integer }
         detail: { type: string }
+        reason: { $ref: "#/components/schemas/LinkReason", description: Only from captureLink, when the link is the problem }
+    LinkReason:
+      type: string
+      description: |
+        Why a link was not captured. unsupported_link: not a link captureLink
+        takes. not_public: only readable after signing in, download disabled, or
+        gone; Google does not tell which. too_large: over the size limit, as text
+        too. unsupported_format: a Drive file of a kind that cannot be read.
+        unreadable: no text in it. source_unavailable: Google did not answer;
+        trying again may work.
+      enum: [unsupported_link, not_public, too_large, unsupported_format, unreadable, source_unavailable]
     Branding:
       type: object
       required: [name, homeText]

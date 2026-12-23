@@ -5,32 +5,61 @@ import {flushSync} from 'react-dom'
 import {ApiError} from '../api/index.ts'
 import type {CaptureResult} from '../api/index.ts'
 import {blankCapture, captureRequest, isCaptureDirty, validateCapture, type CaptureForm} from '../core/capture.ts'
-import {isSource, sourceLabels, sourceList} from '../core/sources.ts'
-import {Button, FileDrop, Form, SelectField, TextField} from '../ui/index.ts'
+import {Button, FileDrop, Form, TextField} from '../ui/index.ts'
 import {AccessPanel} from './AccessPanel.tsx'
 import {useApi} from './apiContext.tsx'
+import {CaptureLinks} from './CaptureLinks.tsx'
 import {DocLink} from './DocLink.tsx'
 import styles from './features.module.css'
 import {usePage} from './queries.ts'
 import {useSession} from './session.tsx'
+import {GroupField, SharingSentence} from './SharingFields.tsx'
 import {useUnsavedGuard} from './unsaved.tsx'
 
 const route = getRouteApi('/capture')
-const sourceOptions = sourceList.map((s) => ({value: s, label: sourceLabels[s]}))
 
 export function CapturePage() {
-  const api = useApi()
   const me = useSession()
-  const qc = useQueryClient()
   const {doc} = route.useSearch()
   const target = usePage(doc ?? '', null) // 只為了顯示要加新版的是哪一份
+  // 兩種收法共用一份表單，切換時已經填的不會不見。
   const [form, setForm] = useState<CaptureForm<File>>(() => blankCapture<File>())
+  const [mode, setMode] = useState<'links' | 'file'>('links')
+  const change = (patch: Partial<CaptureForm<File>>) => setForm((p) => ({...p, ...patch}))
+  return (
+    <>
+      <h1 className={styles.captureTitle}>收錄一次分享</h1>
+      {doc ? (
+        <p className={styles.success}>
+          這次是替「{target.data?.version.title ?? doc}」上傳新版。舊的分享仍然指向它們當時那一版。{' '}
+          <Link to="/capture" className={styles.tap}>
+            改成收錄新文件
+          </Link>
+        </p>
+      ) : (
+        <div className={styles.row} role="group" aria-label="要收什麼">
+          {(['links', 'file'] as const).map((m) => (
+            <button key={m} type="button" aria-pressed={mode === m} className={mode === m ? `${styles.linkButton} ${styles.linkButtonOn}` : styles.linkButton} onClick={() => setMode(m)}>
+              {m === 'links' ? '貼連結' : '上傳檔案'}
+            </button>
+          ))}
+        </div>
+      )}
+      {doc || mode === 'file' ? <CaptureFile doc={doc} form={form} onChange={change} /> : <CaptureLinks form={form} onChange={change} />}
+      {me.admin ? <AccessPanel /> : null}
+    </>
+  )
+}
+
+type Props = {doc?: string; form: CaptureForm<File>; onChange: (patch: Partial<CaptureForm<File>>) => void}
+
+function CaptureFile({doc, form, onChange}: Props) {
+  const api = useApi()
+  const qc = useQueryClient()
   const [formKey, setFormKey] = useState(0)
   const [showErrors, setShowErrors] = useState(false)
   const [done, setDone] = useState<CaptureResult | null>(null)
-  const set = <K extends keyof CaptureForm<File>>(key: K) => (value: CaptureForm<File>[K]) => setForm((p) => ({...p, [key]: value}))
-  // 畫面顯示群組名稱，送出的是群組 id。
-  const groupOptions = me.groups.map((g) => ({value: g.id, label: g.name}))
+  const set = <K extends keyof CaptureForm<File>>(key: K) => (value: CaptureForm<File>[K]) => onChange({[key]: value} as Partial<CaptureForm<File>>)
 
   // 有填過東西就不讓人無聲地離開：站內導覽、關閉分頁、整頁導向都走同一個出口（見 unsaved.tsx）。
   useUnsavedGuard(isCaptureDirty(form))
@@ -40,7 +69,7 @@ export function CapturePage() {
     mutationFn: () => api.capture({...captureRequest(form, doc), file: form.file as File}),
     onSuccess: (res) => {
       setDone(res)
-      setForm(blankCapture<File>())
+      onChange({...blankCapture<File>(), links: form.links})
       setFormKey((k) => k + 1)
       setShowErrors(false)
       void qc.invalidateQueries({queryKey: ['content']})
@@ -60,42 +89,19 @@ export function CapturePage() {
     }
     send.mutate()
   }
-  const err = (k: keyof CaptureForm<File>) => (showErrors ? (errors[k] ?? null) : null)
+  const shown = showErrors ? errors : {}
 
   return (
     <>
-      <h1 className={styles.captureTitle}>收錄一次分享</h1>
-      {doc ? (
-        <p className={styles.success}>
-          這次是替「{target.data?.version.title ?? doc}」上傳新版。舊的分享仍然指向它們當時那一版。{' '}
-          <Link to="/capture" className={styles.tap}>
-            改成收錄新文件
-          </Link>
-        </p>
-      ) : null}
       <Form key={formKey} className={styles.capture} onSubmit={submit} noValidate>
-        <FileDrop label="檔案" hint="Markdown、純文字、CSV、PPTX、XLSX，單檔 8 MiB 以內" file={form.file} onChange={set('file')} error={err('file')} />
-        <div className={`${styles.card} ${styles.sentenceCard}`}>
-          <div className={styles.sentence}>
-            <span>這是</span>
-            <TextField label="分享者（選填）" value={form.sharedBy} onChange={set('sharedBy')} error={err('sharedBy')} placeholder="分享者（不填用你的名字）" size={14} inline />
-            <span>在</span>
-            <SelectField label="來源" options={sourceOptions} value={form.source} onChange={(v) => set('source')(isSource(v) ? v : '')} error={err('source')} required inline />
-            <TextField label="頻道或資料夾（選填）" value={form.channel} onChange={set('channel')} error={err('channel')} placeholder="頻道或資料夾" size={12} inline />
-            <span>於</span>
-            <TextField label="分享日期" type="date" value={form.sharedOn} onChange={set('sharedOn')} error={err('sharedOn')} required inline />
-            <span>分享的</span>
-          </div>
-        </div>
-        <TextField label="原連結（選填）" type="url" value={form.url} onChange={set('url')} error={err('url')} placeholder="貼上訊息或檔案的連結" />
-        <div>
-          <SelectField label="誰看得到（群組）" options={groupOptions} value={form.group} onChange={set('group')} error={err('group')} required />
-          <p className={`${styles.small} ${styles.muted}`}>只有這個群組的成員搜得到、打得開這次收錄。</p>
-        </div>
+        <FileDrop label="檔案" hint="Markdown、純文字、CSV、PPTX、XLSX，單檔 8 MiB 以內" file={form.file} onChange={set('file')} error={shown.file} />
+        <SharingSentence form={form} onChange={onChange} errors={shown} />
+        <TextField label="原連結（選填）" type="url" value={form.url} onChange={set('url')} error={shown.url} placeholder="貼上訊息或檔案的連結" />
+        <GroupField form={form} onChange={onChange} errors={shown} />
         <div className={`${styles.card} ${styles.optional}`}>
           <h2>補充資料（選填）</h2>
-          <TextField label="標題" value={form.title} onChange={set('title')} error={err('title')} hint="不填就用檔名" />
-          <TextField label="文件作者" value={form.author} onChange={set('author')} error={err('author')} />
+          <TextField label="標題" value={form.title} onChange={set('title')} error={shown.title} hint="不填就用檔名" />
+          <TextField label="文件作者" value={form.author} onChange={set('author')} error={shown.author} />
         </div>
         {send.error ? (
           <p className={styles.alert} role="alert">
@@ -117,7 +123,6 @@ export function CapturePage() {
           <DocLink to={{documentId: done.doc, versionId: String(done.version)}}>開啟這一版</DocLink>
         </p>
       ) : null}
-      {me.admin ? <AccessPanel /> : null}
     </>
   )
 }

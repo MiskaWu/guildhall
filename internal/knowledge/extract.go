@@ -35,7 +35,10 @@ func Extract(name string, raw []byte) (Version, error) {
 		if !utf8.Valid(raw) || bytes.Contains(raw, []byte{0}) {
 			return Version{}, errors.New("expected UTF-8 text")
 		}
-		v.Text = string(raw)
+		v.Text = strings.TrimPrefix(string(raw), "\ufeff")
+		if ext == ".md" {
+			v.Text = markdownText(v.Text)
+		}
 	case ".xlsx", ".pptx":
 		z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 		if err != nil {
@@ -84,6 +87,56 @@ func Extract(name string, raw []byte) (Version, error) {
 		return Version{}, fmt.Errorf("%w %s", ErrUnsupported, ext)
 	}
 	return v, nil
+}
+
+var (
+	imageData   = regexp.MustCompile(`(?m)^[ \t]*\[[^\]\n]+\]:[ \t]*<?data:image/[^\n]*\n?`)
+	imageInline = regexp.MustCompile(`!\[([^\]\n]*)\]\((?:<data:image/[^>\n]*>|data:image/[^)\n]*)\)`)
+	imageRef    = regexp.MustCompile(`!\[([^\]\n]*)\]\[[^\]\n]*\]`)
+	codeSpan    = regexp.MustCompile("(`+)[^`\n]+(`+)")
+	escaped     = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
+)
+
+// markdownText is what people read and search in a Markdown file; the file
+// itself is kept as it is. Google Docs exports escape punctuation ("hero\_07")
+// and carry every picture as megabytes of base64: the escapes are undone, as
+// Markdown defines them, and a picture becomes a short mark. Code is left alone.
+func markdownText(s string) string {
+	s = imageData.ReplaceAllString(s, "")
+	lines := strings.SplitAfter(s, "\n")
+	fence := ""
+	for i, line := range lines {
+		mark := strings.TrimLeft(line, " ")
+		switch {
+		case fence != "":
+			if strings.HasPrefix(mark, fence) {
+				fence = ""
+			}
+			continue
+		case strings.HasPrefix(mark, "```"), strings.HasPrefix(mark, "~~~"):
+			fence = mark[:3]
+			continue
+		}
+		line = imageRef.ReplaceAllStringFunc(imageInline.ReplaceAllStringFunc(line, pictureMark), pictureMark)
+		var b strings.Builder
+		at := 0
+		for _, c := range codeSpan.FindAllStringIndex(line, -1) {
+			b.WriteString(escaped.ReplaceAllString(line[at:c[0]], "$1"))
+			b.WriteString(line[c[0]:c[1]])
+			at = c[1]
+		}
+		b.WriteString(escaped.ReplaceAllString(line[at:], "$1"))
+		lines[i] = b.String()
+	}
+	return strings.Join(lines, "")
+}
+
+// pictureMark keeps what the author wrote about a picture (its alt text).
+func pictureMark(ref string) string {
+	if alt := strings.TrimSpace(ref[2:strings.IndexByte(ref, ']')]); alt != "" {
+		return "（圖片：" + alt + "）"
+	}
+	return "（圖片）"
 }
 
 func sharedStrings(data []byte) ([]string, error) {

@@ -159,6 +159,7 @@ func newFixtureLinks(t *testing.T, links *failingLinks, mutate func(*Config)) *f
 		t.Fatal(err)
 	}
 	f.srv = New(cfg, a, f.lib, "v-test", logger)
+	f.srv.FetchGoogle(offline{}) // 測試不連外；要抓文件的測試用 withGoogle
 	ts.Config.Handler = f.srv.Handler()
 	ts.Start()
 	t.Cleanup(ts.Close)

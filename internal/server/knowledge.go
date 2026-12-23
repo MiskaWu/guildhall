@@ -28,6 +28,7 @@ func (s *Server) registerKnowledge() {
 	s.knowledge("PUT /api/docs/{id}/access", opAccess, s.setAccess)
 	s.knowledge("PUT /api/docs/{id}/sharings/{sharing}/shared-by", opCorrect, s.setSharedBy)
 	s.knowledge("POST /api/captures", opCapture, s.capture)
+	s.knowledge("POST /api/captures/link", opLink, s.captureLink)
 }
 
 // knowledge 註冊一條知識路由：一定要登入、取出觀看者、失敗統一走 fail。
@@ -261,7 +262,7 @@ func encodeFilename(name string) string {
 
 // readJSON 讀一個小的 JSON 本文；不認得的欄位、多餘的內容都不收。
 func readJSON(w http.ResponseWriter, r *http.Request, in any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxField))
 	dec.DisallowUnknownFields()
 	return dec.Decode(in) == nil && !dec.More()
 }

@@ -392,6 +392,7 @@ describe('收錄頁', () => {
   it('沒填完不會送出，並標出缺哪些', async () => {
     const api = createFakeApi(0)
     renderAt('/capture', api)
+    fireEvent.click(await screen.findByRole('button', {name: '上傳檔案'}))
     fireEvent.click(await screen.findByRole('button', {name: '送出收錄'}))
     expect(await screen.findByText('請選一個檔案')).toBeTruthy()
     expect(screen.getByText('請選群組')).toBeTruthy()
@@ -401,6 +402,7 @@ describe('收錄頁', () => {
 
   it('沒有自訂文件編號欄位；從文件頁來的才指定既有文件', async () => {
     renderAt('/capture')
+    fireEvent.click(await screen.findByRole('button', {name: '上傳檔案'}))
     const form = (await screen.findByRole('button', {name: '送出收錄'})).closest('form')!
     expect(within(form).queryByLabelText(/文件編號/)).toBeNull()
     cleanup()

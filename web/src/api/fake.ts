@@ -1,6 +1,6 @@
 import {searchToParams, withDefaults, type SearchQuery} from '../core/search.ts'
 import {problemError} from './client.ts'
-import type {Api, CaptureInput, DiscordLink, Group, Page, Result, SearchResult, Sharing, Version} from './types.ts'
+import type {Api, CaptureInput, DiscordLink, Group, LinkInput, Page, Result, SearchResult, Sharing, Version} from './types.ts'
 
 // 假資料只放「固定的回應」：給什麼請求，就回事先寫好的那一份，沒有任何搜尋、過濾、去重或權限規則。
 // 規則由後端負責，會在整合時用 Playwright 對真後端驗；這裡只讓畫面有東西可看、可測。
@@ -76,10 +76,10 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** 測試用：記下畫面送了什麼。 */
-export type FakeApi = Api & {calls: {capture: CaptureInput[]; setAccess: {id: string; allowed: boolean}[]; setSharedBy: {id: string; sharing: string; sharedBy: string}[]; logout: number; startLink: string[]; unlink: number}}
+export type FakeApi = Api & {calls: {capture: CaptureInput[]; captureLink: LinkInput[]; setAccess: {id: string; allowed: boolean}[]; setSharedBy: {id: string; sharing: string; sharedBy: string}[]; logout: number; startLink: string[]; unlink: number}}
 
 export function createFakeApi(delayMs = 120): FakeApi {
-  const calls: FakeApi['calls'] = {capture: [], setAccess: [], setSharedBy: [], logout: 0, startLink: [], unlink: 0}
+  const calls: FakeApi['calls'] = {capture: [], captureLink: [], setAccess: [], setSharedBy: [], logout: 0, startLink: [], unlink: 0}
   let links: DiscordLink[] = [{handle: 'demo_dc', linked: '2026-12-20T02:00:00Z'}]
   return {
     calls,
@@ -111,6 +111,13 @@ export function createFakeApi(delayMs = 120): FakeApi {
       calls.capture.push(input)
       // hero 已有第 1、2 版，再上傳新內容就是第 3 版（回應不可能是已存在的第 2 版）。
       return input.doc ? {doc: input.doc, version: 3, created: true} : {doc: 'doc-100', version: 1, created: true}
+    },
+    async captureLink(input, signal) {
+      await wait(delayMs, signal)
+      calls.captureLink.push(input)
+      if (!input.url.startsWith('https://docs.google.com/')) throw problemError(422, 'unsupported_link')
+      if (input.url.includes('private')) throw problemError(422, 'not_public')
+      return {doc: 'doc-100', version: 1, created: true, title: '新收錄的文件', textOnly: false}
     },
     async setAccess(id, allowed, signal) {
       await wait(delayMs, signal)

@@ -18,6 +18,8 @@ export type SearchResult = operations['search']['responses'][200]['content']['ap
 type CaptureBody = operations['capture']['requestBody']['content']['multipart/form-data']
 /** 契約的欄位；file 在契約裡是 string（二進位），這裡換成實際的 File。 */
 export type CaptureInput = Omit<CaptureBody, 'file'> & {file: File}
+export type LinkInput = operations['captureLink']['requestBody']['content']['application/json']
+export type LinkCaptured = operations['captureLink']['responses'][201]['content']['application/json']
 export type CaptureResult = operations['capture']['responses'][201]['content']['application/json']
 
 export type SearchParams = SearchQuery
@@ -32,6 +34,8 @@ export interface Api {
   page(id: string, version: number | null, signal?: AbortSignal): Promise<Page>
   rawUrl(id: string, n: number): string
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
+  /** 收錄一個 Google 文件的連結。連結本身收不了時，ApiError.code 是契約的 LinkReason。 */
+  captureLink(input: LinkInput, signal?: AbortSignal): Promise<LinkCaptured>
   setAccess(id: string, allowed: boolean, signal?: AbortSignal): Promise<void>
   /** 更正一筆分享（Sharing.id）是誰分享的。那筆已經被別人改過就是 404。 */
   setSharedBy(doc: string, sharing: string, sharedBy: string, signal?: AbortSignal): Promise<void>

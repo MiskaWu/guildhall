@@ -56,6 +56,9 @@ test('收錄頁：欄位都在畫面內', async ({page}) => {
   await page.goto('/capture')
   await noHorizontalScroll(page)
   await expectTapTarget(page, page.getByRole('combobox', {name: '誰看得到（群組）'}))
+  await expectTapTarget(page, page.getByRole('button', {name: '收錄這些連結'}))
+  await page.getByRole('button', {name: '上傳檔案'}).click()
+  await noHorizontalScroll(page)
   await expectTapTarget(page, page.getByRole('button', {name: '送出收錄'}))
 })
 

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
 )
 
@@ -327,15 +328,8 @@ func TestFetchOnlyFromDiscordHosts(t *testing.T) {
 	}
 }
 
-func TestGoogleLinks(t *testing.T) {
+func TestGoogleLinksAreOnlyListed(t *testing.T) {
 	id := "1AbCdEfGhIjKlMnOpQrStUvWxYz_-0123456789"
-	got := googleLinks("規格 https://docs.google.com/spreadsheets/d/" + id + "/edit#gid=0 還有 <https://docs.google.com/document/u/1/d/" + id + "2/edit>\n" +
-		"[檔](https://drive.google.com/file/d/" + id + "3/view?usp=sharing) https://drive.google.com/open?id=" + id + "4 重複 https://docs.google.com/spreadsheets/d/" + id + "/view\n" +
-		"不算：https://drive.google.com/drive/folders/" + id + "5 https://docs.google.com/document/d/e/2PACX-" + id + "/pub https://example.com/d/" + id)
-	want := []GoogleLink{{"spreadsheets", id}, {"document", id + "2"}, {"file", id + "3"}, {"file", id + "4"}}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("\n got %v\nwant %v", got, want)
-	}
 	f := setup(t)
 	m := message()
 	m.Content = "https://docs.google.com/document/d/" + id
@@ -394,7 +388,7 @@ func TestReply(t *testing.T) {
 		{Result{Items: []Item{{Name: "a.pdf", Err: &unreadable{knowledge.ErrUnsupported}}}}, nil, "- 沒收：a.pdf 的格式還不支援（目前能收 txt、md、csv、xlsx、pptx）"},
 		{Result{Items: []Item{{Name: "a.md", Err: &unreadable{io.EOF}}}}, nil, "- 沒收：a.md 讀不出文字，檔案可能是空的或壞了"},
 		{Result{Items: []Item{{Name: "a.md", Err: errors.New("db password=x")}}}, nil, "- 沒收：a.md，請稍後再試一次"},
-		{Result{Links: []GoogleLink{{}, {}}}, nil, "訊息裡有 2 個 Google 文件連結，目前還收不了。請下載成檔案後到網頁上傳。"},
+		{Result{Links: []gdocs.Link{{}, {}}}, nil, "訊息裡有 2 個 Google 文件連結，這裡還收不了。請到網頁的收錄頁貼上連結。"},
 		{Result{}, nil, "這則訊息沒有檔案可以收。"},
 		{Result{}, errors.New("db password=x"), "現在收不了，請稍後再試一次。"},
 	} {

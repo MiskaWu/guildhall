@@ -115,6 +115,8 @@ var queries = []knowledge.Query{
 	{Source: "DISCORD", Terms: "hero_07"},
 	{From: "2026-12-01"},
 	{Channel: "企劃目錄", To: "2026-11-30"},
+	{URL: "https://chat.example/m/1"},
+	{URL: "https://chat.example/M/1"},
 }
 
 // Run checks the libraries returned by open against the model for every
@@ -494,6 +496,7 @@ func (m *model) search(seen []knowledge.Sharing, q knowledge.Query) []knowledge.
 		if q.Source != "" && !strings.EqualFold(q.Source, s.Source) ||
 			q.Channel != "" && !strings.EqualFold(q.Channel, s.Channel) ||
 			q.SharedBy != "" && !strings.EqualFold(q.SharedBy, s.SharedBy) ||
+			q.URL != "" && s.URL != q.URL ||
 			q.From != "" && s.SharedOn < q.From ||
 			q.To != "" && s.SharedOn > q.To {
 			continue

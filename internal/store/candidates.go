@@ -24,8 +24,8 @@ import (
 // caller pages), never the reverse. Four rules keep it that way.
 //   - Only rules the contract states without room for interpretation are
 //     applied in SQL: the document is granted; some sharing is in one of the
-//     viewer's groups (or the viewer is an administrator); date bounds;
-//     equality and containment on the pinned version.
+//     viewer's groups (or the viewer is an administrator); date bounds; the
+//     sharing's URL; equality and containment on the pinned version.
 //   - Case-insensitive comparison is done only for ASCII query values. A query
 //     value with a non-ASCII rune is not filtered in SQL at all.
 //   - Terms are looked for in the text normalized when the version was
@@ -200,6 +200,9 @@ func candidateCond(v knowledge.Viewer, q knowledge.Query) (cond string, args []a
 			lower := strings.ToLower(f.value)
 			where = append(where, fmt.Sprintf("(%s = %s%s)", lowerASCII(f.col), arg(lower), foldEscape(f.col, lower)))
 		}
+	}
+	if q.URL != "" {
+		where = append(where, "s.url = "+arg(q.URL))
 	}
 	if q.From != "" {
 		where = append(where, `s.shared_on COLLATE "C" >= `+arg(q.From))

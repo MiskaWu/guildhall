@@ -1,5 +1,6 @@
 // 請求層的共用部分：錯誤轉換與取消請求。沒有任何畫面、導覽或框架相依。
 import {contract} from '../core/contract.gen.ts'
+import {isLinkReason, linkReasons} from '../core/links.ts'
 
 export class ApiError extends Error {
   readonly status: number
@@ -28,8 +29,10 @@ const friendly: Record<number, string> = {
 /**
  * 伺服器回錯誤時，畫面一律顯示我們自己寫的中文，不顯示伺服器給的說明（problem details 的 detail 與 title 是英文，
  * 而且是給開發者看的）。要讓使用者知道哪裡錯，靠表單送出前的欄位驗證，不靠伺服器的文字。
+ * 例外是連結收不了的原因（reason）：它是契約列好的代碼，不是給人看的文字，畫面照代碼說明。
  */
-export function problemError(status: number): ApiError {
+export function problemError(status: number, reason?: unknown): ApiError {
+  if (isLinkReason(reason)) return new ApiError(status, reason, linkReasons[reason])
   return new ApiError(status, 'http_' + status, friendly[status] ?? '伺服器回應了錯誤，請稍後再試')
 }
 
@@ -49,6 +52,6 @@ export async function call<T>(run: () => Promise<Outcome<T>>): Promise<T> {
     throw new ApiError(0, 'network', '連不上伺服器，請稍後再試')
   }
   if (out.response.status === 401) throw new ApiError(401, 'unauthenticated', '需要登入')
-  if (!out.response.ok) throw problemError(out.response.status)
+  if (!out.response.ok) throw problemError(out.response.status, (out.error as {reason?: unknown} | undefined)?.reason)
   return out.data as T
 }

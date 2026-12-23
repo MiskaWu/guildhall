@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"guildhall/internal/auth"
+	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
 	"guildhall/internal/server/problem"
 )
@@ -34,8 +35,9 @@ type Server struct {
 	lib     knowledge.Library
 	version string
 	logger  *slog.Logger
-	origin  string // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
-	hsts    bool   // 公開的 https 網站才送 Strict-Transport-Security
+	google  gdocs.Fetcher // 抓 Google 文件的內容
+	origin  string        // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
+	hsts    bool          // 公開的 https 網站才送 Strict-Transport-Security
 	admins  map[string]bool
 	names   map[string]string // 群組 ID → 顯示名稱，來自設定
 	mux     *http.ServeMux
@@ -49,7 +51,7 @@ func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, log
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{cfg: cfg, auth: a, lib: lib, version: version, logger: logger, mux: http.NewServeMux(), admins: map[string]bool{}, names: map[string]string{}}
+	s := &Server{cfg: cfg, auth: a, lib: lib, version: version, logger: logger, google: gdocs.NewFetcher(nil), mux: http.NewServeMux(), admins: map[string]bool{}, names: map[string]string{}}
 	var local bool
 	s.origin, local, _ = publicOrigin(cfg.PublicURL)
 	s.hsts = strings.HasPrefix(s.origin, "https://") && !local

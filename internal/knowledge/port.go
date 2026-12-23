@@ -248,6 +248,7 @@ type Query struct {
 	Source   string // equal, case-insensitive
 	Channel  string // equal, case-insensitive
 	SharedBy string // equal, case-insensitive
+	URL      string // equal, exactly
 	From, To string // YYYY-MM-DD, inclusive bounds on SharedOn
 	Limit    int    // documents to return; 0 or more than MaxResults means MaxResults
 }

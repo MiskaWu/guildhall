@@ -256,6 +256,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/captures/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record what a Google document link holds right now
+         * @description The server fetches the document without signing in, so it must be open
+         *     to anyone with the link, and stores a copy; permissions are those of
+         *     capture. One link per request. When the viewer already sees a document
+         *     captured from the same link, the copy goes there, as a new version
+         *     unless the content is the same; otherwise a new document is created.
+         *     When the link itself cannot be captured, the answer carries a reason
+         *     and nothing is stored.
+         */
+        post: operations["captureLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/discord/links": {
         parameters: {
             query?: never;
@@ -312,7 +338,19 @@ export interface components {
             title: string;
             status: number;
             detail?: string;
+            /** @description Only from captureLink */
+            reason?: components["schemas"]["LinkReason"];
         };
+        /**
+         * @description Why a link was not captured. unsupported_link: not a link captureLink
+         *     takes. not_public: only readable after signing in, download disabled, or
+         *     gone; Google does not tell which. too_large: over the size limit, as text
+         *     too. unsupported_format: a Drive file of a kind that cannot be read.
+         *     unreadable: no text in it. source_unavailable: Google did not answer;
+         *     trying again may work.
+         * @enum {string}
+         */
+        LinkReason: "unsupported_link" | "not_public" | "too_large" | "unsupported_format" | "unreadable" | "source_unavailable";
         Branding: {
             name: string;
             /** @description Path on this site where the deployment's logo file is served; null when none is configured. Never an external address: pages only load images from this site (CSP img-src 'self'), so the logo is a file the deployment provides and this server sends. */
@@ -835,6 +873,56 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["NotFound"];
             413: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    captureLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Link to a Google document, spreadsheet or presentation, or to one file in Google Drive */
+                    url: string;
+                    /** @description Group ID (Group.id) the sharing belongs to */
+                    group: string;
+                    source: components["schemas"]["Source"];
+                    channel?: string;
+                    /** @description Defaults to the uploader's name */
+                    sharedBy?: string;
+                    /** Format: date */
+                    sharedOn: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        doc: components["schemas"]["DocID"];
+                        /** @description The version this sharing pinned */
+                        version: number;
+                        /** @description A new version was stored */
+                        created: boolean;
+                        /** @description The document's title at Google */
+                        title: string;
+                        /** @description The full document is over the size limit, so only its text was stored, without pictures */
+                        textOnly: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["Problem"];
             503: components["responses"]["Busy"];
         };

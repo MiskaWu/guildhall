@@ -1,6 +1,6 @@
 import {expect, test} from '@playwright/test'
 import {seed} from './data.ts'
-import {Ime} from '../support.ts'
+import {Ime, openUpload} from '../support.ts'
 
 // jsdom 不會做輸入法與隱含送出，這些只能在真瀏覽器驗。
 // 限制：CDP 模擬的 Escape 是一般的 Escape 按鍵；真的輸入法通常自己吃掉它（keyCode 229）。
@@ -72,7 +72,7 @@ test.describe('搜尋框的中文輸入法', () => {
 // 每個表單都要測一次：防護放在 ui 的 Form，所有表單共用，但「有沒有真的用 Form」只有逐個表單測才知道。
 test.describe('每個表單的組字防護', () => {
   test('收錄頁的「頻道或資料夾」：組字中按 Enter 不送出表單（不會跳出欄位錯誤），keyCode 229 的 Enter 也不送出', async ({page}) => {
-    await page.goto('/capture')
+    await openUpload(page)
     const box = page.getByLabel(/頻道或資料夾/)
     const ime = await Ime.attach(page)
     await box.click()

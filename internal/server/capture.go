@@ -68,9 +68,7 @@ func (s *Server) capture(w http.ResponseWriter, r *http.Request, v knowledge.Vie
 	if err != nil {
 		return err
 	}
-	// 事後要查得到是誰收錄的：收錄者的身分來自登入，和資料庫裡存的 recordedBy 是同一個值。
-	s.logger.Info("收錄", "recorder", v.Subject, "doc", rec.Doc, "version", rec.Version, "created", rec.Created,
-		"group", form.fields["group"], "source", form.fields["source"])
+	s.logCapture(v, rec, form.fields["group"], form.fields["source"])
 	writeJSON(w, http.StatusCreated, struct {
 		Doc     string `json:"doc"`
 		Version int    `json:"version"`
@@ -182,4 +180,9 @@ func checkCaptureFields(f map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// logCapture：事後要查得到是誰收錄的。收錄者的身分來自登入，和資料庫裡存的 recordedBy 是同一個值。
+func (s *Server) logCapture(v knowledge.Viewer, rec knowledge.Receipt, group, source string) {
+	s.logger.Info("收錄", "recorder", v.Subject, "doc", rec.Doc, "version", rec.Version, "created", rec.Created, "group", group, "source", source)
 }

@@ -2,7 +2,7 @@ import {expect, test, type Page} from '@playwright/test'
 import {mkdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {seed, upload} from './data.ts'
-import {dropFileOnto} from '../support.ts'
+import {dropFileOnto, openUpload} from '../support.ts'
 
 async function pick(page: Page, label: string, option: string) {
   await page.getByRole('combobox', {name: label}).click()
@@ -27,7 +27,7 @@ test.describe('收錄頁', () => {
 
   test('拖檔、用 Ark 下拉選群組與來源、送出，成功後連到釘住的版本', async ({page}, testInfo) => {
     mkdirSync(testInfo.outputDir, {recursive: true})
-    await page.goto('/capture')
+    await openUpload(page)
     await dropFile(page, testInfo.outputDir)
     await expect(page.getByText(upload.file.name)).toBeVisible()
     await pick(page, '群組', seed.group)
@@ -53,7 +53,7 @@ test.describe('收錄頁', () => {
   })
 
   test('也可以點擊檔案區選檔', async ({page}) => {
-    await page.goto('/capture')
+    await openUpload(page)
     const chooser = page.waitForEvent('filechooser')
     await page.locator('[data-part="dropzone"]').click()
     await (await chooser).setFiles({name: upload.file.name, mimeType: upload.file.mimeType, buffer: Buffer.from(upload.file.text)})
@@ -61,7 +61,7 @@ test.describe('收錄頁', () => {
   })
 
   test('沒填完不能送出，並標出缺哪些；填了一半時關閉分頁會被攔', async ({page}) => {
-    await page.goto('/capture')
+    await openUpload(page)
     await page.getByRole('button', {name: '送出收錄'}).click()
     await expect(page.getByText('請選一個檔案')).toBeVisible()
     await expect(page.getByText('請選群組')).toBeVisible()
@@ -110,5 +110,38 @@ test.describe('離開前的提示', () => {
     await page.getByRole('link', {name: '取消'}).click()
     await expect(page).toHaveURL(/\/$/)
     expect(asked).toBe(false)
+  })
+})
+
+test.describe('貼連結', () => {
+  const good = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit'
+  const closed = 'https://docs.google.com/document/d/1private-private-private/edit'
+
+  test('一次貼多個：收好的連到文件，收不了的說原因並留在輸入框；離開時不再問', async ({page}) => {
+    await page.goto('/capture')
+    await page.getByLabel('連結', {exact: true}).fill(`升星規格 ${good}\n${closed}`)
+    await pick(page, '群組', seed.group)
+    await page.getByRole('button', {name: '收錄這些連結'}).click()
+    await expect(page.getByRole('status').filter({hasText: '收好 1 個；1 個沒有收成'})).toBeVisible()
+    const rows = page.getByRole('list', {name: '每個連結的結果'}).getByRole('listitem')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0).getByRole('link')).toHaveAttribute('href', '/docs/doc-100?v=1')
+    await expect(rows.nth(1)).toContainText('不登入打不開')
+    await expect(page.getByLabel('連結', {exact: true})).toHaveValue(closed)
+    await page.getByLabel('連結', {exact: true}).fill('')
+    await rows.nth(0).getByRole('link').click()
+    await expect(page).toHaveURL(/\/docs\/doc-100\?v=1$/)
+  })
+
+  test('沒貼連結不能送出，錯誤接在輸入框上；切到上傳檔案，填過的不會不見', async ({page}) => {
+    await page.goto('/capture')
+    await page.getByRole('button', {name: '收錄這些連結'}).click()
+    const box = page.getByLabel('連結', {exact: true})
+    await expect(box).toBeFocused()
+    await expect(page.getByText('請貼上連結')).toBeVisible()
+    await page.getByLabel(/頻道或資料夾/).fill('玩法設計')
+    await page.getByRole('button', {name: '上傳檔案'}).click()
+    await expect(page.getByLabel(/頻道或資料夾/)).toHaveValue('玩法設計')
+    await expect(page.getByRole('button', {name: '上傳檔案'})).toHaveAttribute('aria-pressed', 'true')
   })
 })
