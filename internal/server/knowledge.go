@@ -26,6 +26,7 @@ func (s *Server) registerKnowledge() {
 	s.knowledge("GET /api/docs/{id}/versions/{n}", opOpen, s.openVersion)
 	s.knowledge("GET /api/docs/{id}/versions/{n}/raw", opRaw, s.downloadRaw)
 	s.knowledge("PUT /api/docs/{id}/access", opAccess, s.setAccess)
+	s.knowledge("PUT /api/docs/{id}/sharings/{sharing}/shared-by", opCorrect, s.setSharedBy)
 	s.knowledge("POST /api/captures", opCapture, s.capture)
 }
 
@@ -62,9 +63,10 @@ type recorderJSON struct {
 	Name    string `json:"name"`
 }
 
-// sharingJSON 的 sharedBy 是收錄者自己說的「原本是誰分享的」；recordedBy 是誰收錄的，由程式庫依登入身分填，
+// sharingJSON 的 sharedBy 是收錄者（或事後更正的管理者）說的「原本是誰分享的」；recordedBy 是誰收錄的，由程式庫依登入身分填，
 // 不從請求來。兩者分開，看得到文件的人才不能冒名加新版。
 type sharingJSON struct {
+	ID         string       `json:"id"`
 	Group      groupJSON    `json:"group"`
 	Source     string       `json:"source"`
 	Channel    string       `json:"channel"`
@@ -125,7 +127,7 @@ func checkedJSON(t time.Time) *string {
 }
 
 func (srv *Server) toSharing(s knowledge.Sharing) sharingJSON {
-	return sharingJSON{srv.group(s.Group), s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, s.Version, timeJSON(s.Recorded),
+	return sharingJSON{s.ID(), srv.group(s.Group), s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, s.Version, timeJSON(s.Recorded),
 		recorderJSON{s.RecordedBy.Subject, s.RecordedBy.Name}}
 }
 
@@ -257,13 +259,38 @@ func encodeFilename(name string) string {
 	return b.String()
 }
 
+// readJSON 讀一個小的 JSON 本文；不認得的欄位、多餘的內容都不收。
+func readJSON(w http.ResponseWriter, r *http.Request, in any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	return dec.Decode(in) == nil && !dec.More()
+}
+
+func (s *Server) setSharedBy(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	var in struct {
+		SharedBy string `json:"sharedBy"`
+	}
+	if !readJSON(w, r, &in) {
+		return invalidf(`body must be {"sharedBy": "name"}`)
+	}
+	if err := tooLong("sharedBy", in.SharedBy, 200); err != nil {
+		return err
+	}
+	doc, sharing := r.PathValue("id"), r.PathValue("sharing")
+	if err := s.lib.SetSharedBy(r.Context(), v, doc, sharing, in.SharedBy); err != nil {
+		return err
+	}
+	// 資料裡只留更正後的名字，是誰改的只有這裡查得到。
+	s.logger.Info("改分享者", "by", v.Subject, "doc", doc, "sharing", sharing)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (s *Server) setAccess(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
 	var in struct {
 		Allowed *bool `json:"allowed"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil || in.Allowed == nil || dec.More() {
+	if !readJSON(w, r, &in) || in.Allowed == nil {
 		return invalidf(`body must be {"allowed": true|false}`)
 	}
 	if err := s.lib.SetAccess(r.Context(), v, r.PathValue("id"), *in.Allowed); err != nil {

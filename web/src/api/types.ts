@@ -33,6 +33,8 @@ export interface Api {
   rawUrl(id: string, n: number): string
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
   setAccess(id: string, allowed: boolean, signal?: AbortSignal): Promise<void>
+  /** 更正一筆分享（Sharing.id）是誰分享的。那筆已經被別人改過就是 404。 */
+  setSharedBy(doc: string, sharing: string, sharedBy: string, signal?: AbortSignal): Promise<void>
   /** 我連結的 Discord 帳號。 */
   links(signal?: AbortSignal): Promise<DiscordLink[]>
   /** 機器人給的票是哪個 Discord 帳號的；過期或不對是 404。 */

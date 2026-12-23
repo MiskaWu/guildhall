@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -463,6 +464,9 @@ func TestConflictsAreRetried(t *testing.T) {
 	if err := lib.SetAccess(ctx, admin, "hero", false); !errors.Is(err, knowledge.ErrConflict) {
 		t.Errorf("set access that never wins: %v", err)
 	}
+	if err := lib.SetSharedBy(ctx, admin, "hero", sharings(t, lib, admin, "hero")[0].ID(), "other"); !errors.Is(err, knowledge.ErrConflict) {
+		t.Errorf("correction that never wins: %v", err)
+	}
 	repo.conflicts = 2
 	if r, err := lib.Upload(ctx, inX, upload("hero", "x", "more")); err != nil || r.Version != 2 {
 		t.Errorf("upload to an existing document after conflicts: %+v %v", r, err)
@@ -655,5 +659,158 @@ func TestSearchCostDoesNotGrowWithSharings(t *testing.T) {
 		if cost40 > 6*size {
 			t.Errorf("%q: %d bytes for a %d byte text", terms, cost40, size)
 		}
+	}
+}
+
+func sharings(t *testing.T, lib knowledge.Library, v knowledge.Viewer, doc string) []knowledge.Sharing {
+	t.Helper()
+	p, err := lib.Open(ctx, v, doc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p.Sharings
+}
+
+// Someone uploads for a colleague and says afterwards who it came from.
+func TestSetSharedBy(t *testing.T) {
+	repo := knowledge.NewMemoryRepository()
+	lib := knowledge.NewLibrary(repo)
+	r, err := lib.Upload(ctx, inX, upload("", "x", "spec"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := knowledge.Viewer{Subject: "in-x-too", Groups: []string{"x"}}
+	before := sharings(t, lib, inX, r.Doc)[0]
+	started := rev(t, repo, r.Doc)
+	for name, c := range map[string]struct {
+		v                  knowledge.Viewer
+		doc, sharing, name string
+		want               error
+	}{
+		"someone who sees it but did not record it": {other, r.Doc, before.ID(), "小芳", knowledge.ErrForbidden},
+		"another group":                        {inY, r.Doc, before.ID(), "小芳", knowledge.ErrNotFound},
+		"the recorder, no longer in the group": {knowledge.Viewer{Subject: inX.Subject, Groups: []string{"y"}}, r.Doc, before.ID(), "小芳", knowledge.ErrNotFound},
+		"nobody":                               {knowledge.Viewer{Groups: []string{"x"}}, r.Doc, before.ID(), "小芳", knowledge.ErrInvalid},
+		"an unknown sharing":                   {inX, r.Doc, strings.Repeat("0", 32), "小芳", knowledge.ErrNotFound},
+		"an unknown sharing, administrator":    {admin, r.Doc, "", "小芳", knowledge.ErrNotFound},
+		"an unknown document":                  {admin, "nope", before.ID(), "小芳", knowledge.ErrNotFound},
+		"a malformed document":                 {admin, "no pe", before.ID(), "小芳", knowledge.ErrInvalid},
+		"a blank name":                         {inX, r.Doc, before.ID(), " \t", knowledge.ErrInvalid},
+		"a name with NUL":                      {inX, r.Doc, before.ID(), "a\x00b", knowledge.ErrInvalid},
+		"a name that is not UTF-8":             {inX, r.Doc, before.ID(), "a\xffb", knowledge.ErrInvalid},
+	} {
+		if err := lib.SetSharedBy(ctx, c.v, c.doc, c.sharing, c.name); !errors.Is(err, c.want) {
+			t.Errorf("%s: want %v, got %v", name, c.want, err)
+		}
+	}
+	if err := lib.SetSharedBy(ctx, inX, r.Doc, before.ID(), before.SharedBy); err != nil {
+		t.Errorf("repeating the current name: %v", err)
+	}
+	if rev(t, repo, r.Doc) != started {
+		t.Fatal("a refused or repeated correction was saved")
+	}
+
+	if err := lib.SetSharedBy(ctx, inX, r.Doc, before.ID(), "小芳"); err != nil {
+		t.Fatal(err)
+	}
+	want := before
+	want.SharedBy = "小芳"
+	if got := sharings(t, lib, other, r.Doc); len(got) != 1 || got[0] != want {
+		t.Errorf("only SharedBy changes:\n got %+v\nwant %+v", got, want)
+	}
+	if n := len(docs(t, lib, other, knowledge.Query{SharedBy: "小芳"}).Docs); n != 1 {
+		t.Errorf("search by the corrected name: %d documents", n)
+	}
+	if n := len(docs(t, lib, other, knowledge.Query{SharedBy: before.SharedBy}).Docs); n != 0 {
+		t.Errorf("search by the old name: %d documents", n)
+	}
+	// The page the first correction was based on is outdated now.
+	if err := lib.SetSharedBy(ctx, admin, r.Doc, before.ID(), "小明"); !errors.Is(err, knowledge.ErrNotFound) {
+		t.Errorf("a correction based on an outdated page: %v", err)
+	}
+	if err := lib.SetSharedBy(ctx, admin, r.Doc, want.ID(), "小明"); err != nil {
+		t.Errorf("administrator: %v", err)
+	}
+	if got := sharings(t, lib, inX, r.Doc)[0]; got.SharedBy != "小明" || got.RecordedBy != before.RecordedBy {
+		t.Errorf("an administrator's correction keeps the recorder: %+v", got)
+	}
+}
+
+// Uploading the same thing again under the old name and correcting it too
+// leaves one sharing, whichever of the two is corrected.
+func TestCorrectionsThatMeetAreMerged(t *testing.T) {
+	for _, earlier := range []bool{true, false} {
+		lib := knowledge.NewLibrary(knowledge.NewMemoryRepository())
+		first := upload("", "x", "spec")
+		r, err := lib.Upload(ctx, inX, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := first
+		second.Doc, second.At, second.Sharing.SharedBy = r.Doc, at.Add(time.Hour), "小芳"
+		if _, err := lib.Upload(ctx, inX, second); err != nil {
+			t.Fatal(err)
+		}
+		third := second
+		third.Sharing.Channel = "elsewhere"
+		if _, err := lib.Upload(ctx, inX, third); err != nil {
+			t.Fatal(err)
+		}
+		from, to := "someone", "小芳"
+		if !earlier {
+			from, to = to, from
+		}
+		for _, s := range sharings(t, lib, inX, r.Doc) {
+			if s.SharedBy == from && s.Channel == "" {
+				if err := lib.SetSharedBy(ctx, inX, r.Doc, s.ID(), to); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		got := sharings(t, lib, inX, r.Doc)
+		if len(got) != 2 || got[0].SharedBy != to || got[0].Channel != "" || !got[0].Recorded.Equal(at) || got[1].Channel != "elsewhere" {
+			t.Errorf("correcting %s to %s: %+v", from, to, got)
+		}
+	}
+}
+
+// Two sharings of a document that differ in any one field have different IDs.
+func TestSharingIDCoversEveryFieldButRecorded(t *testing.T) {
+	base := knowledge.Sharing{Group: "g", Source: "nas", Channel: "c", SharedBy: "b", SharedOn: "2026-12-18", URL: "u", Version: 1,
+		RecordedBy: knowledge.Recorder{Subject: "s", Name: "n"}}
+	seen := map[string]string{base.ID(): "base"}
+	fields := reflect.TypeFor[knowledge.Sharing]()
+	for i := range fields.NumField() {
+		name := fields.Field(i).Name
+		s := base
+		switch f := reflect.ValueOf(&s).Elem().Field(i); name {
+		case "Recorded":
+			s.Recorded = at
+			if s.ID() != base.ID() {
+				t.Error("Recorded changes the ID")
+			}
+			continue
+		case "RecordedBy":
+			s.RecordedBy.Name = "x"
+			if seen[s.ID()] != "" {
+				t.Error("RecordedBy.Name does not change the ID")
+			}
+			s = base
+			s.RecordedBy.Subject = "x"
+		case "Version":
+			f.SetInt(2)
+		default:
+			f.SetString("x")
+		}
+		if was, dup := seen[s.ID()]; dup {
+			t.Errorf("%s has the same ID as %s", name, was)
+		}
+		seen[s.ID()] = name
+	}
+	a, b := base, base
+	a.Channel, a.SharedBy = "ab", "c"
+	b.Channel, b.SharedBy = "a", "bc"
+	if a.ID() == b.ID() {
+		t.Error("the boundary between fields does not count")
 	}
 }

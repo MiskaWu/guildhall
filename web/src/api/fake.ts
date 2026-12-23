@@ -9,22 +9,23 @@ import type {Api, CaptureInput, DiscordLink, Group, Page, Result, SearchResult, 
 const V1 = '# 升星規格 v1\n\nHERO_07 從二星升到三星需要 8 枚碎片。\n'
 const V2 = '# 升星規格 v2\n\nHERO_07 從二星升到三星需要 12 枚碎片，改為在營地確認。\n'
 const digest = (c: string) => c.repeat(64)
+const sid = (c: string) => c.repeat(32)
 
 const planning: Group = {id: 'planning', name: '企劃組'}
 const art: Group = {id: 'art', name: '美術組'}
 
-const xiaoming: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-11-18', url: 'https://example.invalid/discord/messages/1', version: 1, recordedBy: {subject: 'u-小明', name: '小明'}, recorded: '2026-11-19T02:10:00Z'}
-const xiaofang: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-02', url: 'https://example.invalid/nas/planning/hero.md', version: 2, recordedBy: {subject: 'u-bob', name: '上傳者乙'}, recorded: '2026-12-03T01:20:00Z'}
-const balanceSharing: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-05', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-12-06T03:00:00Z'}
-const legacySharing: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小芳', sharedOn: '2026-11-25', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-11-26T05:00:00Z'}
+const xiaoming: Sharing = {id: sid('1'), group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-11-18', url: 'https://example.invalid/discord/messages/1', version: 1, recordedBy: {subject: 'u-小明', name: '小明'}, recorded: '2026-11-19T02:10:00Z'}
+const xiaofang: Sharing = {id: sid('2'), group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-02', url: 'https://example.invalid/nas/planning/hero.md', version: 2, recordedBy: {subject: 'u-bob', name: '上傳者乙'}, recorded: '2026-12-03T01:20:00Z'}
+const balanceSharing: Sharing = {id: sid('3'), group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-05', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-12-06T03:00:00Z'}
+const legacySharing: Sharing = {id: sid('4'), group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小芳', sharedOn: '2026-11-25', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-11-26T05:00:00Z'}
 
 const heroV1: Version = {n: 1, digest: digest('a'), title: '角色升星設計', author: '企劃甲', name: 'hero.md', text: V1, captured: '2026-11-19T02:10:00Z'}
 const heroV2: Version = {n: 2, digest: digest('b'), title: '角色升星設計', author: '企劃甲', name: 'hero.md', text: V2, captured: '2026-12-03T01:20:00Z'}
 const balanceV1: Version = {n: 1, digest: digest('c'), title: '平衡數值表', author: '企劃乙', name: 'balance.xlsx', text: '等級 碎片 1 12', captured: '2026-12-06T03:00:00Z'}
 const legacyV1: Version = {n: 1, digest: digest('d'), title: '舊任務表', author: '企劃丙', name: 'quests.md', text: '# 舊任務表\n\n已停用的任務清單。\n', captured: '2026-11-26T05:00:00Z'}
 // 中間版本（第 2 版）分享給了別的群組：這位觀看者能開的版本是 [1, 3]，版本號有空號。
-const gapSharing1: Sharing = {group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-08', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-12-09T03:00:00Z'}
-const gapSharing3: Sharing = {group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-12-12', url: '', version: 3, recordedBy: {subject: 'u-小明', name: '小明'}, recorded: '2026-12-13T03:00:00Z'}
+const gapSharing1: Sharing = {id: sid('5'), group: planning, source: 'nas', channel: '企劃目錄', sharedBy: '小芳', sharedOn: '2026-12-08', url: '', version: 1, recordedBy: {subject: 'u-小芳', name: '小芳'}, recorded: '2026-12-09T03:00:00Z'}
+const gapSharing3: Sharing = {id: sid('6'), group: planning, source: 'discord', channel: '玩法設計', sharedBy: '小明', sharedOn: '2026-12-12', url: '', version: 3, recordedBy: {subject: 'u-小明', name: '小明'}, recorded: '2026-12-13T03:00:00Z'}
 const gapV1: Version = {n: 1, digest: digest('f'), title: '缺號示範', author: '企劃丁', name: 'gap.md', text: '# 缺號 v1\n\n缺號示範的第一版。\n', captured: '2026-12-09T03:00:00Z'}
 const gapV3: Version = {n: 3, digest: digest('g'), title: '缺號示範', author: '企劃丁', name: 'gap.md', text: '# 缺號 v3\n\n缺號示範的第三版。\n', captured: '2026-12-13T03:00:00Z'}
 
@@ -75,10 +76,10 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** 測試用：記下畫面送了什麼。 */
-export type FakeApi = Api & {calls: {capture: CaptureInput[]; setAccess: {id: string; allowed: boolean}[]; logout: number; startLink: string[]; unlink: number}}
+export type FakeApi = Api & {calls: {capture: CaptureInput[]; setAccess: {id: string; allowed: boolean}[]; setSharedBy: {id: string; sharing: string; sharedBy: string}[]; logout: number; startLink: string[]; unlink: number}}
 
 export function createFakeApi(delayMs = 120): FakeApi {
-  const calls: FakeApi['calls'] = {capture: [], setAccess: [], logout: 0, startLink: [], unlink: 0}
+  const calls: FakeApi['calls'] = {capture: [], setAccess: [], setSharedBy: [], logout: 0, startLink: [], unlink: 0}
   let links: DiscordLink[] = [{handle: 'demo_dc', linked: '2026-12-20T02:00:00Z'}]
   return {
     calls,
@@ -114,6 +115,10 @@ export function createFakeApi(delayMs = 120): FakeApi {
     async setAccess(id, allowed, signal) {
       await wait(delayMs, signal)
       calls.setAccess.push({id, allowed})
+    },
+    async setSharedBy(id, sharing, sharedBy, signal) {
+      await wait(delayMs, signal)
+      calls.setSharedBy.push({id, sharing, sharedBy})
     },
     async links(signal) {
       await wait(delayMs, signal)

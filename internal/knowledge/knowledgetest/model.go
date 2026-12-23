@@ -39,6 +39,8 @@ import (
 //	T  like A but under another title
 //	S  like M, scheduled under a stale epoch
 //	U  a viewer of group y uploads text A to the document for group y
+//	N  that viewer says 小明 originally shared the first sharing they recorded,
+//	   else the first they see, else one that does not exist
 //
 // Every capture's Sharing carries a forged RecordedBy that the library must
 // replace: with the operator for a source, with the uploader for U. U after
@@ -46,7 +48,7 @@ import (
 // the upload but the uploader's latest (B) does not, so a new version is due.
 // After each history, malformed input (a source outside Sources(), a capture
 // without a recorder) must be refused with ErrInvalid and change nothing.
-const Alphabet = "GRABCMLTSU"
+const Alphabet = "GRABCMLTSUN"
 
 const (
 	doc    = "hero"
@@ -77,6 +79,7 @@ type step struct {
 	sharing knowledge.Sharing
 	late    bool
 	upload  bool
+	sharer  string // the name a correction gives; the other fields are unused then
 }
 
 var steps = map[byte]step{
@@ -90,6 +93,7 @@ var steps = map[byte]step{
 	'T': {action: knowledge.Capture, text: textA, title: title2, sharing: ming},
 	'S': {action: knowledge.Missing, late: true},
 	'U': {action: knowledge.Capture, text: textA, title: title, sharing: fang, upload: true},
+	'N': {sharer: "小明"},
 }
 
 var viewers = []knowledge.Viewer{
@@ -164,6 +168,14 @@ type model struct {
 // refusal returns the error the step must be refused with, or nil.
 func (m *model) refusal(s step) error {
 	switch {
+	case s.sharer != "":
+		target, ok := m.correctable()
+		if !ok {
+			return knowledge.ErrNotFound
+		}
+		if target.RecordedBy.Subject != uploader.Subject {
+			return knowledge.ErrForbidden
+		}
 	case s.upload:
 		if len(m.visible(uploader)) == 0 {
 			return knowledge.ErrNotFound
@@ -176,8 +188,47 @@ func (m *model) refusal(s step) error {
 	return nil
 }
 
+// correctable is the sharing step N names: the first one the uploader
+// recorded, else the first they see.
+func (m *model) correctable() (knowledge.Sharing, bool) {
+	seen := m.visible(uploader)
+	for _, s := range seen {
+		if s.RecordedBy.Subject == uploader.Subject {
+			return s, true
+		}
+	}
+	if len(seen) == 0 {
+		return knowledge.Sharing{}, false
+	}
+	return seen[0], true
+}
+
+// rename folds an accepted correction: what results is recorded once, since
+// the earlier of two that become identical.
+func (m *model) rename(target knowledge.Sharing, name string) {
+	var kept []knowledge.Sharing
+	for _, s := range m.sharings {
+		if s == target {
+			s.SharedBy = name
+		}
+		if i := slices.IndexFunc(kept, func(o knowledge.Sharing) bool { return sameSharing(o, s) }); i >= 0 {
+			if s.Recorded.Before(kept[i].Recorded) {
+				kept[i].Recorded = s.Recorded
+			}
+			continue
+		}
+		kept = append(kept, s)
+	}
+	m.sharings = kept
+}
+
 // apply folds an accepted step and returns the receipt of a capture.
 func (m *model) apply(s step, at time.Time) knowledge.Receipt {
+	if s.sharer != "" {
+		target, _ := m.correctable()
+		m.rename(target, s.sharer)
+		return knowledge.Receipt{}
+	}
 	switch s.action {
 	case knowledge.Grant:
 		if !m.allowed {
@@ -242,7 +293,10 @@ func replay(t *testing.T, lib knowledge.Library, history string) {
 		want := m.refusal(s)
 		var err error
 		var got knowledge.Receipt
-		if s.upload {
+		if s.sharer != "" {
+			target, _ := m.correctable() // the zero Sharing names none
+			err = lib.SetSharedBy(ctx, uploader, doc, target.ID(), s.sharer)
+		} else if s.upload {
 			got, err = lib.Upload(ctx, uploader, knowledge.Upload{Doc: doc, At: at, Title: s.title, Author: author,
 				Name: name, Raw: []byte(s.text), Text: s.text, Sharing: s.sharing})
 		} else {

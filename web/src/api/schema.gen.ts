@@ -207,6 +207,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/docs/{id}/sharings/{sharing}/shared-by": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Correct who originally shared one sharing
+         * @description For the person who recorded the sharing and for administrators; anyone
+         *     else who sees it gets 403. Only sharedBy changes: recordedBy still says
+         *     who recorded it. Since Sharing.id depends on sharedBy, a correction
+         *     based on a page somebody else has corrected meanwhile answers 404 and
+         *     changes nothing; load the page again.
+         */
+        put: operations["setSharedBy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/captures": {
         parameters: {
             query?: never;
@@ -335,10 +359,12 @@ export interface components {
          */
         Source: "discord" | "nas" | "drive" | "other";
         Sharing: {
+            /** @description Names this sharing within its document. It changes when sharedBy is corrected, so never store it */
+            id: string;
             group: components["schemas"]["Group"];
             source: components["schemas"]["Source"];
             channel: string;
-            /** @description Who originally shared it, as the recorder stated; free text */
+            /** @description Who originally shared it, as the recorder or an administrator stated; free text */
             sharedBy: string;
             /** Format: date */
             sharedOn: string;
@@ -452,6 +478,8 @@ export interface components {
         DocID: components["schemas"]["DocID"];
         /** @description Version number from 1. Anything else answers 404, like a version that does not exist. */
         VersionN: number;
+        /** @description Sharing.id. Anything else answers 404, like a sharing that does not exist. */
+        SharingID: string;
     };
     requestBodies: never;
     headers: never;
@@ -710,6 +738,40 @@ export interface operations {
         };
         responses: {
             /** @description Applied; repeating the current state changes nothing */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    setSharedBy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DocID"];
+                /** @description Sharing.id. Anything else answers 404, like a sharing that does not exist. */
+                sharing: components["parameters"]["SharingID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Not only white space */
+                    sharedBy: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Corrected; repeating the current name changes nothing */
             204: {
                 headers: {
                     [name: string]: unknown;

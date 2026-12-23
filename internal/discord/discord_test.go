@@ -218,6 +218,21 @@ func TestSameMessageTwice(t *testing.T) {
 			t.Errorf("第 %d 個：先 %+v 後 %+v", i, a, b)
 		}
 	}
+	// 事後更正過分享者的，再按一次也認得，不會用訊息作者的名字再記一筆。
+	doc := first.Items[0].Doc
+	page, err := f.lib.Open(t.Context(), alice, doc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.lib.SetSharedBy(t.Context(), alice, doc, page.Sharings[0].ID(), "小芳"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := f.Capture(t.Context(), alice, m); err != nil || !res.Items[0].Already {
+		t.Errorf("更正過分享者之後再按一次：%+v %v", res, err)
+	}
+	if page, _ = f.lib.Open(t.Context(), alice, doc, 0); len(page.Sharings) != 1 || page.Sharings[0].SharedBy != "小芳" {
+		t.Errorf("更正過的名字要留著，只有一筆：%+v", page.Sharings)
+	}
 	other := m
 	other.ID = "300000000000000002"
 	if res, err := f.Capture(t.Context(), alice, other); err != nil || res.Items[0].Already {

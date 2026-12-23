@@ -14,6 +14,7 @@ import {DocumentViewer} from '../viewers/DocumentViewer.tsx'
 import {useApi} from './apiContext.tsx'
 import {DocLink} from './DocLink.tsx'
 import {DocUnavailable} from './DocUnavailable.tsx'
+import {SharerEdit} from './SharerEdit.tsx'
 import styles from './features.module.css'
 import {lastSearch} from './lastSearch.ts'
 import {usePage} from './queries.ts'
@@ -182,10 +183,10 @@ function DocContent() {
         <aside className={styles.aside}>
           <h2>這份文件被分享過的地方</h2>
           <ul className={styles.sideList}>
-            {p.sharings.map((s, i) => {
+            {p.sharings.map((s) => {
               const orig = safeHttpUrl(s.url)
               return (
-                <li key={i} className={styles.sideItem}>
+                <li key={s.id} className={styles.sideItem}>
                   <DocLink
                     to={{documentId: p.doc, versionId: String(s.version)}}
                     className={styles.sideLink}
@@ -202,11 +203,14 @@ function DocContent() {
                       <span className={`${styles.small} ${styles.muted}`}>由 {s.recordedBy.name} 收錄</span>
                     </span>
                   </DocLink>
-                  {orig ? (
-                    <a href={orig} target="_blank" rel="noreferrer noopener" className={styles.sideOriginal}>
-                      原連結
-                    </a>
-                  ) : null}
+                  <div className={styles.sideActions}>
+                    {orig ? (
+                      <a href={orig} target="_blank" rel="noreferrer noopener" className={styles.tap}>
+                        原連結
+                      </a>
+                    ) : null}
+                    <SharerEdit doc={p.doc} sharing={s} />
+                  </div>
                 </li>
               )
             })}

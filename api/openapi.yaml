@@ -222,6 +222,37 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Busy" }
+  /api/docs/{id}/sharings/{sharing}/shared-by:
+    put:
+      operationId: setSharedBy
+      tags: [knowledge]
+      summary: Correct who originally shared one sharing
+      description: |
+        For the person who recorded the sharing and for administrators; anyone
+        else who sees it gets 403. Only sharedBy changes: recordedBy still says
+        who recorded it. Since Sharing.id depends on sharedBy, a correction
+        based on a page somebody else has corrected meanwhile answers 404 and
+        changes nothing; load the page again.
+      parameters:
+        - $ref: "#/components/parameters/DocID"
+        - $ref: "#/components/parameters/SharingID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sharedBy]
+              additionalProperties: false
+              properties:
+                sharedBy: { type: string, minLength: 1, maxLength: 200, description: Not only white space }
+      responses:
+        "204": { description: Corrected; repeating the current name changes nothing }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Busy" }
   /api/captures:
     post:
       operationId: capture
@@ -376,6 +407,12 @@ components:
       required: true
       description: Version number from 1. Anything else answers 404, like a version that does not exist.
       schema: { type: integer, minimum: 1 }
+    SharingID:
+      name: sharing
+      in: path
+      required: true
+      description: Sharing.id. Anything else answers 404, like a sharing that does not exist.
+      schema: { type: string }
   responses:
     Page:
       description: The opened version with what the viewer may see of the document
@@ -468,12 +505,13 @@ components:
       description: "Where the document was shared: Discord, a NAS folder, a cloud drive, or other for places Guildhall does not capture from. Display labels belong to the client."
     Sharing:
       type: object
-      required: [group, source, channel, sharedBy, sharedOn, url, version, recorded, recordedBy]
+      required: [id, group, source, channel, sharedBy, sharedOn, url, version, recorded, recordedBy]
       properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$", description: "Names this sharing within its document. It changes when sharedBy is corrected, so never store it" }
         group: { $ref: "#/components/schemas/Group" }
         source: { $ref: "#/components/schemas/Source" }
         channel: { type: string }
-        sharedBy: { type: string, description: "Who originally shared it, as the recorder stated; free text" }
+        sharedBy: { type: string, description: "Who originally shared it, as the recorder or an administrator stated; free text" }
         sharedOn: { type: string, format: date }
         url: { type: string }
         version: { type: integer, minimum: 1, description: The version this sharing pinned }

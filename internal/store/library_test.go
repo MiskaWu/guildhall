@@ -9,7 +9,7 @@ import (
 )
 
 // modelLength is the longest history knowledgetest enumerates. The alphabet
-// has 10 letters, so length 2 is 110 histories and length 3 is 1,110. The
+// has 11 letters, so length 2 is 132 histories and length 3 is 1,463. The
 // length is chosen so this test stays under a minute on a busy machine (see
 // the commit that set it); tools/checks/store.mjs derives the history count
 // it expects from this constant and the alphabet.

@@ -22,6 +22,7 @@ const (
 	opRaw     op = "raw"
 	opAccess  op = "access"
 	opCapture op = "capture"
+	opCorrect op = "correct"
 )
 
 // errTooLarge 是伺服器自己的錯誤：上傳超過大小上限。
@@ -42,12 +43,12 @@ type errorRule struct {
 
 var (
 	readOps  = []op{opSearch, opOpen, opRaw}
-	writeOps = []op{opAccess, opCapture}
+	writeOps = []op{opAccess, opCapture, opCorrect}
 )
 
 func all(status int) map[op]int { return byKind(status, status) }
 
-// byKind 讀取類操作（搜尋、開啟、下載）一個狀態碼，寫入類操作（撤下、上傳）另一個。
+// byKind 讀取類操作（搜尋、開啟、下載）一個狀態碼，寫入類操作（撤下、上傳、改分享者）另一個。
 func byKind(read, write int) map[op]int {
 	m := map[op]int{}
 	for _, o := range readOps {

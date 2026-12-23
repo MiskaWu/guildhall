@@ -190,6 +190,81 @@ describe('文件頁', () => {
     expect(within(aside).getAllByText(/^由 .+ 收錄$/).map((e) => e.textContent)).toEqual(['由 小明 收錄', '由 上傳者乙 收錄'])
   })
 
+  describe('改分享者', () => {
+    const asUser = (subject: string, admin: boolean) => {
+      const api = createFakeApi(0)
+      const real = api.me.bind(api)
+      api.me = async (s) => ({...(await real(s)), subject, admin})
+      return api
+    }
+    const openForm = async () => {
+      fireEvent.click(await screen.findByRole('button', {name: '改分享者（現在是 小芳）'}))
+      return screen.getByRole('textbox', {name: '分享者'}) as HTMLInputElement
+    }
+
+    it('只有自己收錄的那幾筆有按鈕；管理者每一筆都有；別人的一顆都沒有', async () => {
+      const names = () => screen.queryAllByRole('button', {name: /^改分享者/}).map((b) => b.getAttribute('aria-label'))
+      renderAt('/docs/hero', asUser('u-bob', false))
+      await screen.findByLabelText('文件內容')
+      expect(names()).toEqual(['改分享者（現在是 小芳）'])
+      cleanup()
+      renderAt('/docs/hero', asUser('demo', true))
+      await screen.findByLabelText('文件內容')
+      expect(names()).toHaveLength(2)
+      cleanup()
+      renderAt('/docs/hero', asUser('u-carol', false))
+      await screen.findByLabelText('文件內容')
+      expect(names()).toEqual([])
+    })
+
+    it('帶著現在的名字打開；送出的是那一筆與去掉空白的新名字；存好後重新讀文件、焦點回到按鈕', async () => {
+      const api = asUser('u-bob', false)
+      const page = vi.spyOn(api, 'page')
+      renderAt('/docs/hero', api)
+      const box = await openForm()
+      expect(box.value).toBe('小芳')
+      expect(screen.getByText('收錄者仍然是 上傳者乙')).toBeTruthy()
+      const save = screen.getByRole('button', {name: '儲存'}) as HTMLButtonElement
+      expect(save.disabled).toBe(true) // 沒改就不用存
+      fireEvent.change(box, {target: {value: ' 小美 '}})
+      const reads = page.mock.calls.length
+      fireEvent.click(save)
+      await waitFor(() => expect(screen.queryByRole('textbox', {name: '分享者'})).toBeNull())
+      expect(api.calls.setSharedBy).toEqual([{id: 'hero', sharing: '2'.repeat(32), sharedBy: '小美'}])
+      await waitFor(() => expect(page.mock.calls.length).toBeGreaterThan(reads))
+      expect(document.activeElement).toBe(screen.getByRole('button', {name: /^改分享者/}))
+    })
+
+    it('留白或超過 200 字存不了；取消就什麼都不送', async () => {
+      const api = asUser('u-bob', false)
+      renderAt('/docs/hero', api)
+      const box = await openForm()
+      fireEvent.change(box, {target: {value: '  '}})
+      expect(await screen.findByText('請填是誰分享的')).toBeTruthy()
+      fireEvent.submit(box.closest('form')!)
+      fireEvent.change(box, {target: {value: '字'.repeat(201)}})
+      expect(await screen.findByText('分享者最多 200 字')).toBeTruthy()
+      fireEvent.submit(box.closest('form')!)
+      fireEvent.click(screen.getByRole('button', {name: '取消'}))
+      expect(screen.queryByRole('textbox', {name: '分享者'})).toBeNull()
+      expect(api.calls.setSharedBy).toEqual([])
+    })
+
+    it('別人先改過（404）與其他失敗各說各的，填的字還在', async () => {
+      for (const [error, text] of [[new ApiError(404, 'http_404', '找不到，或你沒有權限查看'), '這筆分享剛被改過，請重新整理頁面再改。'], [new ApiError(503, 'http_503', '伺服器正忙，請稍後再試'), '沒有改成：伺服器正忙，請稍後再試']] as const) {
+        const api = asUser('u-bob', false)
+        api.setSharedBy = () => Promise.reject(error)
+        renderAt('/docs/hero', api)
+        const box = await openForm()
+        fireEvent.change(box, {target: {value: '小美'}})
+        fireEvent.click(screen.getByRole('button', {name: '儲存'}))
+        expect((await screen.findByRole('alert')).textContent).toBe(text)
+        expect(box.value).toBe('小美')
+        cleanup()
+      }
+    })
+  })
+
   it.each(['1)', '01', '1.0', '', 'one'])('版本參數 v=%j 不合法：和「找不到」同一句話，不會默默開最新版', async (v) => {
     renderAt('/docs/hero?v=' + encodeURIComponent(v))
     expect((await screen.findByRole('alert')).textContent).toBe('找不到，或你沒有權限查看')

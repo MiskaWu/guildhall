@@ -2,6 +2,9 @@ package knowledge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"time"
@@ -31,6 +34,14 @@ import (
 //   - The library sets Sharing.RecordedBy, whatever the caller put there: the
 //     viewer for Upload, Change.Recorder for Apply. SharedBy is what the
 //     caller says about who originally shared it; RecordedBy is who recorded it.
+//   - SharedBy can be corrected afterwards (SetSharedBy) by the person who
+//     recorded the sharing and by administrators, while they see it. Nothing
+//     else changes, RecordedBy, Recorded and Checked included. A sharing the
+//     viewer does not see and one that does not exist, or no longer does under
+//     that ID because somebody corrected it first, are ErrNotFound alike; one
+//     they see but did not record is ErrForbidden; a blank name is ErrInvalid.
+//     A sharing that a correction makes identical to another one is merged
+//     into it, and the earlier Recorded stays.
 //   - A viewer sees a sharing when the document is granted and the sharing's
 //     group is one of the viewer's groups; administrators see every sharing of
 //     a granted document. A viewer can open exactly the versions pinned by the
@@ -185,6 +196,17 @@ type Sharing struct {
 	RecordedBy Recorder  // set by the library: who recorded it
 }
 
+// ID names s among the sharings of its document. It is derived from every field
+// but Recorded, which is what makes two sharings identical, so it is unique in
+// a document and changes when SharedBy is corrected: a correction based on an
+// outdated page finds nothing instead of overwriting the newer one.
+func (s Sharing) ID() string {
+	// A JSON array keeps the boundaries between fields; strings and a number always encode.
+	b, _ := json.Marshal([]any{s.Group, s.Source, s.Channel, s.SharedBy, s.SharedOn, s.URL, s.Version, s.RecordedBy.Subject, s.RecordedBy.Name})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
+}
+
 // Version is one retained copy of a document.
 type Version struct {
 	N        int    // 1-based
@@ -283,6 +305,9 @@ type Library interface {
 	// may (ErrForbidden); a document that was never stored is ErrNotFound. A
 	// revoked document can be granted again by ID.
 	SetAccess(ctx context.Context, v Viewer, doc string, allowed bool) error
+	// SetSharedBy corrects who originally shared one sharing (a Sharing.ID of
+	// doc); see the rules above. Repeating the current name changes nothing.
+	SetSharedBy(ctx context.Context, v Viewer, doc, sharing, name string) error
 	Search(ctx context.Context, v Viewer, q Query) (Results, error)
 	// Open returns the given version, or Latest when version is 0.
 	Open(ctx context.Context, v Viewer, doc string, version int) (Page, error)

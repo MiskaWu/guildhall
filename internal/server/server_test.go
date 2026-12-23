@@ -95,6 +95,12 @@ func (l *injectLib) SetAccess(ctx context.Context, v knowledge.Viewer, doc strin
 	}
 	return l.Library.SetAccess(ctx, v, doc, allowed)
 }
+func (l *injectLib) SetSharedBy(ctx context.Context, v knowledge.Viewer, doc, sharing, name string) error {
+	if err := l.injected(); err != nil {
+		return err
+	}
+	return l.Library.SetSharedBy(ctx, v, doc, sharing, name)
+}
 func (l *injectLib) Search(ctx context.Context, v knowledge.Viewer, q knowledge.Query) (knowledge.Results, error) {
 	if err := l.injected(); err != nil {
 		return knowledge.Results{}, err
@@ -213,7 +219,7 @@ func probe(pattern string) (method, path string) {
 	if m, p, ok := strings.Cut(pattern, " "); ok {
 		method, path = m, p
 	}
-	path = strings.NewReplacer("{id}", "doc-1", "{n}", "1").Replace(path)
+	path = strings.NewReplacer("{id}", "doc-1", "{n}", "1", "{sharing}", "s-1").Replace(path)
 	if strings.HasSuffix(path, "/") && path != "/" {
 		path += "probe"
 	}

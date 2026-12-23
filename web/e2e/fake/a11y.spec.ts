@@ -18,6 +18,20 @@ test('收錄頁送出失敗：每個錯誤訊息都接在欄位上，焦點移�
   }
 })
 
+test('改分享者：打開就能直接打字，組字中按 Enter 不送出，取消後焦點回到按鈕', async ({page}) => {
+  await page.goto(`/docs/${seed.doc.id}`)
+  const open = page.getByRole('button', {name: /^改分享者/}).first()
+  await open.click()
+  const box = page.getByRole('textbox', {name: '分享者'})
+  await expect(box).toBeFocused()
+  await box.fill('小美')
+  await box.dispatchEvent('keydown', {key: 'Enter', isComposing: true, keyCode: 229})
+  await expect(box).toBeVisible()
+  await page.getByRole('button', {name: '取消'}).click()
+  await expect(box).toHaveCount(0)
+  await expect(open).toBeFocused()
+})
+
 test('搜尋頁送出後，焦點還在剛才輸入的欄位（表單不會被整個重建）', async ({page}) => {
   await page.goto('/search')
   const box = page.getByRole('searchbox', {name: /關鍵字/})

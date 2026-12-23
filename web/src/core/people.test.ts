@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {initialOf, otherRecorder} from './people.ts'
+import {canCorrectSharer, initialOf, otherRecorder} from './people.ts'
 
 describe('initialOf', () => {
   it('取第一個字', () => {
@@ -7,6 +7,15 @@ describe('initialOf', () => {
     expect(initialOf('  alice')).toBe('a')
     expect(initialOf('😀笑')).toBe('😀')
     expect(initialOf('')).toBe('?')
+  })
+})
+
+describe('canCorrectSharer', () => {
+  it('收錄的人和管理者可以；只是被填成分享者的人不行', () => {
+    const s = {sharedBy: 'bob', recordedBy: {subject: 'u-alice', name: 'alice'}}
+    expect(canCorrectSharer({subject: 'u-alice', admin: false}, s)).toBe(true)
+    expect(canCorrectSharer({subject: 'u-dave', admin: true}, s)).toBe(true)
+    expect(canCorrectSharer({subject: 'u-bob', admin: false}, s)).toBe(false)
   })
 })
 

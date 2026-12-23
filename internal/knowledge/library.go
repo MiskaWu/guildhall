@@ -214,12 +214,18 @@ func capture(d *Document, c capturing, base int) (int, bool) {
 	s := c.Sharing
 	s.Version, s.Recorded = n, c.At
 	s.RecordedBy = c.Recorder
-	if !slices.ContainsFunc(d.Sharings, func(o Sharing) bool { o.Recorded = s.Recorded; return o == s }) {
+	if !slices.ContainsFunc(d.Sharings, func(o Sharing) bool { return sameSharing(o, s) }) {
 		d.Sharings = append(d.Sharings, s)
 	}
 	d.Missing, d.Restored = false, false
 	d.Checked = c.At
 	return n, created
+}
+
+// sameSharing reports whether a and b are identical: every field but Recorded.
+func sameSharing(a, b Sharing) bool {
+	a.Recorded = b.Recorded
+	return a == b
 }
 
 // sees reports whether v sees the document at all.
@@ -304,6 +310,54 @@ func (l *library) SetAccess(ctx context.Context, v Viewer, doc string, allowed b
 		}
 		return setAccess(d, allowed), nil
 	})
+}
+
+func (l *library) SetSharedBy(ctx context.Context, v Viewer, doc, sharing, name string) error {
+	if !ValidID(doc) {
+		return invalid("malformed document id")
+	}
+	if err := cleanText(name); err != nil {
+		return err
+	}
+	if strings.TrimSpace(name) == "" {
+		return invalid("the sharer needs a name")
+	}
+	if strings.TrimSpace(v.Subject) == "" {
+		return invalid("a correction needs a viewer")
+	}
+	return l.update(ctx, doc, func(d *Document) (bool, error) {
+		seen := visibleSharings(*d, v)
+		i := slices.IndexFunc(seen, func(s Sharing) bool { return s.ID() == sharing })
+		if i < 0 {
+			return false, ErrNotFound
+		}
+		old := seen[i]
+		if !v.Admin && old.RecordedBy.Subject != v.Subject {
+			return false, ErrForbidden
+		}
+		if old.SharedBy == name {
+			return false, nil
+		}
+		correct(d, old, name)
+		return true, nil
+	})
+}
+
+// correct renames the sharer of old, one of d's sharings, and merges it into
+// the sharing it becomes identical to, if any.
+func correct(d *Document, old Sharing, name string) {
+	at := slices.Index(d.Sharings, old)
+	fixed := old
+	fixed.SharedBy = name
+	twin := slices.IndexFunc(d.Sharings, func(s Sharing) bool { return sameSharing(s, fixed) })
+	if twin < 0 {
+		d.Sharings[at] = fixed
+		return
+	}
+	if fixed.Recorded.Before(d.Sharings[twin].Recorded) {
+		d.Sharings[twin].Recorded = fixed.Recorded
+	}
+	d.Sharings = slices.Delete(d.Sharings, at, at+1)
 }
 
 // ---- reads ----

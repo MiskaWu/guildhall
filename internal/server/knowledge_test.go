@@ -485,6 +485,9 @@ func (l fakeLib) Upload(context.Context, knowledge.Viewer, knowledge.Upload) (kn
 	return knowledge.Receipt{}, l.err
 }
 func (l fakeLib) SetAccess(context.Context, knowledge.Viewer, string, bool) error { return l.err }
+func (l fakeLib) SetSharedBy(context.Context, knowledge.Viewer, string, string, string) error {
+	return l.err
+}
 func (l fakeLib) Search(context.Context, knowledge.Viewer, knowledge.Query) (knowledge.Results, error) {
 	return knowledge.Results{}, l.err
 }
@@ -498,16 +501,16 @@ func (l fakeLib) Raw(context.Context, knowledge.Viewer, string, int) (knowledge.
 // expectedStatus 是人工寫下的標準答案，和正式程式的 errorTable 各寫各的，兩邊不一致測試就紅。
 // 錯誤的種類取自 port.go 宣告的每一個 Err*，加上伺服器自己的 errTooLarge 與一個沒人認得的錯誤。
 var expectedStatus = map[string]map[op]int{
-	"ErrNotFound": {opSearch: 404, opOpen: 404, opRaw: 404, opAccess: 404, opCapture: 404},
-	"ErrInvalid":  {opSearch: 400, opOpen: 400, opRaw: 400, opAccess: 422, opCapture: 422},
+	"ErrNotFound": {opSearch: 404, opOpen: 404, opRaw: 404, opAccess: 404, opCapture: 404, opCorrect: 404},
+	"ErrInvalid":  {opSearch: 400, opOpen: 400, opRaw: 400, opAccess: 422, opCapture: 422, opCorrect: 422},
 	// 讀取路由上「看不到」就是「不存在」：Forbidden 對外一律 404；讀取不會寫入，回 Conflict 是程式有誤，500。
-	"ErrForbidden": {opSearch: 404, opOpen: 404, opRaw: 404, opAccess: 403, opCapture: 403},
-	"ErrConflict":  {opSearch: 500, opOpen: 500, opRaw: 500, opAccess: 503, opCapture: 503},
-	"ErrTimeout":   {opSearch: 503, opOpen: 503, opRaw: 503, opAccess: 503, opCapture: 503},
-	"errTooLarge":  {opSearch: 413, opOpen: 413, opRaw: 413, opAccess: 413, opCapture: 413},
+	"ErrForbidden": {opSearch: 404, opOpen: 404, opRaw: 404, opAccess: 403, opCapture: 403, opCorrect: 403},
+	"ErrConflict":  {opSearch: 500, opOpen: 500, opRaw: 500, opAccess: 503, opCapture: 503, opCorrect: 503},
+	"ErrTimeout":   {opSearch: 503, opOpen: 503, opRaw: 503, opAccess: 503, opCapture: 503, opCorrect: 503},
+	"errTooLarge":  {opSearch: 413, opOpen: 413, opRaw: 413, opAccess: 413, opCapture: 413, opCorrect: 413},
 	// ErrDenied 只會從來源的 Apply 出現；真的出現在 HTTP 路由就是程式有誤，當作 500。
-	"ErrDenied": {opSearch: 500, opOpen: 500, opRaw: 500, opAccess: 500, opCapture: 500},
-	"unknown":   {opSearch: 500, opOpen: 500, opRaw: 500, opAccess: 500, opCapture: 500},
+	"ErrDenied": {opSearch: 500, opOpen: 500, opRaw: 500, opAccess: 500, opCapture: 500, opCorrect: 500},
+	"unknown":   {opSearch: 500, opOpen: 500, opRaw: 500, opAccess: 500, opCapture: 500, opCorrect: 500},
 }
 
 var errorsByName = map[string]error{
@@ -523,6 +526,8 @@ func requestFor(t *testing.T, f *fixture, r Route) (method, path, contentType st
 	switch r.Op {
 	case opAccess:
 		return method, path, "application/json", []byte(`{"allowed":true}`)
+	case opCorrect:
+		return method, path, "application/json", []byte(`{"sharedBy":"小芳"}`)
 	case opCapture:
 		b, ct := multipartBody(t, validFields("planning"), "a.md", "x")
 		return method, path, ct, b.Bytes()
@@ -540,8 +545,8 @@ func TestErrorTableCoversEveryRouteAndErrorType(t *testing.T) {
 			ops[r.Op] = true
 		}
 	}
-	if len(knowledgeRoutes) != 6 {
-		t.Fatalf("契約有 6 條知識路由，實際註冊了 %d 條", len(knowledgeRoutes))
+	if len(knowledgeRoutes) != 7 {
+		t.Fatalf("契約有 7 條知識路由，實際註冊了 %d 條", len(knowledgeRoutes))
 	}
 	// 表本身：每個操作都有表態、操作集合與路由一致、同一個錯誤不重複出現。
 	seen := map[error]bool{}

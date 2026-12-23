@@ -65,6 +65,14 @@ export function captureRequest(f: CaptureForm<unknown & {size: number}>, doc?: s
   return out
 }
 
+const tooLong = (value: string | undefined, max: number, name: string) => (value !== undefined && chars(value) > max ? `${name}最多 ${max} 字` : undefined)
+
+/** 事後更正分享者時的檢查：上傳時可以留白（用自己的名字），更正時不行。 */
+export function sharerError(name: string): string | null {
+  const v = name.trim()
+  return v ? (tooLong(v, contract.capture.sharedByMax, '分享者') ?? null) : '請填是誰分享的'
+}
+
 export function validateCapture(f: CaptureForm<{size: number}>): CaptureErrors {
   const e: CaptureErrors = {}
   const req = captureRequest(f)
@@ -78,7 +86,6 @@ export function validateCapture(f: CaptureForm<{size: number}>): CaptureErrors {
     if (!(urlPattern.test(req.url) && safeHttpUrl(req.url))) e.url = '原連結要以 http:// 或 https:// 開頭'
     else if (chars(req.url) > contract.capture.urlMax) e.url = `原連結最多 ${contract.capture.urlMax} 字`
   }
-  const tooLong = (value: string | undefined, max: number, name: string) => (value !== undefined && chars(value) > max ? `${name}最多 ${max} 字` : undefined)
   const t = tooLong(req.title, contract.capture.titleMax, '標題')
   if (t) e.title = t
   const a = tooLong(req.author, contract.capture.authorMax, '文件作者')

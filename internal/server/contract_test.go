@@ -235,6 +235,15 @@ func TestContractConformance(t *testing.T) {
 	decode(t, body, &rec)
 	// 同一份文件第二版，才有多個版本與多筆分享可驗。
 	f.upload(t, alice, append(validFields("everyone"), formField{"doc", rec.Doc}), "升星.md", "升星規格內容第二版")
+	correct := func(c *http.Client, sharing, body string) *http.Response {
+		resp, _ := f.send(t, c, "PUT", "/api/docs/"+rec.Doc+"/sharings/"+sharing+"/shared-by", "application/json", strings.NewReader(body))
+		return resp
+	}
+	second := f.sharings(t, alice, rec.Doc)[0]
+	if resp := correct(alice, second.ID, `{"sharedBy":"小芳"}`); resp.StatusCode != 204 {
+		t.Fatalf("改分享者 %d", resp.StatusCode)
+	}
+	second = f.sharings(t, alice, rec.Doc)[0]
 
 	f.get(t, alice, "GET", "/api/search?q=%E5%8D%87%E6%98%9F&sharedBy=Alice&from=2026-01-01&to=2026-12-31&source=other")
 	f.get(t, alice, "GET", "/api/docs/"+rec.Doc)
@@ -253,8 +262,12 @@ func TestContractConformance(t *testing.T) {
 		f.send(t, alice, "PUT", "/api/docs/"+rec.Doc+"/access", "application/json", strings.NewReader(`{"allowed":false}`)) // 403
 		f.send(t, dave, "PUT", "/api/docs/doc-none/access", "application/json", strings.NewReader(`{"allowed":false}`))     // 404
 		f.send(t, dave, "PUT", "/api/docs/"+rec.Doc+"/access", "application/json", strings.NewReader(`{}`))                 // 422
+		correct(bob, second.ID, `{"sharedBy":"小明"}`)                                                                        // 403 看得到但不是他收錄的
+		correct(alice, "0", `{"sharedBy":"小明"}`)                                                                            // 404
+		correct(alice, second.ID, `{}`)                                                                                     // 422
 		// 寫入重試用盡 → 503 + Retry-After
 		f.lib.failWith(knowledge.ErrConflict)
+		correct(alice, second.ID, `{"sharedBy":"小明"}`)
 		f.upload(t, alice, validFields("planning"), "x.md", "x")
 		f.send(t, dave, "PUT", "/api/docs/"+rec.Doc+"/access", "application/json", strings.NewReader(`{"allowed":true}`))
 		f.lib.failWith(nil)

@@ -32,6 +32,8 @@ const mutations=[
   ['skip the visibility check on upload',/if !sees\(\*d, v\) \{\s*return false, ErrNotFound\s*\}/,''],
   ['compare an upload with the latest of all versions',/base := latestFor\(\*d, v\)/,'base := len(d.Versions)'],
   ['keep the recorder the caller wrote',/s\.RecordedBy = c\.Recorder/,'if s.RecordedBy == (Recorder{}) {\n\t\ts.RecordedBy = c.Recorder\n\t}'],
+  ['let anyone who sees a sharing say who shared it',/!v\.Admin && old\.RecordedBy\.Subject != v\.Subject/,'false'],
+  ['take the corrected name as the recorder',/fixed\.SharedBy = name/,'fixed.SharedBy, fixed.RecordedBy.Name = name, name'],
   ['do not check the source of a source capture',/case Capture:\s*return cp\.validate\(\)/,'case Capture:\n\t\tcp.Sharing.Source = "other"\n\t\treturn cp.validate()'],
 ]
 try {
@@ -41,7 +43,7 @@ try {
     assert.ok(mutant!==original,'update mutation site for '+name)
     writeFileSync(repl,mutant)
     const bad=run('',true)
-    const match=bad.output.match(/GUILDHALL_TRACE=([GRABCMLTSU]+)(?: at |: )[^\n]+/)
+    const match=bad.output.match(/GUILDHALL_TRACE=([GRABCMLTSUN]+)(?: at |: )[^\n]+/)
     assert.ok(bad.code===1&&match,bad.output)
     const replay=run(match[1],true)
     assert.ok(replay.code===1&&replay.output.includes(match[0]),replay.output)

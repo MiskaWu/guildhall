@@ -49,6 +49,16 @@ test('從文件頁上傳新版，落在新的第 3 版，舊版不受影響', as
   await expect(mine).toContainText('小芳')
   await expect(mine).toContainText('由 alice 收錄')
 
+  // 事後更正分享者：收錄者不動，重新打開頁面後還是新的名字。別人收錄的那幾筆，alice 沒有按鈕。
+  await expect(aside.getByRole('button', {name: /^改分享者/})).toHaveCount(1)
+  await mine.getByRole('button', {name: '改分享者（現在是 小芳）'}).click()
+  await mine.getByLabel('分享者').fill('小美')
+  await mine.getByRole('button', {name: '儲存'}).click()
+  await expect(mine.getByRole('button', {name: '改分享者（現在是 小美）'})).toBeVisible()
+  await page.reload()
+  await expect(mine).toContainText('小美')
+  await expect(mine).toContainText('由 alice 收錄')
+
   // 舊版不變；最新版變成第 3 版。
   await page.goto(`/docs/${seed.rules.id}?v=1`)
   await expect(page.getByLabel('文件內容')).toContainText(seed.rules.v1.text)

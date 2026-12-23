@@ -71,6 +71,89 @@ func TestRecordedByIsTheLoggedInUserNotTheRequest(t *testing.T) {
 	}
 }
 
+type sharingResp struct {
+	ID, SharedBy string
+	RecordedBy   struct{ Subject, Name string }
+}
+
+func (f *fixture) sharings(t *testing.T, c *http.Client, doc string) []sharingResp {
+	t.Helper()
+	resp, body := f.get(t, c, "GET", "/api/docs/"+doc)
+	if resp.StatusCode != 200 {
+		t.Fatalf("開啟 %s：%d %s", doc, resp.StatusCode, body)
+	}
+	var page struct{ Sharings []sharingResp }
+	decode(t, body, &page)
+	return page.Sharings
+}
+
+// 幫別人上傳之後才補上是誰提供的：收錄的人和管理者可以改，改的只有分享者，收錄者不動；是誰改的進紀錄。
+func TestCorrectingWhoShared(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, dave := f.loggedIn(t, aliceClaims), f.loggedIn(t, bobClaims), f.loggedIn(t, daveClaims)
+	_, body := f.upload(t, alice, validFields("everyone"), "a.md", "幫別人傳的規格")
+	var rec struct{ Doc string }
+	decode(t, body, &rec)
+	name := func(c *http.Client, sharing, body string) (int, string) {
+		t.Helper()
+		resp, got := f.send(t, c, "PUT", "/api/docs/"+rec.Doc+"/sharings/"+sharing+"/shared-by", "application/json", strings.NewReader(body))
+		return resp.StatusCode, got
+	}
+	s := f.sharings(t, alice, rec.Doc)[0]
+	if s.SharedBy != "Alice" {
+		t.Fatalf("沒填就是上傳者：%+v", s)
+	}
+	long := strings.Repeat("字", 200)
+	for what, c := range map[string]struct {
+		who     *http.Client
+		sharing string
+		body    string
+		want    int
+	}{
+		"看得到但不是他收錄的": {bob, s.ID, `{"sharedBy":"小芳"}`, 403},
+		"沒有這筆":       {alice, "nope", `{"sharedBy":"小芳"}`, 404},
+		"空白":         {alice, s.ID, `{"sharedBy":"  "}`, 422},
+		"沒給":         {alice, s.ID, `{}`, 422},
+		"多一個字":       {alice, s.ID, `{"sharedBy":"` + long + `字"}`, 422},
+		"想改收錄者":      {alice, s.ID, `{"sharedBy":"小芳","recordedBy":"u-bob"}`, 422},
+		"不是 JSON":    {alice, s.ID, `小芳`, 422},
+	} {
+		if got, body := name(c.who, c.sharing, c.body); got != c.want {
+			t.Errorf("%s：應 %d，實際 %d %s", what, c.want, got, body)
+		}
+	}
+	if got := f.sharings(t, alice, rec.Doc); len(got) != 1 || got[0] != s {
+		t.Fatalf("被拒絕的更正不該改到東西：%+v", got)
+	}
+	// 200 個字剛好在上限內，JSON 本文有六百多位元組。
+	if got, body := name(alice, s.ID, `{"sharedBy":"`+long+`"}`); got != 204 {
+		t.Fatalf("剛好 200 個字：%d %s", got, body)
+	}
+	s = f.sharings(t, alice, rec.Doc)[0]
+	if got, _ := name(alice, s.ID, `{"sharedBy":"小芳"}`); got != 204 {
+		t.Fatalf("收錄的人：%d", got)
+	}
+	if got, _ := name(dave, s.ID, `{"sharedBy":"小明"}`); got != 404 {
+		t.Errorf("別人先改過、照舊頁面送出的更正：應 404，實際 %d", got)
+	}
+	if got, _ := name(dave, f.sharings(t, dave, rec.Doc)[0].ID, `{"sharedBy":"小明"}`); got != 204 {
+		t.Fatalf("管理者：%d", got)
+	}
+	after := f.sharings(t, bob, rec.Doc)
+	if len(after) != 1 || after[0].SharedBy != "小明" || after[0].RecordedBy.Subject != "u-alice" {
+		t.Errorf("分享者改了、收錄者不動：%+v", after)
+	}
+	log := f.logbuf.String()
+	for _, want := range []string{"改分享者 by=u-alice", "改分享者 by=u-dave"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("紀錄缺 %q：\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "小芳") || strings.Contains(log, "小明") {
+		t.Errorf("紀錄不寫人名：\n%s", log)
+	}
+}
+
 // 來源只有一份定義（knowledge.Sources()）：上傳不在清單裡是 422、搜尋是 400，並且要有確切原因，
 // 不是別的欄位害的。清單裡每一項都收。
 func TestSourcesComeFromTheDomain(t *testing.T) {
