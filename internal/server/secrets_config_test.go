@@ -210,3 +210,65 @@ func TestLoginStateKeyConfigSources(t *testing.T) {
 		})
 	}
 }
+
+// 從 Discord 收錄的設定：機器人權杖比照其他秘密，頻道與時區要明寫。每個反例只改一處。
+func TestDiscordConfigRules(t *testing.T) {
+	f := newSecretFixture(t)
+	const token = "MTk4.Cl2FMQ.a-bot-token"
+	t.Setenv("GUILDHALL_TEST_DISCORD_TOKEN", token)
+	t.Setenv("GUILDHALL_TEST_DISCORD_PREFIXED", "Bot "+token)
+	tokenFile := f.file("discord_token", token+"\n")
+	const channels = "channels: [{id: '200000000000000001', group: planning, name: 玩法設計}]"
+	const rest = ", time_zone: Asia/Taipei, " + channels
+	pub := func(d string) string {
+		return f.yaml(secretsPublicURL, "postgres", "url: 'postgres://guild@db/guildhall'", "") + "discord: {" + d + "}\n"
+	}
+	loc := func(d string) string {
+		return f.yaml("http://localhost:8080", "memory", "", "") + "discord: {" + d + "}\n"
+	}
+
+	for name, y := range map[string]string{
+		"公開網站，檔案":   pub("token_file: '" + tokenFile + "'" + rest),
+		"公開網站，環境變數": pub("token_env: GUILDHALL_TEST_DISCORD_TOKEN" + rest),
+		"本機開發，直接寫":  loc("token: '" + token + "'" + rest),
+	} {
+		c, err := ParseConfig([]byte(y))
+		if err != nil {
+			t.Fatalf("對照組「%s」應通過: %v", name, err)
+		}
+		if c.Discord == nil || c.Discord.Token != token || c.Discord.Rules == nil || len(c.Discord.Channels) != 1 || c.Discord.Channels[0].Name != "玩法設計" {
+			t.Errorf("「%s」讀成 %+v", name, c.Discord)
+		}
+	}
+	if c, err := ParseConfig([]byte(f.yaml(secretsPublicURL, "postgres", "url: 'postgres://guild@db/guildhall'", ""))); err != nil || c.Discord != nil {
+		t.Errorf("沒寫 discord 就是沒開：%+v %v", c.Discord, err)
+	}
+
+	for name, tc := range map[string]struct{ yaml, wantErr string }{
+		"公開網站把權杖寫在設定檔": {pub("token: '" + token + "'" + rest), "discord.token_env"},
+		"沒給權杖":         {pub("time_zone: Asia/Taipei, " + channels), "discord.token_file"},
+		"兩種來源並用":       {pub("token_env: GUILDHALL_TEST_DISCORD_TOKEN, token_file: '" + tokenFile + "'" + rest), "只能設一個"},
+		"環境變數沒設":       {pub("token_env: " + f.unset + rest), "沒有設"},
+		"檔案讀不到":        {pub("token_file: '/nonexistent/discord_token'" + rest), "token_file"},
+		"連 Bot 前綴一起貼":  {pub("token_env: GUILDHALL_TEST_DISCORD_PREFIXED" + rest), "空白"},
+		"沒列頻道":         {pub("token_file: '" + tokenFile + "', time_zone: UTC"), "discord.channels"},
+		"沒寫時區":         {pub("token_file: '" + tokenFile + "', " + channels), "discord.time_zone"},
+		"頻道填成名稱":       {pub("token_file: '" + tokenFile + "', time_zone: UTC, channels: [{id: 玩法設計, group: planning}]"), "頻道 ID"},
+		"頻道沒有群組":       {pub("token_file: '" + tokenFile + "', time_zone: UTC, channels: [{id: '200000000000000001'}]"), "group"},
+		"鍵打錯字":         {pub("token_file: '" + tokenFile + "', timezone: UTC, " + channels), "timezone"},
+		"頻道裡的鍵打錯字":     {pub("token_file: '" + tokenFile + "', time_zone: UTC, channels: [{id: '200000000000000001', groups: planning}]"), "groups"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseConfig([]byte(tc.yaml))
+			if err == nil {
+				t.Fatalf("應拒絕啟動：\n%s", tc.yaml)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("拒絕了，但原因不是預期的：%v（應提到 %q）", err, tc.wantErr)
+			}
+			if strings.Contains(err.Error(), "a-bot-token") {
+				t.Errorf("錯誤訊息洩漏了權杖：%v", err)
+			}
+		})
+	}
+}

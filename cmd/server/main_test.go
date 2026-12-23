@@ -54,7 +54,7 @@ func TestServerBinaryDoesNotLinkTestOnlyProviders(t *testing.T) {
 	if !slices.Contains(deps, "guildhall/internal/server") || !slices.Contains(deps, "guildhall/internal/auth") {
 		t.Fatalf("依賴清單不含 server 與 auth，檢查本身沒有作用: %d 項", len(deps))
 	}
-	for _, banned := range []string{"guildhall/internal/auth/devidp", "guildhall/internal/auth/authtest", "net/http/httptest", "testing"} {
+	for _, banned := range []string{"guildhall/internal/auth/devidp", "guildhall/internal/auth/authtest", "guildhall/internal/discord/discordtest", "net/http/httptest", "testing"} {
 		if slices.Contains(deps, banned) {
 			t.Errorf("cmd/server 連結了 %s", banned)
 		}

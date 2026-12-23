@@ -46,6 +46,7 @@ services:
       - session_key
       - login_state_key
       - client_secret
+      # - discord_token # 開放從 Discord 收錄時拿掉註解，最下面的 secrets 也一樣
     read_only: true # 映像只有執行檔與網頁，執行時不寫任何檔案
     cap_drop:
       - ALL
@@ -67,6 +68,8 @@ secrets:
     file: ${GUILDHALL_SECRETS_DIR}/login_state_key
   client_secret:
     file: ${GUILDHALL_SECRETS_DIR}/client_secret
+  # discord_token:
+  #   file: ${GUILDHALL_SECRETS_DIR}/discord_token
 
 volumes:
   guildhall-pgdata:

@@ -151,9 +151,40 @@ node tools/image-smoke.mjs
 | `storage`、`database.url` | 公開網站只准 `postgres`。`database.url` 不帶密碼（`postgres://guildhall@db:5432/guildhall?sslmode=disable`）；公開網站的 URL 裡帶了密碼會被拒絕。 |
 | `database.password_file`（或 `database.password_env`） | 資料庫密碼：讀到後組進連線網址（特殊字元會正確跳脫）。三種來源只能設一個：`database.password`（直接寫，只給本機開發）、`password_env`（環境變數名稱）、`password_file`（檔案路徑，結尾的換行不算）；公開網站只准後兩種。`database.url` 要是 `postgres://使用者@主機/資料庫` 的形式。 |
 | `web_dir` | 映像裡前端的位置，寫 `/app/web`。 |
+| `discord`（選用） | 開放從 Discord 收錄。整段不寫就不連 Discord；開法看「從 Discord 收錄」。 |
 
 設定檔裡已經沒有秘密：資料庫密碼、工作階段金鑰、`login_state_key` 與 client secret 都在金鑰檔，公開網站把任何一個直接寫進設定檔（含寫在 `database.url` 裡），伺服器都會拒絕啟動。
 身分提供者暫時連不上時，使用者收到「請稍後再試」（503）而不是被登出；停權、撤銷與帳號被刪除才登出。多台部署與強制登出的指令見 [dev/README.md](dev/README.md) 的「多台部署與強制登出」。
+
+## 從 Discord 收錄（選用）
+
+開啟後，同事對訊息按右鍵 →「應用程式」→「收錄」，訊息裡的檔案就以他本人的身分收進 Guildhall。伺服器自己往外連 `gateway.discord.gg` 與 `discord.com`，並從 `cdn.discordapp.com`、`media.discordapp.net` 下載附件（都是 443）；Discord 不需要連得進來。連線的規則在 `internal/discord/gateway`，收錄的規則在 `internal/discord`。
+
+### 開機器人
+
+在 <https://discord.com/developers/applications> 做，一個 Guildhall 用一個專用的應用程式（伺服器啟動時會把它的指令整份換成「收錄」）：
+
+1. 按 New Application，取個同事認得的名字，按 Create。
+2. 左邊 Installation：Installation Contexts 只留 Guild Install，Install Link 選 None，存檔。
+3. 左邊 Bot：關掉 Public Bot（只有你能把它加進伺服器），三個 Privileged Gateway Intents 都不要開，存檔。
+4. 左邊 General Information：Interactions Endpoint URL 留空（填了就不會走這條連線），複製 Application ID。
+5. 左邊 Bot：按 Reset Token，權杖只顯示這一次。直接存進金鑰檔 `discord_token`，不要貼進聊天或設定檔。
+6. 用瀏覽器開 `https://discord.com/oauth2/authorize?client_id=<Application ID>&scope=applications.commands&integration_type=0`，選伺服器、授權（你在那個伺服器要有「管理伺服器」權限）。只要這一個範圍，機器人讀不到任何頻道。
+7. 在 Discord 的使用者設定開啟開發者模式，對要開放的頻道按右鍵複製頻道 ID。
+
+### 設定
+
+- 照 [config.example.yaml](config.example.yaml) 最後那一段填 `discord`：`token_file`、`time_zone`、`channels`（每個頻道對一個群組）。`group` 決定誰看得到收進來的東西，要和身分提供者給的群組 ID 完全一致。
+- 金鑰檔多放一個 `discord_token`；用 compose 的話，把 `compose.yaml` 裡兩處 `discord_token` 的註解拿掉。
+- 重啟後紀錄要看到「已連上 Discord」與「右鍵選單已登記」。選單沒出現時，重開 Discord 用戶端再看。
+- 討論串照上層頻道的設定收。Discord 不附上層頻道的名稱，所以 `channels` 沒寫 `name` 時，記下的會是討論串自己的名稱。
+
+### 出問題時
+
+- Discord 連不上：網頁照常，伺服器一直重試，不必重啟。
+- 紀錄出現「不認得機器人的權杖」：權杖貼錯或被重設過。更新 `discord_token` 後重啟。
+- 權杖外洩：到上面第 5 步 Reset Token，舊的立刻失效，再更新金鑰檔重啟。
+- 開多台、或更新時新舊兩台重疊：每次點按只有一台會處理，不會收兩份。
 
 ## 反向代理
 

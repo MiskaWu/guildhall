@@ -38,6 +38,7 @@ type Result struct {
 	Items []Item // 每個附件一個，順序和訊息裡相同
 	Links []GoogleLink
 
+	channel     string // 記在分享裡的頻道名稱
 	attachments int
 }
 
@@ -55,14 +56,14 @@ type Item struct {
 
 // Check 只看訊息本身：這裡能不能收、收進哪個群組、有沒有附件。不需要知道是誰按的，也不存任何東西。
 func (c *Capturer) Check(m Message) (Result, error) {
-	group, err := c.rules.group(m.Place)
+	ch, err := c.rules.channel(m.Place)
 	if err != nil {
 		return Result{}, err
 	}
 	if m.Forwarded {
 		return Result{}, ErrForwarded
 	}
-	return Result{Group: group, Links: googleLinks(m.Content), attachments: len(m.Attachments)}, nil
+	return Result{Group: ch.Group, channel: clip(ch.Name), Links: googleLinks(m.Content), attachments: len(m.Attachments)}, nil
 }
 
 // Capture 以 v 的身分收錄 m 的附件。
@@ -73,7 +74,7 @@ func (c *Capturer) Capture(ctx context.Context, v knowledge.Viewer, m Message) (
 	}
 	res.By = v.Name
 	sharing := knowledge.Sharing{
-		Group: res.Group, Source: "discord", Channel: m.Place.channel(), SharedBy: clip(m.Author),
+		Group: res.Group, Source: "discord", Channel: res.channel, SharedBy: clip(m.Author),
 		SharedOn: m.Sent.In(c.rules.zone).Format(time.DateOnly), URL: m.link(),
 	}
 	had, err := c.captured(ctx, v, sharing)

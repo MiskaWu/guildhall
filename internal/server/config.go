@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"guildhall/internal/auth"
+	"guildhall/internal/discord"
 )
 
 // Config 是整份設定檔。品牌與登入都由部署設定決定，repo 內不放任何組織的資料。
@@ -39,6 +40,41 @@ type Config struct {
 	// Seed 是一個來源事件的 JSON 檔（格式同 testdata/demo.json），啟動時用 Apply 套用到記憶體儲存。
 	// 只給開發與端對端測試用；只能和 storage: memory 一起用。
 	Seed string `yaml:"seed"`
+	// Discord 有寫這一段，伺服器才會連上 Discord 開放右鍵收錄；沒寫就不連，也沒有連結帳號的頁面。
+	Discord *Discord `yaml:"discord"`
+}
+
+// Discord 是右鍵收錄的設定。
+type Discord struct {
+	// 機器人權杖，三種提供方式只能設一個；拿到它的人就能冒充機器人，所以公開網站只准 token_env 與 token_file。
+	Token     string `yaml:"token"`
+	TokenEnv  string `yaml:"token_env"`
+	TokenFile string `yaml:"token_file"`
+
+	discord.Config `yaml:",inline"`
+
+	// Rules 是檢查過的頻道與時區，由 ParseConfig 填。
+	Rules *discord.Rules `yaml:"-"`
+}
+
+// resolve 讀出權杖並檢查頻道；錯誤訊息不含權杖。
+func (d *Discord) resolve(local bool) error {
+	token, inline, err := resolveSource("discord", "token", d.Token, d.TokenEnv, d.TokenFile)
+	switch {
+	case err != nil:
+		return err
+	case token == "":
+		return errors.New("有 discord 這一段就要給機器人權杖：discord.token_file（檔案路徑）或 discord.token_env（環境變數名稱）；不開放從 Discord 收錄就整段拿掉")
+	case inline && !local:
+		return errors.New("public_url 不是本機時，機器人權杖不能寫在設定檔裡：改用 discord.token_env 或 discord.token_file")
+	case strings.ContainsAny(token, " \t\r\n"):
+		return errors.New("discord 的機器人權杖中間有空白：只放權杖本身，不要帶 Bot 前綴或其他文字")
+	case len(d.Channels) == 0:
+		return errors.New("discord.channels 至少要列一個頻道，否則哪裡都不能收錄")
+	}
+	d.Token = token
+	d.Rules, err = d.Config.Rules()
+	return err
 }
 
 // 儲存的兩種選擇。
@@ -184,6 +220,11 @@ func ParseConfig(raw []byte) (Config, error) {
 	}
 	if err := c.checkAuth(local); err != nil {
 		return Config{}, err
+	}
+	if c.Discord != nil {
+		if err := c.Discord.resolve(local); err != nil {
+			return Config{}, err
+		}
 	}
 	if err := checkRedirectURL(c.Auth.RedirectURL, origin, local); err != nil {
 		return Config{}, err

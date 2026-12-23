@@ -102,19 +102,33 @@ func run(configPath string, logger *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	return serve(ctx, cfg, logger, outside{})
+}
+
+// serve 跑到 ctx 結束為止。
+func serve(ctx context.Context, cfg server.Config, logger *slog.Logger, out outside) error {
 	storage, err := server.OpenStorage(ctx, cfg, logger)
 	if err != nil {
 		return err
 	}
 	defer storage.Close()
-	authSvc, err := auth.New(cfg.Auth, storage.Sessions, auth.WithLogger(logger))
+	opts := []auth.Option{auth.WithLogger(logger)}
+	if cfg.Discord != nil {
+		opts = append(opts, auth.WithLinks(storage.Links))
+	}
+	authSvc, err := auth.New(cfg.Auth, storage.Sessions, opts...)
 	if err != nil {
 		return err
 	}
 	v := buildVersion()
+	app := server.New(cfg, authSvc, storage.Library, v, logger)
+	if cfg.Discord != nil {
+		// 比資料庫先停：進行中的收錄還要寫資料庫。
+		defer startDiscord(ctx, cfg.Discord, app, authSvc, storage.Library, logger, out)()
+	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           server.New(cfg, authSvc, storage.Library, v, logger).Handler(),
+		Handler:           app.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

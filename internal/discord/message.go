@@ -29,16 +29,8 @@ type Place struct {
 	ID    string
 	Name  string
 	Type  int // Discord 的 channel type
-	// 討論串才有：上層頻道。
-	ParentID, ParentName string
-}
-
-// channel 是記在分享裡的頻道名稱：討論串記上層頻道，大家記得的是「在 #玩法設計」。
-func (p Place) channel() string {
-	if p.ParentName != "" {
-		return clip(p.ParentName)
-	}
-	return clip(p.Name)
+	// ParentID 是討論串的上層頻道；其他頻道（可能有分類）是空的。
+	ParentID string
 }
 
 // Message 是被按右鍵的那則訊息。

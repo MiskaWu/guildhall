@@ -83,7 +83,7 @@ type fixture struct {
 
 func setup(t *testing.T) fixture {
 	t.Helper()
-	rules, err := Config{TimeZone: "Asia/Taipei", Channels: []Channel{{design, "planning"}, {artRoom, "art"}}}.Rules()
+	rules, err := Config{TimeZone: "Asia/Taipei", Channels: []Channel{{ID: design, Group: "planning", Name: "玩法設計"}, {ID: artRoom, Group: "art"}}}.Rules()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestSharedOnUsesTheConfiguredZone(t *testing.T) {
 
 func TestOnlyListedPlaces(t *testing.T) {
 	thread := func(kind int, parent string) Place {
-		return Place{Guild: guild, ID: "400000000000000001", Name: "升星討論", Type: kind, ParentID: parent, ParentName: "玩法設計"}
+		return Place{Guild: guild, ID: "400000000000000001", Name: "升星討論", Type: kind, ParentID: parent}
 	}
 	for name, c := range map[string]struct {
 		place Place
@@ -180,6 +180,32 @@ func TestOnlyListedPlaces(t *testing.T) {
 			}
 			if !errors.Is(err, ErrPlace) || f.cdn.hits != 0 || len(f.docs(t, alice)) != 0 {
 				t.Errorf("err=%v 下載 %d 次、存了 %d 份", err, f.cdn.hits, len(f.docs(t, alice)))
+			}
+		})
+	}
+}
+
+// 頻道名稱：設定有寫就照設定，沒寫就照 Discord 當下的。
+func TestRecordedChannelName(t *testing.T) {
+	for name, c := range map[string]struct {
+		place Place
+		want  string
+	}{
+		"設定有寫，頻道後來改名":    {Place{Guild: guild, ID: design, Name: "新名字"}, "玩法設計"},
+		"設定沒寫":           {Place{Guild: guild, ID: artRoom, Name: "美術"}, "美術"},
+		"設定沒寫、在討論串裡":     {Place{Guild: guild, ID: "400000000000000001", Name: "配色討論", Type: publicThread, ParentID: artRoom}, "配色討論"},
+		"Discord 給的名稱太長": {Place{Guild: guild, ID: artRoom, Name: strings.Repeat("長", 300)}, strings.Repeat("長", 200)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			m := message(f.cdn.put("a.md", "x"))
+			m.Place = c.place
+			admin := knowledge.Viewer{Subject: "root", Name: "root", Admin: true}
+			if res, err := f.Capture(t.Context(), admin, m); err != nil || res.Items[0].Err != nil {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if ch := f.docs(t, admin)[0].Matches[0].Sharing.Channel; ch != c.want {
+				t.Errorf("頻道記成 %q，應為 %q", ch, c.want)
 			}
 		})
 	}
@@ -337,13 +363,13 @@ func TestAttachmentName(t *testing.T) {
 }
 
 func TestConfigIsStrict(t *testing.T) {
-	ok := Channel{design, "planning"}
+	ok := Channel{ID: design, Group: "planning"}
 	for name, c := range map[string]Config{
 		"沒寫時區":   {Channels: []Channel{ok}},
 		"時區打錯":   {Channels: []Channel{ok}, TimeZone: "Asia/Taipeh"},
-		"頻道名稱":   {Channels: []Channel{{"玩法設計", "planning"}}, TimeZone: "UTC"},
-		"沒有群組":   {Channels: []Channel{{design, " "}}, TimeZone: "UTC"},
-		"同頻道兩群組": {Channels: []Channel{ok, {design, "art"}}, TimeZone: "UTC"},
+		"頻道名稱":   {Channels: []Channel{{ID: "玩法設計", Group: "planning"}}, TimeZone: "UTC"},
+		"沒有群組":   {Channels: []Channel{{ID: design, Group: " "}}, TimeZone: "UTC"},
+		"同頻道兩群組": {Channels: []Channel{ok, {ID: design, Group: "art"}}, TimeZone: "UTC"},
 	} {
 		if _, err := c.Rules(); err == nil {
 			t.Errorf("%s：應該拒絕", name)

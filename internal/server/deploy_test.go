@@ -81,7 +81,7 @@ func TestDeployExampleConfigIsValid(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &generic); err != nil {
 		t.Fatal(err)
 	}
-	secretKeys := map[string]bool{"password": true, "client_secret": true, "session_key": true, "login_state_key": true}
+	secretKeys := map[string]bool{"password": true, "token": true, "client_secret": true, "session_key": true, "login_state_key": true}
 	var walk func(path string, v any)
 	walk = func(path string, v any) {
 		switch x := v.(type) {
@@ -112,6 +112,40 @@ func TestDeployExampleConfigIsValid(t *testing.T) {
 	for _, mount := range []string{"/run/secrets/db_password", "/run/secrets/session_key", "/run/secrets/login_state_key", "/run/secrets/client_secret"} {
 		if !strings.Contains(string(raw), mount) {
 			t.Errorf("範本要用 compose 掛進來的 %s", mount)
+		}
+	}
+}
+
+// 範本最後那段註解掉的 discord，照說明拿掉「# 」之後伺服器要收，權杖要從檔案讀進來。
+func TestDeployExampleDiscordBlock(t *testing.T) {
+	raw, err := os.ReadFile(deployPath("config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, block, ok := strings.Cut(string(raw), "\n# discord:\n")
+	if !ok {
+		t.Fatal("範本要示範 discord 這一段")
+	}
+	block = "discord:\n" + regexp.MustCompile(`(?m)^# `).ReplaceAllString(block, "")
+	dir := t.TempDir()
+	for name, content := range goodSecrets {
+		write(t, filepath.Join(dir, name), content+"\n")
+	}
+	write(t, filepath.Join(dir, "discord_token"), "example-bot-token\n")
+	cfg, err := ParseConfig([]byte(strings.ReplaceAll(head+"\n"+block, "/run/secrets/", dir+"/")))
+	if err != nil {
+		t.Fatalf("開啟之後被伺服器拒絕：%v", err)
+	}
+	if d := cfg.Discord; d == nil || d.Token != "example-bot-token" || len(d.Channels) != 1 || d.Channels[0].Name == "" {
+		t.Errorf("讀成 %+v", cfg.Discord)
+	}
+	compose, err := os.ReadFile(deployPath("compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"      # - discord_token", "  # discord_token:\n  #   file: ${GUILDHALL_SECRETS_DIR}/discord_token"} {
+		if !strings.Contains(string(compose), line) {
+			t.Errorf("compose.yaml 要示範掛 discord_token：少了 %q", line)
 		}
 	}
 }
@@ -224,7 +258,7 @@ func TestComposeFileKeepsItsBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mounts := regexp.MustCompile(`/run/secrets/([a-z_]+)`).FindAllStringSubmatch(string(example), -1)
+	mounts := regexp.MustCompile(`/run/secrets/([a-z_]+)`).FindAllStringSubmatch(regexp.MustCompile(`(?m)^#.*$`).ReplaceAllString(string(example), ""), -1) // 註解掉的（discord）是選用
 	if len(mounts) != 4 {
 		t.Errorf("範本應指向 4 個金鑰檔，實際 %d 個", len(mounts))
 	}
@@ -348,6 +382,7 @@ func TestDeployDocsCoverWhatOperatorsNeed(t *testing.T) {
 		"node tools/image.mjs", "node tools/image-smoke.mjs",
 		"compose.yaml", "backup.sh", "restore-drill.sh", "--allow-same-disk", "guildhall-backup.timer", "nginx.example.conf", // 部署與備份
 		"上線前清單", "備份硬碟", "/auth/callback", "整台主機", // 上線前清單與備份的限制
+		"discord_token", "applications.commands", "Public Bot", // 從 Discord 收錄
 		"database.password_file", "login_state_key_file", "login_state_key_env", "password_env", // 資料庫密碼與 login_state_key 的來源
 	} {
 		if !strings.Contains(doc, want) {
