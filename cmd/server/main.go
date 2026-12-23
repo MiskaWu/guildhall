@@ -26,7 +26,7 @@ var version = ""
 
 func main() {
 	configPath := flag.String("config", "", "YAML 設定檔路徑（必填）")
-	revokeSubject := flag.String("revoke-subject", "", "不啟動伺服器：強制登出這個 subject 的所有工作階段，印出刪了幾個後結束（只能用在 storage: postgres）")
+	revokeSubject := flag.String("revoke-subject", "", "不啟動伺服器：強制登出這個 subject（刪掉他所有的工作階段與帳號連結），印出各刪了幾個後結束（只能用在 storage: postgres）")
 	check := flag.Bool("healthcheck", false, "不啟動伺服器：向設定檔 listen 的位址要 /healthz，健康就印 ok 並以 0 結束，否則以非 0 結束（給容器的健康檢查用）")
 	flag.Parse()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -51,7 +51,7 @@ func flagSet(name string) bool {
 	return found
 }
 
-// revoke 強制某個人登出：刪掉他在資料庫裡所有的工作階段，印出刪了幾個。
+// revoke 強制某個人登出：刪掉他在資料庫裡所有的工作階段與帳號連結（連結讓機器人能代表他做事），印出各刪了幾個。
 // 工作階段只有 storage: postgres 時才在資料庫裡，多台伺服器共用的就是這一份，所以刪完之後每一台下一個請求都是 401。
 // 記憶體儲存的工作階段在執行中的伺服器行程裡，這個命令是另一個行程，碰不到，所以直接拒絕，不假裝做了。
 func revoke(configPath, subject string, logger *slog.Logger, out io.Writer) error {
@@ -76,15 +76,15 @@ func revoke(configPath, subject string, logger *slog.Logger, out io.Writer) erro
 		return err
 	}
 	defer storage.Close()
-	svc, err := auth.New(cfg.Auth, storage.Sessions, auth.WithLogger(logger))
+	svc, err := auth.New(cfg.Auth, storage.Sessions, auth.WithLogger(logger), auth.WithLinks(storage.Links))
 	if err != nil {
 		return err
 	}
-	n, err := svc.RevokeSubject(ctx, subject)
+	sessions, links, err := svc.RevokeSubject(ctx, subject)
 	if err != nil {
-		return fmt.Errorf("刪除工作階段失敗: %w", err)
+		return fmt.Errorf("強制登出沒有全部完成（刪了 %d 個工作階段、%d 個帳號連結），請再執行一次: %w", sessions, links, err)
 	}
-	fmt.Fprintf(out, "已刪除 %d 個工作階段（subject %s）\n", n, subject)
+	fmt.Fprintf(out, "已刪除 %d 個工作階段、%d 個帳號連結（subject %s）\n", sessions, links, subject)
 	return nil
 }
 

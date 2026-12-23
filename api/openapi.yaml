@@ -27,6 +27,12 @@ tags:
     description: Login, logout, who is logged in and branding
   - name: knowledge
     description: Search, open and capture shared documents
+  - name: discord
+    description: |
+      Linking a Discord account to the logged-in person, so that the Discord
+      bot can capture as that person (internal/auth/link.go holds the rules).
+      Every operation answers 404 on a site without Discord capture; Me.discord
+      says which it is.
 paths:
   /healthz:
     get:
@@ -264,6 +270,91 @@ paths:
         "413": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Busy" }
+  /api/discord/links:
+    get:
+      operationId: listDiscordLinks
+      tags: [discord]
+      summary: The viewer's own linked Discord accounts
+      responses:
+        "200":
+          description: Linked accounts, first linked first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [links]
+                properties:
+                  links: { type: array, items: { $ref: "#/components/schemas/DiscordLink" } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Busy" }
+    post:
+      operationId: startDiscordLink
+      tags: [discord]
+      summary: Confirm a link ticket and start linking
+      description: |
+        Sets the login cookie and answers where to send the browser: the
+        identity provider, which asks who the person is once more. The browser
+        comes back to /connect/discord?result=<LinkResult>. Nothing is linked
+        unless the person who signs in there is the one who made this request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket]
+              additionalProperties: false
+              properties:
+                ticket: { type: string, maxLength: 1000 }
+      responses:
+        "200":
+          description: Where to send the browser
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [location]
+                properties:
+                  location: { type: string, format: uri, description: "The identity provider's authorization URL" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Busy" }
+    delete:
+      operationId: deleteDiscordLinks
+      tags: [discord]
+      summary: Unlink all of the viewer's Discord accounts
+      responses:
+        "204": { description: "Unlinked, or there was nothing to unlink" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Busy" }
+  /api/discord/ticket:
+    get:
+      operationId: readDiscordTicket
+      tags: [discord]
+      summary: Which Discord account a link ticket is for
+      description: |
+        The bot gives a ticket, valid for 10 minutes, to the Discord account
+        itself. The page shows the account before the person confirms.
+      parameters:
+        - { name: ticket, in: query, required: true, schema: { type: string, maxLength: 1000 } }
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [handle]
+                properties:
+                  handle: { type: string, description: The account's Discord username }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Busy" }
 security:
   - session: []
 components:
@@ -344,12 +435,27 @@ components:
             accent: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
     Me:
       type: object
-      required: [subject, name, groups, admin]
+      required: [subject, name, groups, admin, discord]
       properties:
         subject: { type: string }
         name: { type: string }
         groups: { type: array, items: { $ref: "#/components/schemas/Group" } }
         admin: { type: boolean }
+        discord: { type: boolean, description: "This site captures from Discord, so accounts can be linked" }
+    DiscordLink:
+      type: object
+      required: [handle, linked]
+      properties:
+        handle: { type: string, description: The Discord username when it was linked }
+        linked: { type: string, format: date-time }
+    LinkResult:
+      type: string
+      enum: [linked, other-person, taken, failed]
+      description: |
+        How linking ended. linked: done. other-person: someone else than the
+        one who confirmed signed in at the identity provider. taken: the
+        Discord account is linked to another person. failed: anything else.
+        Only for choosing what to say; listDiscordLinks has the truth.
     Group:
       type: object
       required: [id, name]

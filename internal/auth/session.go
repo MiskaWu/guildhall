@@ -26,6 +26,8 @@ type SessionStore interface {
 	// Get 找不到或已過期時回 ok=false。
 	Get(ctx context.Context, id string) (s Session, ok bool, err error)
 	// Update 取代一個仍存在的工作階段；它已被刪除（登出、強制登出）時回 false，不會復活。
+	// 不能換人：儲存裡的 Subject 和 s 的不同時也回 false、什麼都不改
+	// （帳號連結的 ID 會重複使用：甲取消之後乙連上同一個外部帳號，甲那邊還沒做完的確認不能把它蓋回甲）。
 	Update(ctx context.Context, s Session) (ok bool, err error)
 	Delete(ctx context.Context, id string) error
 	// DeleteBySubject 刪掉某個人所有的工作階段，回傳刪了幾個。
@@ -77,7 +79,7 @@ func (m *MemoryStore) Get(_ context.Context, id string) (Session, bool, error) {
 func (m *MemoryStore) Update(_ context.Context, s Session) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.sessions[s.ID]; !ok {
+	if cur, ok := m.sessions[s.ID]; !ok || cur.Viewer.Subject != s.Viewer.Subject {
 		return false, nil
 	}
 	m.removeLocked(s.ID)

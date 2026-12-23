@@ -45,6 +45,12 @@ import (
 //     exist, is revoked or is not visible is ErrNotFound alike, and nothing
 //     changes. Uploading without a document ID creates a new document,
 //     granted and captured in one step, whose ID the library assigns.
+//   - A connector that captures because a person asked it to (the Discord bot)
+//     acts for that person: it calls Upload with that person's Viewer, never
+//     Apply and never an identity of its own, so every rule of Upload holds and
+//     RecordedBy is the person. The Viewer, groups included, must have been
+//     confirmed with the identity provider for this request; when it cannot be
+//     confirmed, nothing is captured and nothing about any document is told.
 //   - Search matches one sharing at a time: the filters apply to that sharing
 //     and the terms to the version that sharing pinned, never to another
 //     sharing or to a later version. It returns at most Query.Limit documents.
@@ -138,7 +144,7 @@ type Change struct {
 	Text                string // searchable text extracted from Raw, at most MaxText
 	Sharing             Sharing
 	// Recorder is who records this capture on the source's side, e.g. the
-	// command line's operator or, later, the person a connector acts for.
+	// command line's operator. A connector acting for a person uses Upload.
 	Recorder Recorder
 }
 

@@ -38,6 +38,7 @@
 
 - [ ] 在 Casdoor 為 Guildhall 建一個應用程式，**回呼網址（Redirect URLs）**登記 `https://<public_url 的主機>/auth/callback`（例如 `https://guildhall.example.invalid/auth/callback`）。要和 `public_url` 同源、https，一個字都不能差。
 - [ ] 應用程式的授權類型要有 `authorization_code` 與 `refresh_token`（沒有 refresh token，伺服器每次登入都會拒絕，因為它要靠 refresh token 定期重新確認群組與停權；Casdoor 3.128 沒勾 `refresh_token` 也照發，登入會成功，過了 `claims_max_age`（預設 10 分鐘）才被登出）。Token 格式用 JWT。
+  refresh token 的有效時間不要短於 2 天：開放從 Discord 收錄之後，伺服器每天替每個帳號連結確認一次，兩次之間就過期的話，同事會常常被要求重新連結。
 - [ ] 記下 client id 與 client secret：client id 寫進設定檔，client secret 放金鑰檔 `client_secret`。
 - [ ] ID token 要帶 `groups`（群組 ID 的陣列，格式與設定檔 `admin_groups`、`groups` 的 ID 完全一致）與 `name`（帳號）。**`auth.name_claim` 不要設成 `displayName`**（使用者能自己改，會被拿來冒充）。
 - [ ] 建好之後用一個測試帳號確認 ID token 的內容（群組、`name`）。
@@ -181,9 +182,9 @@ deploy/backup.sh --dir /mnt/backup/guildhall            # 預設保留 14 天，
 - **備份目錄和資料庫資料在同一個檔案系統上就拒絕**：同一顆硬碟壞了，資料和備份會一起沒。腳本比對備份目錄與資料 volume 所在路徑的檔案系統（`stat` 的裝置編號）；確定要放在同一個檔案系統才加 `--allow-same-disk`。
   找不到資料所在路徑、讀不到它時也拒絕（docker 的 volume 通常要 root 才讀得到；可用 `--data-path` 指定）。
 - `--require-mount`：備份目錄不是掛載點就拒絕，免得備份硬碟沒掛上時寫進系統碟。
-- 一份匯出涵蓋全部資料：文件的每個版本、原始檔（存在 `versions.raw`）、分享紀錄、撤下狀態，連登入的工作階段也在裡面（refresh token 是加密的）。
+- 一份匯出涵蓋全部資料：文件的每個版本、原始檔（存在 `versions.raw`）、分享紀錄、撤下狀態，連登入的工作階段與帳號連結也在裡面（refresh token 是加密的）。
 - **不在匯出裡的**：設定檔、金鑰檔、`branding.logo_file` 指的標誌圖檔。這些另外保管（密碼管理器或公司的秘密庫），和資料庫備份分開放。
-- **金鑰掉了**：`session_key` 掉了，所有人要重新登入，資料不受影響。`login_state_key` 掉了只有進行中的登入作廢。client secret 掉了到身分提供者重新產生。資料庫密碼掉了從資料庫那邊重設。
+- **金鑰掉了**：`session_key` 掉了，所有人要重新登入、重新連結 Discord 帳號，資料不受影響。`login_state_key` 掉了只有進行中的登入作廢。client secret 掉了到身分提供者重新產生。資料庫密碼掉了從資料庫那邊重設。
 
 ### 排程：systemd timer
 

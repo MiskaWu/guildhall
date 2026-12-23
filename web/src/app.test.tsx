@@ -409,7 +409,7 @@ describe('登入失效與身分', () => {
   it('換了身分：已輸入的內容、上一個人的快取都清掉', async () => {
     const api = createFakeApi(0)
     let subject = 'a'
-    api.me = async () => ({subject, name: subject, groups: [{id: 'planning', name: '企劃組'}], admin: false})
+    api.me = async () => ({subject, name: subject, groups: [{id: 'planning', name: '企劃組'}], admin: false, discord: false})
     const {qc} = renderAt('/capture', api)
     const channel = (await screen.findByLabelText(/頻道或資料夾/)) as HTMLInputElement
     fireEvent.change(channel, {target: {value: '玩法設計'}})

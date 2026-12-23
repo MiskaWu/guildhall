@@ -20,8 +20,10 @@ const (
 // formats 是回覆裡寫給人看的可收格式；測試會和 knowledge.Extract 實際收的比對。
 var formats = []string{"txt", "md", "csv", "xlsx", "pptx"}
 
-// Reply 是回給按的人的文字，只有他看得到。site 是 Guildhall 的公開網址，groupName 把群組 ID 換成顯示名稱。
-// 送出時還要關掉提及（allowed_mentions 給空的 parse），檔名裡的 @everyone 才不會變成通知。
+const replyLater = "現在收不了，請稍後再試一次。"
+
+// Reply 是收錄結果的文字。site 是 Guildhall 的公開網址，groupName 把群組 ID 換成顯示名稱。
+// 收了東西就一定寫明記在誰名下：Discord 帳號連錯人時，按的人第一次就看得出來。
 func Reply(site string, groupName func(string) string, res Result, err error) string {
 	switch {
 	case errors.Is(err, ErrPlace):
@@ -31,13 +33,13 @@ func Reply(site string, groupName func(string) string, res Result, err error) st
 	case errors.Is(err, knowledge.ErrForbidden):
 		return "你不在這個頻道對應的群組裡，不能收錄到這裡。"
 	case err != nil:
-		return "現在收不了，請稍後再試一次。"
+		return replyLater
 	case len(res.Items) == 0 && len(res.Links) == 0:
 		return "這則訊息沒有檔案可以收。"
 	}
 	var lines []string
 	if saved := countSaved(res.Items); saved > 0 {
-		lines = append(lines, fmt.Sprintf("「%s」的人看得到：", escape(groupName(res.Group))))
+		lines = append(lines, fmt.Sprintf("「%s」的人看得到，收錄者是 %s：", escape(groupName(res.Group)), escape(res.By)))
 	}
 	for _, it := range res.Items {
 		lines = append(lines, line(site, it))

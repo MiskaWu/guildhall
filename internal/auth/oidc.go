@@ -27,7 +27,12 @@ type Service struct {
 	logger *slog.Logger
 	now    func() time.Time
 	login  *sealer
-	flight flights
+	ticket *sealer
+
+	links    LinkStore  // nil：這個網站沒有開帳號連結
+	sessions *confirmer // 網頁的工作階段
+	acting   *confirmer // 帳號連結：代表那個人做事之前
+	idle     *confirmer // 帳號連結：每天一次，免得提供者的授權放到過期
 
 	reconfirmWait time.Duration // 等別台重新確認最久等多久；拿到持有後問提供者的時間與持有的期限也是這麼長
 	pollEvery     time.Duration // 沒拿到持有的請求多久看一次別人完成了沒
@@ -58,13 +63,19 @@ func New(cfg Config, store SessionStore, opts ...Option) (*Service, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	sealer, err := newSealer(cfg.LoginStateKey)
-	if err != nil {
+	login, err1 := newSealer(cfg.LoginStateKey, "guildhall/login-state/v1")
+	ticket, err2 := newSealer(cfg.LoginStateKey, "guildhall/link-ticket/v1")
+	if err := errors.Join(err1, err2); err != nil {
 		return nil, err
 	}
-	s := &Service{cfg: cfg, store: store, logger: slog.Default(), now: time.Now, login: sealer, reconfirmWait: 10 * time.Second, pollEvery: 100 * time.Millisecond}
+	s := &Service{cfg: cfg, store: store, logger: slog.Default(), now: time.Now, login: login, ticket: ticket, reconfirmWait: 10 * time.Second, pollEvery: 100 * time.Millisecond}
 	for _, o := range opts {
 		o(s)
+	}
+	s.sessions = &confirmer{svc: s, store: store, kind: "工作階段", maxAge: cfg.ClaimsMaxAge}
+	if s.links != nil {
+		s.acting = &confirmer{svc: s, store: s.links, kind: "帳號連結", maxAge: linkMaxAge, extend: linkTTL}
+		s.idle = &confirmer{svc: s, store: s.links, kind: "帳號連結", maxAge: linkIdle}
 	}
 	return s, nil
 }
@@ -108,32 +119,38 @@ func (s *Service) withClient(ctx context.Context) context.Context {
 
 // Login 導向提供者的登入頁。等待完成的登入不存在伺服器上，整份加密放進瀏覽器的 cookie。
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
-	oc, _, err := s.ready()
+	var opts []oauth2.AuthCodeOption
+	// 換身分用：提供者的單一登入還在時，帶 prompt=login 強迫重新輸入帳密。
+	if r.URL.Query().Get("prompt") == "login" {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
+	}
+	location, err := s.authorize(w, loginState{Next: safeNext(r.URL.Query().Get("next"))}, opts...)
 	if err != nil {
 		s.logger.Error("登入無法開始", "err", err)
 		problem.Write(w, http.StatusBadGateway, "login service unavailable")
 		return
 	}
-	state, err1 := randomToken(32)
-	nonce, err2 := randomToken(32)
-	verifier := oauth2.GenerateVerifier()
-	sealed, err3 := s.login.seal(loginState{
-		State: state, Nonce: nonce, Verifier: verifier,
-		Next:    safeNext(r.URL.Query().Get("next")),
-		Expires: s.now().Add(loginTTL).Unix(),
-	})
+	http.Redirect(w, r, location, http.StatusFound)
+}
+
+// authorize 開始一次授權碼流程：補齊 ls 的一次性祕密、加密放進 cookie，回傳要導向的提供者網址。
+func (s *Service) authorize(w http.ResponseWriter, ls loginState, opts ...oauth2.AuthCodeOption) (string, error) {
+	oc, _, err := s.ready()
+	if err != nil {
+		return "", err
+	}
+	var err1, err2 error
+	ls.State, err1 = randomToken(32)
+	ls.Nonce, err2 = randomToken(32)
+	ls.Verifier = oauth2.GenerateVerifier()
+	ls.Expires = s.now().Add(loginTTL).Unix()
+	sealed, err3 := s.login.seal(ls)
 	if err := errors.Join(err1, err2, err3); err != nil {
-		s.logger.Error("無法產生登入狀態", "err", err)
-		problem.Write(w, http.StatusInternalServerError, "")
-		return
+		return "", fmt.Errorf("無法產生登入狀態: %w", err)
 	}
-	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
-	// 換身分用：提供者的單一登入還在時，帶 prompt=login 強迫重新輸入帳密。
-	if r.URL.Query().Get("prompt") == "login" {
-		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"))
-	}
+	opts = append(opts, oauth2.S256ChallengeOption(ls.Verifier), oidc.Nonce(ls.Nonce))
 	http.SetCookie(w, s.cookie(s.cfg.loginCookieName(), sealed, int(loginTTL.Seconds())))
-	http.Redirect(w, r, oc.AuthCodeURL(state, opts...), http.StatusFound)
+	return oc.AuthCodeURL(ls.State, opts...), nil
 }
 
 // Callback 處理提供者導回來的授權碼。
@@ -144,8 +161,13 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		problem.Write(w, http.StatusBadGateway, "login service unavailable")
 		return
 	}
+	var login loginState
 	fail := func(status int, reason string, err error) {
-		s.logger.Warn("登入失敗", "reason", reason, "err", err)
+		s.logger.Warn("登入失敗", "reason", reason, "link", login.Link != nil, "err", err)
+		if login.Link != nil { // 從連結頁開始的，回那一頁說明；登入狀態已經驗過，Next 是伺服器自己寫的
+			http.Redirect(w, r, linkDone(login.Next, LinkFailed), http.StatusFound)
+			return
+		}
 		problem.Write(w, status, "login failed; start again from the login page")
 	}
 	// 登入用的 cookie 一次有效，不論成敗都清掉。
@@ -157,12 +179,14 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "沒有登入用的 cookie（不是從這個瀏覽器開始的，或已用過）", nil)
 		return
 	}
-	login, ok := s.login.open(c.Value, s.now())
+	var opened loginState
+	ok := s.login.open(c.Value, &opened) && s.now().Before(time.Unix(opened.Expires, 0))
 	// state 要和瀏覽器 cookie 裡加密的那份一致，防登入偽造（login CSRF）。
-	if !ok || q.Get("state") == "" || subtle.ConstantTimeCompare([]byte(login.State), []byte(q.Get("state"))) != 1 {
+	if !ok || q.Get("state") == "" || subtle.ConstantTimeCompare([]byte(opened.State), []byte(q.Get("state"))) != 1 {
 		fail(http.StatusBadRequest, "登入用的 cookie 無效、已過期，或 state 不符", nil)
 		return
 	}
+	login = opened
 	if e := q.Get("error"); e != "" {
 		fail(http.StatusBadRequest, "提供者回報錯誤: "+e, errors.New(q.Get("error_description")))
 		return
@@ -204,6 +228,11 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if login.Link != nil { // 帳號連結：不動這個瀏覽器的工作階段
+		http.Redirect(w, r, linkDone(login.Next, s.finishLink(r.Context(), *login.Link, viewer, tok.RefreshToken)), http.StatusFound)
+		return
+	}
+
 	// 換身分：這個瀏覽器原本若有登入，舊的工作階段先作廢再發新的。
 	if old, err := r.Cookie(s.cfg.sessionCookieName()); err == nil {
 		_ = s.store.Delete(r.Context(), old.Value)
@@ -234,9 +263,16 @@ func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// RevokeSubject 強制某個人登出：刪掉他所有的工作階段，回傳刪了幾個。
-func (s *Service) RevokeSubject(ctx context.Context, subject string) (int, error) {
-	return s.store.DeleteBySubject(ctx, subject)
+// RevokeSubject 強制某個人登出：刪掉他所有的工作階段與帳號連結，回傳各刪了幾個。
+// 連結也是一份授權，只刪工作階段的話，機器人還會繼續代表他做事。其中一種刪不掉時，另一種照樣刪。
+func (s *Service) RevokeSubject(ctx context.Context, subject string) (sessions, links int, err error) {
+	sessions, err = s.store.DeleteBySubject(ctx, subject)
+	if s.links != nil {
+		var lerr error
+		links, lerr = s.links.DeleteBySubject(ctx, subject)
+		err = errors.Join(err, lerr)
+	}
+	return sessions, links, err
 }
 
 // Identify 若請求帶著有效的工作階段，就把觀看者放進 context。
@@ -245,185 +281,15 @@ func (s *Service) RevokeSubject(ctx context.Context, subject string) (int, error
 func (s *Service) Identify(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(s.cfg.sessionCookieName()); err == nil && c.Value != "" {
-			switch res := s.session(r.Context(), c.Value); res.state {
-			case sessionOK:
+			switch res := s.sessions.confirm(r.Context(), c.Value); res.state {
+			case confirmOK:
 				r = r.WithContext(WithViewer(r.Context(), res.sess.Viewer))
-			case sessionUnavailable:
+			case confirmLater:
 				r = r.WithContext(withUnavailable(r.Context()))
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// sessionState 是 session 的三種結果；暫時失敗和沒登入必須分開，否則提供者重啟的那幾秒會把人全部登出。
-type sessionState int
-
-const (
-	sessionNone        sessionState = iota // 沒登入：沒有、過期、被登出、被提供者明確拒絕
-	sessionOK                              // 有效，身分資料夠新
-	sessionUnavailable                     // 有工作階段，這次確認不了；保留，不延長確認時間，也不沿用舊群組
-)
-
-type confirmed struct {
-	sess  Session
-	state sessionState
-}
-
-func (s *Service) fresh(sess Session) bool { return s.now().Sub(sess.ClaimsAt) < s.cfg.ClaimsMaxAge }
-
-func (s *Service) session(ctx context.Context, id string) confirmed {
-	sess, ok, err := s.store.Get(ctx, id)
-	if err != nil {
-		s.logger.Error("讀取工作階段失敗", "err", err)
-		return confirmed{state: sessionUnavailable}
-	}
-	if !ok {
-		return confirmed{}
-	}
-	if !s.now().Before(sess.ExpiresAt) {
-		_ = s.store.Delete(ctx, id)
-		return confirmed{}
-	}
-	if s.fresh(sess) {
-		return confirmed{sess, sessionOK}
-	}
-	return s.flight.do(id, func() confirmed { return s.reconfirm(ctx, id) })
-}
-
-// storeCtx 是收尾用的 context：不跟著請求或提供者的期限結束，免得作廢、釋放持有這些收尾動作自己被取消。
-func (s *Service) storeCtx(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-}
-
-// reconfirm 重新向提供者確認身分，多台伺服器共用儲存時同一個工作階段同時只由一台去問：
-// 提供者常在 refresh 時換發新的 refresh token、舊的立刻作廢，兩台各換一次會有一台被拒、把人登出。
-//   - 重讀工作階段，別人剛確認過就直接用。
-//   - 否則 Claim 到「現在＋等待上限」：拿到的去問提供者；沒拿到的輪詢，看到別人確認完就用新的，工作階段消失就是沒登入，
-//     等滿上限還沒結果就當暫時失敗（持有者掛了時，持有到期後下一個請求就接得上）。
-//   - 等過才接手的，問提供者的時間從接手那一刻重新算，和持有的期限是同一個時間點。不能只用等待剩下的零頭：
-//     提供者可能已經換發新的 token、我們卻沒等到回應，下一次確認就被拒、把人登出。
-func (s *Service) reconfirm(ctx context.Context, id string) confirmed {
-	// 不跟著觸發的那個請求一起被取消；它斷線不該害同時在等的其他請求失敗。
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.reconfirmWait)
-	defer cancel()
-	for {
-		sess, ok, err := s.store.Get(ctx, id)
-		switch {
-		case err != nil:
-			s.logger.Error("重新確認身分時讀取工作階段失敗", "err", err)
-			return confirmed{state: sessionUnavailable}
-		case !ok:
-			return confirmed{}
-		case s.fresh(sess):
-			return confirmed{sess, sessionOK}
-		}
-		until := time.Now().Add(s.reconfirmWait) // 持有的期限用儲存的時鐘比，所以是真實時間，不是 WithClock 的假時間
-		won, err := s.store.Claim(ctx, id, until)
-		if err != nil {
-			s.logger.Error("重新確認身分時取得持有失敗", "err", err)
-			return confirmed{state: sessionUnavailable}
-		}
-		if won {
-			ask, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
-			defer cancel()
-			return s.askProvider(ask, id)
-		}
-		select {
-		case <-ctx.Done():
-			s.logger.Warn("別台伺服器正在重新確認身分，等到上限還沒完成；這個請求請對方稍後再試", "wait", s.reconfirmWait.String())
-			return confirmed{state: sessionUnavailable}
-		case <-time.After(s.pollEvery):
-		}
-	}
-}
-
-// askProvider 是拿到持有的那一台做的事。結束時持有一定要放掉：成功 Update、明確拒絕刪除，
-// 暫時失敗則原樣寫回（Update 會結束持有），下一個請求才不必等到期限。
-func (s *Service) askProvider(ctx context.Context, id string) confirmed {
-	sess, ok, err := s.store.Get(ctx, id) // 贏得持有之前別人可能剛完成，重讀一次
-	switch {
-	case err != nil:
-		s.logger.Error("重新確認身分時讀取工作階段失敗", "err", err)
-		return confirmed{state: sessionUnavailable}
-	case !ok:
-		return confirmed{}
-	case s.fresh(sess):
-		s.release(ctx, sess)
-		return confirmed{sess, sessionOK}
-	}
-	reject := func(reason string, err error) confirmed {
-		s.logger.Warn("提供者明確拒絕重新確認身分，工作階段作廢", "reason", reason, "err", err)
-		sctx, cancel := s.storeCtx(ctx)
-		defer cancel()
-		_ = s.store.Delete(sctx, id)
-		return confirmed{}
-	}
-	later := func(reason string, err error) confirmed {
-		s.logger.Warn("暫時無法向提供者重新確認身分，工作階段保留，請對方稍後再試", "reason", reason, "err", err)
-		s.release(ctx, sess)
-		return confirmed{state: sessionUnavailable}
-	}
-	oc, verifier, err := s.ready()
-	if err != nil {
-		return later("無法連上提供者（探索失敗）", err)
-	}
-	tok, outcome, err := requestRefresh(ctx, oc, clientOrDefault(s.client), sess.RefreshToken)
-	switch outcome {
-	case refreshRejected:
-		return reject("提供者回應了，但不給新的 token（OAuth 錯誤、帳號被刪除、停權或撤銷）", err)
-	case refreshLater:
-		return later("向提供者 refresh 沒有得到回應或提供者暫時故障", err)
-	}
-	raw, _ := tok.Extra("id_token").(string)
-	if raw == "" {
-		return reject("refresh 的回應沒有 id_token", nil)
-	}
-	idt, err := verifier.Verify(s.withClient(ctx), raw)
-	if err != nil {
-		if isTransient(err) {
-			return later("id_token 驗證時連不上提供者的金鑰端點", err)
-		}
-		return reject("refresh 的 id_token 驗證失敗", err)
-	}
-	if idt.Subject != sess.Viewer.Subject {
-		return reject("refresh 回來的是另一個人", fmt.Errorf("%q → %q", sess.Viewer.Subject, idt.Subject))
-	}
-	viewer, err := s.viewerFromToken(idt)
-	if err != nil {
-		return reject("無法解析 claims", err)
-	}
-	sess.Viewer = viewer
-	sess.ClaimsAt = s.now() // 絕對上限 ExpiresAt 不動
-	if tok.RefreshToken != "" {
-		sess.RefreshToken = tok.RefreshToken // 提供者輪替 refresh token 時，舊的已經作廢
-	}
-	sctx, cancel := s.storeCtx(ctx)
-	defer cancel()
-	ok, err = s.store.Update(sctx, sess)
-	switch {
-	case err != nil:
-		// 提供者已經換發新的 refresh token 而我們存不下來：舊的可能已作廢，下一次確認多半會被拒。這是儲存的問題，記成錯誤。
-		s.logger.Error("重新確認成功但寫回工作階段失敗", "err", err)
-		return confirmed{state: sessionUnavailable}
-	case !ok:
-		return confirmed{} // 處理中被登出或強制登出了
-	}
-	return confirmed{sess, sessionOK}
-}
-
-// release 結束自己對 sess 的持有而不改變它：原樣 Update（Update 會結束持有）。
-// 只在工作階段還是我們讀到的那個樣子時才寫，免得持有已過期、別台已經接手並換發新 token 之後，這裡把舊的 refresh token 寫回去。
-func (s *Service) release(ctx context.Context, sess Session) {
-	sctx, cancel := s.storeCtx(ctx)
-	defer cancel()
-	cur, ok, err := s.store.Get(sctx, sess.ID)
-	if err != nil || !ok || cur.RefreshToken != sess.RefreshToken || !cur.ClaimsAt.Equal(sess.ClaimsAt) {
-		return
-	}
-	if _, err := s.store.Update(sctx, sess); err != nil {
-		s.logger.Warn("放掉重新確認的持有失敗，下一個請求要等持有到期", "err", err)
-	}
 }
 
 // isTransient 判斷 id_token 驗證失敗是不是因為抓不到金鑰（網路、逾時、金鑰端點 5xx），而不是 token 本身不對。

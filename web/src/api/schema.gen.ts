@@ -232,6 +232,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discord/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The viewer's own linked Discord accounts */
+        get: operations["listDiscordLinks"];
+        put?: never;
+        /**
+         * Confirm a link ticket and start linking
+         * @description Sets the login cookie and answers where to send the browser: the
+         *     identity provider, which asks who the person is once more. The browser
+         *     comes back to /connect/discord?result=<LinkResult>. Nothing is linked
+         *     unless the person who signs in there is the one who made this request.
+         */
+        post: operations["startDiscordLink"];
+        /** Unlink all of the viewer's Discord accounts */
+        delete: operations["deleteDiscordLinks"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discord/ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which Discord account a link ticket is for
+         * @description The bot gives a ticket, valid for 10 minutes, to the Discord account
+         *     itself. The page shows the account before the person confirms.
+         */
+        get: operations["readDiscordTicket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -260,7 +306,23 @@ export interface components {
             name: string;
             groups: components["schemas"]["Group"][];
             admin: boolean;
+            /** @description This site captures from Discord, so accounts can be linked */
+            discord: boolean;
         };
+        DiscordLink: {
+            /** @description The Discord username when it was linked */
+            handle: string;
+            /** Format: date-time */
+            linked: string;
+        };
+        /**
+         * @description How linking ended. linked: done. other-person: someone else than the
+         *     one who confirmed signed in at the identity provider. taken: the
+         *     Discord account is linked to another person. failed: anything else.
+         *     Only for choosing what to say; listDiscordLinks has the truth.
+         * @enum {string}
+         */
+        LinkResult: "linked" | "other-person" | "taken" | "failed";
         Group: {
             /** @description Group ID from the identity provider */
             id: string;
@@ -712,6 +774,118 @@ export interface operations {
             404: components["responses"]["NotFound"];
             413: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    listDiscordLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Linked accounts, first linked first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        links: components["schemas"]["DiscordLink"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    startDiscordLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ticket: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Where to send the browser */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uri
+                         * @description The identity provider's authorization URL
+                         */
+                        location: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    deleteDiscordLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlinked, or there was nothing to unlink */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    readDiscordTicket: {
+        parameters: {
+            query: {
+                ticket: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The account's Discord username */
+                        handle: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["Busy"];
         };
     };

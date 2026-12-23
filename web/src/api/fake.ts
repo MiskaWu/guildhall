@@ -1,6 +1,6 @@
 import {searchToParams, withDefaults, type SearchQuery} from '../core/search.ts'
 import {problemError} from './client.ts'
-import type {Api, CaptureInput, Group, Page, Result, SearchResult, Sharing, Version} from './types.ts'
+import type {Api, CaptureInput, DiscordLink, Group, Page, Result, SearchResult, Sharing, Version} from './types.ts'
 
 // 假資料只放「固定的回應」：給什麼請求，就回事先寫好的那一份，沒有任何搜尋、過濾、去重或權限規則。
 // 規則由後端負責，會在整合時用 Playwright 對真後端驗；這裡只讓畫面有東西可看、可測。
@@ -75,15 +75,16 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** 測試用：記下畫面送了什麼。 */
-export type FakeApi = Api & {calls: {capture: CaptureInput[]; setAccess: {id: string; allowed: boolean}[]; logout: number}}
+export type FakeApi = Api & {calls: {capture: CaptureInput[]; setAccess: {id: string; allowed: boolean}[]; logout: number; startLink: string[]; unlink: number}}
 
 export function createFakeApi(delayMs = 120): FakeApi {
-  const calls: FakeApi['calls'] = {capture: [], setAccess: [], logout: 0}
+  const calls: FakeApi['calls'] = {capture: [], setAccess: [], logout: 0, startLink: [], unlink: 0}
+  let links: DiscordLink[] = [{handle: 'demo_dc', linked: '2026-12-20T02:00:00Z'}]
   return {
     calls,
     async me(signal) {
       await wait(delayMs, signal)
-      return {subject: 'demo', name: '示範使用者', groups: [planning, art], admin: true}
+      return {subject: 'demo', name: '示範使用者', groups: [planning, art], admin: true, discord: true}
     },
     async branding(signal) {
       await wait(delayMs, signal)
@@ -113,6 +114,26 @@ export function createFakeApi(delayMs = 120): FakeApi {
     async setAccess(id, allowed, signal) {
       await wait(delayMs, signal)
       calls.setAccess.push({id, allowed})
+    },
+    async links(signal) {
+      await wait(delayMs, signal)
+      return links
+    },
+    async linkTicket(ticket, signal) {
+      await wait(delayMs, signal)
+      if (ticket !== 'demo-ticket') throw problemError(404)
+      return {handle: 'demo_dc'}
+    },
+    async startLink(ticket, signal) {
+      await wait(delayMs, signal)
+      if (ticket !== 'demo-ticket') throw problemError(422)
+      calls.startLink.push(ticket)
+      return {location: '/connect/discord?result=linked'} // 真的伺服器回的是登入服務的網址，登入完才回到這裡
+    },
+    async unlink(signal) {
+      await wait(delayMs, signal)
+      calls.unlink++
+      links = []
     },
     async logout(signal) {
       await wait(delayMs, signal)

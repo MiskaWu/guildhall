@@ -1,5 +1,6 @@
 // 網址查詢字串只有一種形式：純 URLSearchParams（?v=1），不用路由器預設的 JSON（?v=%221%22）。
 // 內建連結、「複製固定連結」與直接貼上的網址因此長得一樣。
+import {parseConnectQuery} from './connect.ts'
 import {isDocId} from './docId.ts'
 import {parseDocQuery} from './docQuery.ts'
 import {asText, parseSearch} from './search.ts'
@@ -14,7 +15,7 @@ export function parseCaptureQuery(raw: Record<string, unknown>): {doc?: string} 
  * 網址參數的規則：一頁一張表，各頁只看自己的參數，不互相套用（例如搜尋頁之後要分頁，page 不會被文件頁的規則丟掉）。
  * 新增頁面或參數時，在這裡加一張表或一行；頁面讀 Route.useSearch()，拿到的就是這張表整理過的值。
  */
-export const searchRules = {search: parseSearch, doc: parseDocQuery, capture: parseCaptureQuery} as const
+export const searchRules = {search: parseSearch, doc: parseDocQuery, capture: parseCaptureQuery, connect: parseConnectQuery} as const
 
 /**
  * 把整理規則包成路由的 validateSearch。路由器會把驗證前的原始參數合併進頁面的值（當初 e2e 偶爾紅就是這樣漏進來的），

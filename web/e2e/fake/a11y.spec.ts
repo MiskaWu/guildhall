@@ -38,6 +38,14 @@ test('搜尋頁按上一頁：欄位跟著網址換，不必重建表單', async
   await expect(box).toHaveValue(seed.v1.query)
 })
 
+test('帳號選單：點「連結 Discord 帳號」會到那一頁，選單自己收起來', async ({page}) => {
+  await page.goto('/')
+  await openAccountMenu(page)
+  await page.getByRole('link', {name: '連結 Discord 帳號'}).click()
+  await expect(page.getByRole('heading', {name: '連結 Discord 帳號'})).toBeVisible()
+  await expect(page.locator('details[open]')).toHaveCount(0)
+})
+
 test('帳號選單：按 Escape 收起來，焦點回到開關', async ({page}) => {
   await page.goto('/')
   await openAccountMenu(page)

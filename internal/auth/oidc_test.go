@@ -30,6 +30,7 @@ type env struct {
 	idp   *authtest.IDP
 	svc   *auth.Service
 	store *auth.MemoryStore
+	links *auth.MemoryLinks
 	app   *httptest.Server
 	clock *fakeClock
 	cfg   auth.Config
@@ -60,7 +61,7 @@ func newEnv(t *testing.T, mutate func(*auth.Config), opts ...auth.Option) *env {
 func newEnvWithSecret(t *testing.T, secret string, mutate func(*auth.Config), opts ...auth.Option) *env {
 	t.Helper()
 	idp := authtest.New(t, clientID, secret)
-	e := &env{idp: idp, store: auth.NewMemoryStore(), clock: &fakeClock{t: time.Now()}, opts: opts}
+	e := &env{idp: idp, store: auth.NewMemoryStore(), links: auth.NewMemoryLinks(), clock: &fakeClock{t: time.Now()}, opts: opts}
 	e.cfg = auth.Config{Issuer: idp.URL, ClientID: clientID, ClientSecret: secret}
 	if mutate != nil {
 		mutate(&e.cfg)
@@ -91,7 +92,7 @@ func (e *env) mount(t *testing.T) {
 	if e.wrap != nil {
 		store = e.wrap(store)
 	}
-	svc, err := auth.New(cfg, store, append([]auth.Option{auth.WithClock(e.clock.Now)}, e.opts...)...)
+	svc, err := auth.New(cfg, store, append([]auth.Option{auth.WithClock(e.clock.Now), auth.WithLinks(e.links)}, e.opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func (e *env) mount(t *testing.T) {
 // another 是第二台伺服器：同一個提供者、同一份工作階段儲存、同一個時鐘，各自有自己的 Service。
 func (e *env) another(t *testing.T) *env {
 	t.Helper()
-	o := &env{idp: e.idp, store: e.store, clock: e.clock, cfg: e.cfg, opts: e.opts}
+	o := &env{idp: e.idp, store: e.store, links: e.links, clock: e.clock, cfg: e.cfg, opts: e.opts}
 	o.cfg.RedirectURL = ""
 	o.mount(t)
 	return o
@@ -786,7 +787,7 @@ func TestDisabledUserLosesSessionAtNextRefresh(t *testing.T) {
 	if r.StatusCode != 401 || e.idp.RefreshCalls() != calls {
 		t.Fatalf("失效後的工作階段應直接 401、不再 refresh（%d，refresh %d→%d）", r.StatusCode, calls, e.idp.RefreshCalls())
 	}
-	if n, _ := e.svc.RevokeSubject(context.Background(), "u-alice"); n != 0 {
+	if n, _, _ := e.svc.RevokeSubject(context.Background(), "u-alice"); n != 0 {
 		t.Fatalf("工作階段應已被刪除，RevokeSubject 還刪到 %d 個", n)
 	}
 }
@@ -911,7 +912,7 @@ func TestRevokeSubjectSignsOutEverySession(t *testing.T) {
 	a1, _ := e.loginAs(t, alice())
 	a2, _ := e.loginAs(t, alice()) // 同一個人的第二個瀏覽器
 	b, _ := e.loginAs(t, map[string]any{"sub": "u-bob", "name": "Bob", "groups": []string{"美術組"}})
-	n, err := e.svc.RevokeSubject(context.Background(), "u-alice")
+	n, _, err := e.svc.RevokeSubject(context.Background(), "u-alice")
 	if err != nil || n != 2 {
 		t.Fatalf("應刪掉 alice 的 2 個工作階段，實際 %d（%v）", n, err)
 	}
@@ -923,7 +924,7 @@ func TestRevokeSubjectSignsOutEverySession(t *testing.T) {
 	if v, status := e.whoami(t, b); status != 200 || v.Subject != "u-bob" {
 		t.Fatalf("bob 不該被牽連: %+v %d", v, status)
 	}
-	if n, _ := e.svc.RevokeSubject(context.Background(), "nobody"); n != 0 {
+	if n, _, _ := e.svc.RevokeSubject(context.Background(), "nobody"); n != 0 {
 		t.Fatalf("不存在的人應回 0，實際 %d", n)
 	}
 }
@@ -1069,7 +1070,7 @@ func TestTemporaryFailureDoesNotResurrectRevokedSession(t *testing.T) {
 	if _, st := e.whoami(t, c); st != http.StatusServiceUnavailable {
 		t.Fatalf("應回 503，實際 %d", st)
 	}
-	if n, _ := e.svc.RevokeSubject(context.Background(), "u-alice"); n != 1 {
+	if n, _, _ := e.svc.RevokeSubject(context.Background(), "u-alice"); n != 1 {
 		t.Fatalf("強制登出應刪到 1 個，實際 %d", n)
 	}
 	if _, st := e.whoami(t, c); st != http.StatusUnauthorized {

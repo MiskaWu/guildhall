@@ -58,6 +58,12 @@ export function makeRealApi(fetchImpl?: typeof fetch): Api {
     setAccess: async (id, allowed, signal) => {
       await call(() => http.PUT('/api/docs/{id}/access', {params: {path: {id}}, body: {allowed}, signal}))
     },
+    links: async (signal) => (await call(() => http.GET('/api/discord/links', {signal}))).links,
+    linkTicket: (ticket, signal) => call(() => http.GET('/api/discord/ticket', {params: {query: {ticket}}, signal})),
+    startLink: (ticket, signal) => call(() => http.POST('/api/discord/links', {body: {ticket}, signal})),
+    unlink: async (signal) => {
+      await call(() => http.DELETE('/api/discord/links', {signal}))
+    },
     logout: async (signal) => {
       await call(() => http.POST('/auth/logout', {signal}))
     },

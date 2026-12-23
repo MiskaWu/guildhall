@@ -28,7 +28,7 @@ import (
 func noSessionSQL(t *testing.T, what string, err error) {
 	t.Helper()
 	msg := strings.ToLower(err.Error())
-	for _, leak := range []string{"sqlstate", "error:", "$1", "where ", " from ", "auth_sessions", "id_hash", "refresh_token"} {
+	for _, leak := range []string{"sqlstate", "error:", "$1", "where ", " from ", "auth_sessions", "auth_links", "id_hash", "refresh_token"} {
 		if strings.Contains(msg, leak) {
 			t.Errorf("%s: the message %q contains %q", what, err.Error(), leak)
 		}

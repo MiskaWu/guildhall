@@ -347,8 +347,8 @@ func TestReply(t *testing.T) {
 		err  error
 		want string
 	}{
-		{Result{Group: "planning", Items: []Item{saved}}, nil, "「企劃組」的人看得到：\n- 收好了：a\\_b.md <https://g.example/docs/doc-1?v=2>"},
-		{Result{Group: "planning", Items: []Item{{Name: "a", Doc: "d", Version: 1, Already: true}}}, nil, "「企劃組」的人看得到：\n- 之前收過了：a <https://g.example/docs/d?v=1>"},
+		{Result{Group: "planning", By: "a_lice", Items: []Item{saved}}, nil, "「企劃組」的人看得到，收錄者是 a\\_lice：\n- 收好了：a\\_b.md <https://g.example/docs/doc-1?v=2>"},
+		{Result{Group: "planning", By: "bob", Items: []Item{{Name: "a", Doc: "d", Version: 1, Already: true}}}, nil, "「企劃組」的人看得到，收錄者是 bob：\n- 之前收過了：a <https://g.example/docs/d?v=1>"},
 		{Result{Items: []Item{{Name: "a.md", Err: ErrTooLarge}}}, nil, "- 沒收：a.md 超過 8 MB"},
 		{Result{Items: []Item{{Name: "a.pdf", Err: &unreadable{knowledge.ErrUnsupported}}}}, nil, "- 沒收：a.pdf 的格式還不支援（目前能收 txt、md、csv、xlsx、pptx）"},
 		{Result{Items: []Item{{Name: "a.md", Err: &unreadable{io.EOF}}}}, nil, "- 沒收：a.md 讀不出文字，檔案可能是空的或壞了"},

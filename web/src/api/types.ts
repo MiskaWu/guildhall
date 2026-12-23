@@ -12,6 +12,7 @@ export type Result = S['Result']
 export type Version = S['Version']
 export type Page = S['Page']
 export type Problem = S['Problem']
+export type DiscordLink = S['DiscordLink']
 export type SearchResult = operations['search']['responses'][200]['content']['application/json']
 
 type CaptureBody = operations['capture']['requestBody']['content']['multipart/form-data']
@@ -32,6 +33,14 @@ export interface Api {
   rawUrl(id: string, n: number): string
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
   setAccess(id: string, allowed: boolean, signal?: AbortSignal): Promise<void>
+  /** 我連結的 Discord 帳號。 */
+  links(signal?: AbortSignal): Promise<DiscordLink[]>
+  /** 機器人給的票是哪個 Discord 帳號的；過期或不對是 404。 */
+  linkTicket(ticket: string, signal?: AbortSignal): Promise<{handle: string}>
+  /** 確認連結。回傳接下來要整頁前往的登入網址。 */
+  startLink(ticket: string, signal?: AbortSignal): Promise<{location: string}>
+  /** 取消我所有的 Discord 連結。 */
+  unlink(signal?: AbortSignal): Promise<void>
   /** POST /auth/logout：結束伺服器端的登入。 */
   logout(signal?: AbortSignal): Promise<void>
 }

@@ -99,6 +99,8 @@ const pages: [string, string, RegExp][] = [
   ['文件頁（舊版）', `/docs/${seed.doc.id}?v=1`, /這不是最新版/],
   ['找不到', '/docs/not-exist', /找不到，或你沒有權限查看/],
   ['收錄頁', '/capture', /收錄一次分享/],
+  ['連結 Discord：確認', '/connect/discord?ticket=demo-ticket', /要把 Discord 帳號/],
+  ['連結 Discord：已連結', '/connect/discord?result=linked', /已連結的 Discord 帳號/],
   ['從文件頁來的收錄頁', `/capture?doc=${seed.doc.id}`, /上傳新版/],
 ]
 for (const [name, url, ready] of pages) {
@@ -106,5 +108,6 @@ for (const [name, url, ready] of pages) {
     await page.goto(url)
     await expect(page.getByText(ready).first()).toBeVisible()
     expect(await tooSmall(page)).toEqual([])
+    await noHorizontalScroll(page)
   })
 }

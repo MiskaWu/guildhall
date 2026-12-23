@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,10 +40,37 @@ type fixture struct {
 	srv    *Server
 	idp    *authtest.IDP
 	store  *auth.MemoryStore
+	links  *failingLinks
 	web    string
 	logbuf *bytes.Buffer
 	url    string
 	lib    *injectLib // 包著真正的 Library，可以讓下一次呼叫失敗
+
+	ahead atomic.Int64 // 登入服務的時鐘比真實時間快多少（奈秒）
+}
+
+func (f *fixture) now() time.Time { return time.Now().Add(time.Duration(f.ahead.Load())) }
+
+// advance 把登入服務的時鐘往前撥，不必真的等。
+func (f *fixture) advance(d time.Duration) { f.ahead.Add(int64(d)) }
+
+// failingLinks 是真的連結儲存，測試可以讓它列出與刪除時失敗。
+type failingLinks struct {
+	auth.LinkStore
+	err error
+}
+
+func (l *failingLinks) Linked(ctx context.Context, subject string) ([]auth.Link, error) {
+	if l.err != nil {
+		return nil, l.err
+	}
+	return l.LinkStore.Linked(ctx, subject)
+}
+func (l *failingLinks) DeleteBySubject(ctx context.Context, subject string) (int, error) {
+	if l.err != nil {
+		return 0, l.err
+	}
+	return l.LinkStore.DeleteBySubject(ctx, subject)
 }
 
 // injectLib 把真的 Library 包起來，測試可以讓它對任何呼叫回指定的錯誤（例如寫入重試用盡）。
@@ -91,12 +119,18 @@ func newFixture(t *testing.T) *fixture { return newFixtureWith(t, nil) }
 // newFixtureWith 讓測試在啟動前改設定（例如放一個標誌）。
 func newFixtureWith(t *testing.T, mutate func(*Config)) *fixture {
 	t.Helper()
+	return newFixtureLinks(t, &failingLinks{LinkStore: auth.NewMemoryLinks()}, mutate)
+}
+
+// newFixtureLinks 的 links 是 nil 時，網站沒開 Discord 收錄。
+func newFixtureLinks(t *testing.T, links *failingLinks, mutate func(*Config)) *fixture {
+	t.Helper()
 	web := t.TempDir()
 	write(t, filepath.Join(web, "index.html"), "<html>spa</html>")
 	write(t, filepath.Join(web, "assets", "app.js"), "console.log(1)")
 	idp := authtest.New(t, "cid", "csecret")
 	store := auth.NewMemoryStore()
-	f := &fixture{idp: idp, store: store, web: web, logbuf: &bytes.Buffer{},
+	f := &fixture{idp: idp, store: store, links: links, web: web, logbuf: &bytes.Buffer{},
 		lib: &injectLib{Library: knowledge.NewLibrary(knowledge.NewMemoryRepository())}}
 	logger := slog.New(slog.NewTextHandler(f.logbuf, nil))
 	ts := httptest.NewUnstartedServer(nil)
@@ -110,7 +144,11 @@ func newFixtureWith(t *testing.T, mutate func(*Config)) *fixture {
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	a, err := auth.New(cfg.Auth, store, auth.WithLogger(logger))
+	opts := []auth.Option{auth.WithLogger(logger), auth.WithClock(f.now)}
+	if links != nil {
+		opts = append(opts, auth.WithLinks(links))
+	}
+	a, err := auth.New(cfg.Auth, store, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +304,7 @@ func TestLoginFlowEndToEnd(t *testing.T) {
 	want := map[string]any{"subject": "u-alice", "name": "Alice", "groups": []any{
 		map[string]any{"id": "planning", "name": "企劃組"}, map[string]any{"id": "everyone", "name": "全體"},
 		map[string]any{"id": "unlisted", "name": "unlisted"}, // 設定沒命名的群組，名稱就是 ID
-	}, "admin": false}
+	}, "admin": false, "discord": true}
 	if !reflect.DeepEqual(v, want) {
 		t.Fatalf("/api/me %v，應為 %v", v, want)
 	}

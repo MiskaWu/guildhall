@@ -74,6 +74,7 @@ func (s *Server) register() {
 	}
 	s.handle("GET /api/me", Authenticated, s.me)
 	s.registerKnowledge()
+	s.registerDiscord()
 	// 沒有對應的 /api 路徑回 problem+json 404，不要落到前端頁面。
 	s.apiFallback = s.handleOp("/api/", Authenticated, "", notFound)
 
@@ -156,6 +157,11 @@ func (s *Server) viewerOf(r *http.Request) (knowledge.Viewer, bool) {
 	if !ok {
 		return knowledge.Viewer{}, false
 	}
+	return s.viewer(v), true
+}
+
+// viewer 把確認過的登入身分變成領域的觀看者。網頁與機器人（discordPeople）都經過這裡，管理者的判斷只有這一份。
+func (s *Server) viewer(v auth.Viewer) knowledge.Viewer {
 	out := knowledge.Viewer{Subject: v.Subject, Name: v.Name, Groups: append([]string{}, v.Groups...)}
 	for _, g := range v.Groups {
 		if s.admins[g] {
@@ -163,7 +169,7 @@ func (s *Server) viewerOf(r *http.Request) (knowledge.Viewer, bool) {
 			break
 		}
 	}
-	return out, true
+	return out
 }
 
 // groupJSON 是線上格式的群組：ID 是領域與身分提供者用的值，name 給人看。
@@ -195,7 +201,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		Name    string      `json:"name"`
 		Groups  []groupJSON `json:"groups"`
 		Admin   bool        `json:"admin"`
-	}{v.Subject, v.Name, s.groupsJSON(v.Groups), v.Admin})
+		Discord bool        `json:"discord"`
+	}{v.Subject, v.Name, s.groupsJSON(v.Groups), v.Admin, s.auth.LinksEnabled()})
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) {

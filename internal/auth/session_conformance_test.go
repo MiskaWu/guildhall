@@ -14,3 +14,10 @@ func TestMemoryStoreConformance(t *testing.T) {
 		return s, s
 	})
 }
+
+func TestMemoryLinksConformance(t *testing.T) {
+	sessiontest.RunLinks(t, func(t *testing.T) (auth.LinkStore, auth.LinkStore) {
+		s := auth.NewMemoryLinks()
+		return s, s
+	})
+}

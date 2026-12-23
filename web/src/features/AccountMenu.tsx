@@ -1,3 +1,4 @@
+import {Link} from '@tanstack/react-router'
 import {useEffect, useRef} from 'react'
 import type {Me} from '../api/index.ts'
 import {initialOf} from '../core/people.ts'
@@ -48,6 +49,11 @@ export function AccountMenu({me, switchHref, onLogout, loggingOut}: Props) {
               ))}
             </span>
           </div>
+        ) : null}
+        {me.discord ? (
+          <Link to="/connect/discord" className={styles.textLink} onClick={() => ref.current?.removeAttribute('open')}>
+            連結 Discord 帳號
+          </Link>
         ) : null}
         <a className={styles.textLink} href={switchHref}>
           換帳號

@@ -113,4 +113,4 @@ node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真�
 ## 畫面截圖與手機寬度
 
 - `e2e/fake/responsive.spec.ts`：380px 寬度下，首頁、搜尋頁、文件頁、收錄頁都不橫向捲動，主要控制項高度至少 40px。
-- `e2e/fake/screenshots.spec.ts`：桌面（1280）與手機（380）各截一張搜尋頁、一張文件頁，存到 `.local/screenshots/`（不進版控）。每次跑假資料 e2e 都會重截。
+- `e2e/fake/screenshots.spec.ts`：桌面（1280）與手機（380）各截一張搜尋頁、文件頁與連結 Discord 的頁面，存到 `.local/screenshots/`（不進版控）。每次跑假資料 e2e 都會重截。

@@ -19,11 +19,12 @@ import (
 	"guildhall/internal/store"
 )
 
-// Storage 是依設定打開的儲存：知識庫與登入的工作階段。postgres 時兩者共用同一個連線池，一次關閉；
+// Storage 是依設定打開的儲存：知識庫、登入的工作階段與帳號連結。postgres 時共用同一個連線池，一次關閉；
 // memory 時各自在記憶體裡。
 type Storage struct {
 	Library  knowledge.Library
 	Sessions auth.SessionStore
+	Links    auth.LinkStore
 	// Close 釋放儲存（關閉連線池）。
 	Close func()
 }
@@ -61,8 +62,13 @@ func OpenStorage(ctx context.Context, cfg Config, logger *slog.Logger) (Storage,
 			repo.Close()
 			return Storage{}, fmt.Errorf("工作階段儲存: %w", err)
 		}
+		links, err := repo.Links([]byte(cfg.Auth.SessionKey), store.WithSessionLogger(logger))
+		if err != nil {
+			repo.Close()
+			return Storage{}, fmt.Errorf("帳號連結儲存: %w", err)
+		}
 		logger.Info("儲存：PostgreSQL（知識庫與工作階段共用同一個連線池）")
-		return Storage{Library: knowledge.NewLibrary(repo), Sessions: sessions, Close: repo.Close}, nil
+		return Storage{Library: knowledge.NewLibrary(repo), Sessions: sessions, Links: links, Close: repo.Close}, nil
 	case StorageMemory:
 		if cfg.Database.URL != "" {
 			return Storage{}, errors.New("storage: memory 不能設 database.url")
@@ -82,7 +88,7 @@ func OpenStorage(ctx context.Context, cfg Config, logger *slog.Logger) (Storage,
 		}
 		logger.Warn("已套用開發用 seed", "file", cfg.Seed, "events", n)
 	}
-	return Storage{Library: lib, Sessions: auth.NewMemoryStore(), Close: func() {}}, nil
+	return Storage{Library: lib, Sessions: auth.NewMemoryStore(), Links: auth.NewMemoryLinks(), Close: func() {}}, nil
 }
 
 // SeedRecorder 是 seed 檔所有收錄的收錄者：種子資料不是哪個人收錄的，事後查得到它是種子。

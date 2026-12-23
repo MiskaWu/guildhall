@@ -90,6 +90,18 @@ func Run(t *testing.T, open Open) {
 		same(t, "Update 之後", mustGet(t, a, s.ID), s)
 	})
 
+	t.Run("Update 不能把一筆換成別人的", func(t *testing.T) {
+		a, b := open(t)
+		s := session("alice", []string{"dev-org/planning"}, time.Hour)
+		mustCreate(t, a, s)
+		other := session("bob", []string{"dev-org/art"}, 2*time.Hour)
+		other.ID = s.ID
+		if ok, err := b.Update(ctx, other); ok || err != nil {
+			t.Fatalf("用 bob 的內容 Update alice 的：want ok=false err=nil，got ok=%v err=%v", ok, err)
+		}
+		same(t, "被拒絕的 Update 之後", mustGet(t, a, s.ID), s)
+	})
+
 	t.Run("刪掉的不會因為 Update 復活", func(t *testing.T) {
 		a, _ := open(t)
 		s := session("alice", nil, time.Hour)

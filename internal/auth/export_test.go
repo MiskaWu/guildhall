@@ -16,3 +16,6 @@ func Refresh(ctx context.Context, tokenURL string, client *http.Client) (outcome
 	_, o, err := requestRefresh(ctx, oc, client, "refresh-token")
 	return o.String(), err
 }
+
+// ConfirmIdleLinks 是 KeepLinks 每小時做的那一輪。
+func (s *Service) ConfirmIdleLinks(ctx context.Context) { s.confirmIdleLinks(ctx) }

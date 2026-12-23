@@ -1,6 +1,7 @@
 import {createMemoryHistory, createRootRoute, createRoute, createRouter, type RouterHistory} from '@tanstack/react-router'
 import {parseSearchString, searchRules, stringifySearchObject, strictly} from './core/urlSearch.ts'
 import {CapturePage} from './features/CapturePage.tsx'
+import {ConnectPage} from './features/ConnectPage.tsx'
 import {DocPage} from './features/DocPage.tsx'
 import {HomePage} from './features/HomePage.tsx'
 import {Layout} from './features/Layout.tsx'
@@ -11,8 +12,9 @@ const homeRoute = createRoute({getParentRoute: () => rootRoute, path: '/', compo
 const searchRoute = createRoute({getParentRoute: () => rootRoute, path: '/search', validateSearch: strictly(searchRules.search), component: SearchPage})
 const docRoute = createRoute({getParentRoute: () => rootRoute, path: '/docs/$id', validateSearch: strictly(searchRules.doc), component: DocPage})
 const captureRoute = createRoute({getParentRoute: () => rootRoute, path: '/capture', validateSearch: strictly(searchRules.capture), component: CapturePage})
+const connectRoute = createRoute({getParentRoute: () => rootRoute, path: '/connect/discord', validateSearch: strictly(searchRules.connect), component: ConnectPage})
 
-const routeTree = rootRoute.addChildren([homeRoute, searchRoute, docRoute, captureRoute])
+const routeTree = rootRoute.addChildren([homeRoute, searchRoute, docRoute, captureRoute, connectRoute])
 
 export function makeRouter(history?: RouterHistory) {
   // 查詢字串用純 URLSearchParams（?v=1），不用預設的 JSON（?v=%221%22）。

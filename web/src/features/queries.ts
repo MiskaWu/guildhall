@@ -50,6 +50,20 @@ export const useSearch = (query: SearchQuery) => {
   return useQuery({queryKey: contentKey(subject, 'search', query), queryFn: ({signal}) => api.search(query, signal)})
 }
 
+/** 我連結的 Discord 帳號。每次進頁面都重問：從登入回來時一定要是最新的。 */
+export const useDiscordLinks = () => {
+  const api = useApi()
+  const {subject} = useSession()
+  return useQuery({queryKey: contentKey(subject, 'discord-links'), queryFn: ({signal}) => api.links(signal), staleTime: 0})
+}
+
+/** 機器人給的票是哪個 Discord 帳號的。 */
+export const useLinkTicket = (ticket: string) => {
+  const api = useApi()
+  const {subject} = useSession()
+  return useQuery({queryKey: contentKey(subject, 'discord-ticket', ticket), queryFn: ({signal}) => api.linkTicket(ticket, signal), staleTime: 0})
+}
+
 /** version 為 null 時開最新版。編號格式不對就不發請求。 */
 export const usePage = (id: string, version: number | null, enabled = true) => {
   const api = useApi()
