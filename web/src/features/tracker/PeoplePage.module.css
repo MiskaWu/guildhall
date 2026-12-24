@@ -3,4 +3,5 @@
 .row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
 .who { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; overflow-wrap: anywhere; }
 .row > :global([data-part='root']) { flex: 1 1 150px; }
+.row > div:last-of-type { min-width: 200px; } /* 「不能停用自己」比較長，每一列的欄位還是要對齊 */
 .note { flex: 1 1 100%; margin: 0; }

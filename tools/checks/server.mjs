@@ -7,7 +7,9 @@
 //       再用一個可以停權人、讓 refresh 失敗的假登入服務驗身分重新確認（claims_max_age 2 秒）：兩台同時到期不登出、提供者失敗一次回 503
 //       而不登出、明確撤銷或帳號被刪除回 401；強制登出的命令列入口讓兩台都立刻 401。
 //   四、啟動規則：database.url 與 seed 同時設定拒絕啟動；工作階段金鑰的各種錯誤；沒有 ldflags 的建置，版本來自 git。
-// PostgreSQL 來源：設了 GUILDHALL_PG_DSN 就用它（CI 的服務容器）；否則用 podman 起一次性的（隨機本機埠，結束時移除），做法同 store.mjs。
+//       Team Tracker 工單（見 trackerStory）：群組外的人與沒開功能時都和不存在的接口一樣 404；關掉再開、重啟之後，單、附件、角色都在；
+//       只倒出 tracker_ 開頭的資料表，還原到空的資料庫，每一列都相同。
+// PostgreSQL 怎麼來的看 tools/postgres.mjs。
 import {spawn,spawnSync} from 'node:child_process'
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs'
 import {createServer} from 'node:net'
@@ -16,6 +18,7 @@ import {join,resolve} from 'node:path'
 import {randomBytes} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {Session} from '../../deploy/dev/login.mjs'
+import {freshDatabase,pgTool} from '../postgres.mjs'
 
 const started=Date.now()
 const since=(t=started)=>((Date.now()-t)/1000).toFixed(1)+'s'
@@ -81,37 +84,6 @@ ${key===null?'':'  session_key_env: GUILDHALL_SESSION_KEY\n'}${authExtra}${extra
   if(!expectUp)return {...p,base,cfg}
   await waitUp(base+'/healthz',p,'server')
   return {...p,base,cfg}
-}
-
-// ---- PostgreSQL ----
-
-const IMAGE='docker.io/library/postgres:17.12'
-let container=''
-function podman(args){return spawnSync('podman',args,{encoding:'utf8'})}
-function cleanup(){
-  if(!container)return
-  const name=container;container=''
-  podman(['rm','-f','-t','0',name])
-}
-for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.on(sig,()=>{cleanup();process.exit(1)})
-process.on('exit',cleanup)
-
-function startDatabaseServer(){
-  const password=randomBytes(12).toString('hex')
-  const name=`guildhall-server-check-${process.pid}-${randomBytes(3).toString('hex')}`
-  const r=podman(['run','-d','--rm','--name',name,'-e',`POSTGRES_PASSWORD=${password}`,'-p','127.0.0.1::5432','--tmpfs','/var/lib/postgresql/data',
-    IMAGE,'-c','fsync=off','-c','synchronous_commit=off','-c','full_page_writes=off'])
-  assert.equal(r.status,0,`podman run 失敗：\n${r.stderr}`)
-  container=name
-  const deadline=Date.now()+40_000
-  // -h 127.0.0.1：初始化階段的暫時伺服器只聽 unix socket，這樣問到的才是真正的伺服器。
-  while(podman(['exec',name,'pg_isready','-h','127.0.0.1','-U','postgres','-q']).status!==0){
-    assert.ok(Date.now()<deadline,'PostgreSQL 40 秒內沒有就緒')
-    spawnSync('sleep',['0.2'])
-  }
-  const port=podman(['port',name,'5432/tcp']).stdout.trim().split('\n')[0].split(':').pop()
-  assert.match(port,/^\d+$/,'讀不到對外的埠')
-  return `postgres://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=disable`
 }
 
 // ---- 完整的故事 ----
@@ -268,14 +240,79 @@ async function story(base,label,{seeded}){
   return {mark,doc}
 }
 
+// ---- Team Tracker 工單 ----
+
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64')
+
+// 工單的接口和根本不存在的接口，狀態碼與本文都相同，/api/me 也不說有這個功能。
+async function noTracker(s,what,ticket=1){
+  const missing=await (await s.fetch('/api/no-such-route')).text()
+  for(const path of ['/api/tracker/me','/api/tracker/tickets',`/api/tracker/tickets/${ticket}`,'/api/tracker/people']){
+    const r=await s.fetch(path)
+    assert.equal(r.status,404,`${what}：${path} 應為 404`)
+    assert.equal(await r.text(),missing,`${what}：${path} 要和不存在的接口一模一樣`)
+  }
+  assert.equal((await (await s.fetch('/api/me')).json()).tracker,false,`${what}：/api/me 不該說有工單`)
+}
+
+// 開放給企劃組：alice（企劃）回報、carol（企劃，設成 QA）認證並指派回 alice；bob（美術）不能用；dave 是網站管理者。
+// 回傳 look：重新登入後讀到的全部內容，前後要相同。
+async function trackerStory(base){
+  const as=async(b,who)=>{const s=new Session(b);await s.login(who);return s}
+  const send=async(s,status,method,path,body)=>{
+    const r=await s.fetch('/api/tracker'+path,{method,...(body instanceof FormData?{body}:body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})})
+    const text=await r.text()
+    assert.equal(r.status,status,`${method} ${path}：${text}`)
+    return text?JSON.parse(text):null
+  }
+  const [alice,bob,carol,dave]=await Promise.all(['alice','bob','carol','dave'].map(who=>as(base,who)))
+  await noTracker(bob,'群組外的人')
+  const aliceMe=(await send(alice,200,'GET','/me')).person,carolMe=(await send(carol,200,'GET','/me')).person
+  assert.equal(carolMe.role,'member')
+  await send(alice,403,'PUT','/people',{subject:aliceMe.subject,role:'admin',displayName:'',active:true})
+  await send(dave,200,'PUT','/people',{subject:carolMe.subject,role:'qa',displayName:'',active:true})
+  let t=await send(alice,201,'POST','/tickets',{kind:'bug',fields:{title:'返回鍵後畫面全黑',steps:'按返回'}})
+  const file=(name,bytes)=>{const f=new FormData();f.append('file',new Blob([bytes]),name);return f}
+  await send(alice,415,'POST',`/tickets/${t.id}/files`,file('假的.png','<script>alert(1)</script>'))
+  const shot=await send(alice,201,'POST',`/tickets/${t.id}/files`,file('截圖.png',png))
+  t=await send(carol,200,'POST',`/tickets/${t.id}/actions/accept`,{rev:t.rev,fields:{assignee:aliceMe.subject,rank:'A'}})
+  assert.equal(t.state.key,'ready')
+  await send(carol,201,'POST',`/tickets/${t.id}/comments`,{text:'先看設定頁'})
+  await send(alice,409,'POST',`/tickets/${t.id}/actions/start`,{rev:t.rev-1})
+
+  const look=async(b)=>{
+    const [a,c]=await Promise.all(['alice','carol'].map(who=>as(b,who)))
+    const raw=await a.fetch(`/api/tracker/files/${shot.id}/raw`)
+    assert.equal(raw.status,200);assert.equal(raw.headers.get('content-type'),'image/png')
+    return {ticket:await send(a,200,'GET','/tickets/'+t.id),notices:await send(a,200,'GET','/notices'),role:(await send(c,200,'GET','/me')).person.role,
+      list:await send(c,200,'GET','/tickets'),file:Buffer.from(await raw.arrayBuffer()).toString('base64')}
+  }
+  const seen=await look(base)
+  assert.equal(seen.role,'qa');assert.equal(seen.file,png.toString('base64'));assert.equal(seen.list.tickets.length,1)
+  assert.deepEqual(seen.ticket.events.map(e=>e.kind),['created','file_added','moved','commented']);assert.equal(seen.notices.unread,2)
+  return {ticket:t.id,seen,look}
+}
+
+// 以後要把工單搬去別的系統：倒出 tracker_ 開頭的資料表，不靠其他資料表就能還原，每一列都相同。
+function trackerMovesOut(from){
+  const to=freshDatabase('guildhall_tracker_moved')
+  pgTool(to,['psql','-qX','-v','ON_ERROR_STOP=1'],pgTool(from,['pg_dump','--no-owner','-t','tracker_*']))
+  const psql=(dsn,sql)=>pgTool(dsn,['psql','-XAt','-v','ON_ERROR_STOP=1','-c',sql]).trim().split('\n')
+  const tables=psql(to,"SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1")
+  assert.deepEqual(tables,['tracker_events','tracker_files','tracker_notices','tracker_people','tracker_tickets'],'倒出來的資料表')
+  const rows=tables.map(t=>`SELECT '${t}',count(*),md5(string_agg(r::text,chr(10) ORDER BY r::text)) FROM ${t} r`).join(' UNION ALL ')+' ORDER BY 1'
+  const before=psql(from,rows)
+  for(const line of before)assert.ok(Number(line.split('|')[1])>0,`沒有資料可以比：${line}`)
+  assert.deepEqual(psql(to,rows),before,'還原後每一張表的筆數與內容都要相同')
+  return before.map(l=>l.split('|').slice(0,2).join(' ')).join('、')
+}
+
 // ---- 主流程 ----
 
-let externalDb=null // {dsn, bin, name}：用了外部伺服器時，結束要把自己建的資料庫刪掉
 try{
-  const bin=join(work,'server'),idpBin=join(work,'devidp'),dbBin=join(work,'serverdb'),ctlIdpBin=join(work,'serveridp')
+  const bin=join(work,'server'),idpBin=join(work,'devidp'),ctlIdpBin=join(work,'serveridp')
   go(['build','-ldflags','-X main.version=check-1.2.3','-o',bin,'./cmd/server'])
   go(['build','-o',idpBin,'./cmd/devidp'])
-  go(['build','-o',dbBin,'./tools/checks/serverdb'])
   go(['build','-o',ctlIdpBin,'./tools/checks/serveridp'])
   const seed=resolve('deploy/dev/seed/events.json')
 
@@ -328,19 +365,14 @@ try{
   // 三、PostgreSQL。
   {
     const t0=Date.now()
-    const given=process.env.GUILDHALL_PG_DSN
-    const serverDsn=given||startDatabaseServer()
-    const dbName='guildhall_server_check'
-    const dbEnv={...process.env,SERVERDB_DSN:serverDsn}
-    const created=spawnSync(dbBin,['create',dbName],{encoding:'utf8',env:dbEnv})
-    assert.equal(created.status,0,`建立檢查用資料庫失敗：${created.stderr}`)
-    if(given)externalDb={env:dbEnv,bin:dbBin,name:dbName}
-    const dsn=created.stdout.trim()
-    console.log(`  PostgreSQL：${given?'用 GUILDHALL_PG_DSN':'一次性容器'}，資料庫 ${dbName} 已建立（${since(t0)}）`)
+    const dsn=freshDatabase('guildhall_server_check')
+    console.log(`  PostgreSQL：${process.env.GUILDHALL_PG_DSN?'用 GUILDHALL_PG_DSN':'一次性容器'}，資料庫已建立（${since(t0)}）`)
     const config=`database: {url: ${JSON.stringify(dsn)}}\n`
-    let s=await startServer(bin,'postgres',{issuer:idpURL,storage:'postgres',extra:config})
+    const withTracker=config+'tracker: {groups: [dev-org/planning]}\n'
+    let s=await startServer(bin,'postgres',{issuer:idpURL,storage:'postgres',extra:withTracker})
     assert.match(s.stderr(),/工作階段.*PostgreSQL|PostgreSQL.*工作階段/,'啟動紀錄應說明工作階段存在資料庫')
     const {mark,doc}=await story(s.base,'PostgreSQL',{seeded:false})
+    const work1=await trackerStory(s.base)
 
     // 工作階段在資料庫裡。keep 用來測「兩個行程共用」，survivor 用來測「重啟後仍登入」。
     const keep=new Session(s.base),survivor=new Session(s.base)
@@ -392,16 +424,22 @@ try{
     assert.equal((await search(bob)).results.length,0,'重啟後 bob 仍看不到')
     const page=JSON.parse(await (await alice.fetch(`/api/docs/${doc}`)).text())
     assert.deepEqual(page.versions,[1,2],'兩個版本都還在')
+    // 這一次的設定沒有 tracker：連網站管理者也看不到，資料原封不動留在資料庫。
+    const dave=new Session(s.base);await dave.login('dave')
+    for(const [who,x] of [['alice',alice],['dave',dave]])await noTracker(x,`沒開功能的 ${who}`,work1.ticket)
     await stop(s)
 
     // 對照：金鑰換掉，舊的工作階段讀不回來（使用者要重新登入），紀錄說得出原因；資料本身不受影響。
-    s=await startServer(bin,'postgres-other-key',{issuer:idpURL,storage:'postgres',extra:config,key:randomBytes(32).toString('base64')})
+    s=await startServer(bin,'postgres-other-key',{issuer:idpURL,storage:'postgres',extra:withTracker,key:randomBytes(32).toString('base64')})
     const survivorOtherKey=new Session(s.base);survivorOtherKey.cookies=new Map(survivor.cookies)
     assert.equal((await meOf(survivorOtherKey)).status,401,'金鑰不同的伺服器讀不回舊的工作階段')
     assert.match(s.stderr(),/解不開/,'紀錄應說明有工作階段解不開')
     const fresh=new Session(s.base);await fresh.login('alice')
     assert.equal((await meOf(fresh)).status,200,'重新登入就好')
+    // 工單功能關掉又打開、伺服器重啟過兩次：單、歷程、附件、角色與通知都和重啟前相同。
+    assert.deepEqual(await work1.look(s.base),work1.seen,'重啟後的工單要和重啟前相同')
     await stop(s)
+    console.log(`  工單：重啟後相同；倒出再還原也相同（${trackerMovesOut(dsn)}）`)
     console.log(`  PostgreSQL：重啟後資料仍在；這一段共 ${since(t0)}`)
 
     // 身分重新確認：另一個假登入服務（可以停權、可以讓 refresh 失敗），兩台伺服器共用資料庫與金鑰，claims_max_age 2 秒。
@@ -539,7 +577,5 @@ try{
   console.log(`server check ok（${since()}）`)
 }finally{
   for(const c of children)c.kill('SIGKILL')
-  if(externalDb)spawnSync(externalDb.bin,['drop',externalDb.name],{encoding:'utf8',env:externalDb.env})
-  cleanup()
   rmSync(work,{recursive:true,force:true})
 }

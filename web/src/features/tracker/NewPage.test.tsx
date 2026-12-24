@@ -59,7 +59,7 @@ describe('開單', () => {
     await title()
     submit()
     expect(await screen.findByText('請填標題')).toBeTruthy()
-    expect(screen.getByText('請填等級')).toBeTruthy()
+    expect(screen.getByText('請選等級')).toBeTruthy()
     expect(create).not.toHaveBeenCalled()
   })
 

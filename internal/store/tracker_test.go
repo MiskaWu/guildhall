@@ -434,3 +434,18 @@ func TestTrackerListsUseIndexes(t *testing.T) {
 	timed("Unread", func() (int, error) { return s.Unread(ctx, "p5") })
 	timed("StatesInUse", func() (int, error) { list, err := s.StatesInUse(ctx); return len(list), err })
 }
+
+// The rules, over PostgreSQL: the same Service and the same independent model
+// that internal/tracker runs in memory, only less of it.
+func TestTrackerRules(t *testing.T) {
+	trackertest.RunModel(t, func(t *testing.T, now func() time.Time) tracker.Service {
+		t.Parallel()
+		// Every world has a pool of its own and many run at a time.
+		repo, _ := newRepoWith(t, func(c *pgxpool.Config) { c.MaxConns = 2 })
+		svc, err := tracker.NewService(t.Context(), repo.Tracker(), tracker.DefaultFlow(), tracker.WithClock(now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}, trackertest.Size{Walks: 10, OneSeating: true})
+}

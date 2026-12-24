@@ -26,12 +26,21 @@ import (
 // in a test of its own, and can call t.Parallel if the worlds share nothing.
 type Open func(t *testing.T, now func() time.Time) tracker.Service
 
+// Size is how much of the model RunModel goes through.
+type Size struct {
+	Walks int // random histories, of 40 requests each
+	// OneSeating tries one of the seatings in each state, the next one every
+	// time, instead of all of them. The rules are the same code over every
+	// Repository, so a slow one need not repeat all of it.
+	OneSeating bool
+}
+
 // RunModel checks the Service against the model: every state with every
 // identity and every action and field, what values are allowed, files,
-// people, lists and notices, and then walks random histories of 40 requests.
+// people, lists and notices, and then walks random histories.
 // After every request that changed something, everybody's view of everything is
 // compared. A failure prints the requests that led to it.
-func RunModel(t *testing.T, open Open, walks int) {
+func RunModel(t *testing.T, open Open, size Size) {
 	// The quick ones come first.
 	for _, c := range []struct {
 		name string
@@ -42,12 +51,23 @@ func RunModel(t *testing.T, open Open, walks int) {
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, open) })
 	}
-	for i := range walks {
+	for i := range size.Walks {
 		t.Run(fmt.Sprint("walk/", i), func(t *testing.T) { walk(t, open, uint64(i)) })
 	}
+	states := 0
 	for _, k := range kinds {
 		for _, s := range k.stages {
-			t.Run("matrix/"+string(k.kind)+"/"+s.key, func(t *testing.T) { matrix(t, open, k, s.key) })
+			seatings := seatings
+			switch {
+			case size.OneSeating:
+				seatings = seatings[states%len(seatings):][:1]
+			case k.kind == tracker.Improvement:
+				seatings = seatings[:1] // it moves as a task does
+			}
+			states++
+			for _, seats := range seatings {
+				t.Run(fmt.Sprintf("matrix/%s/%s/%s", k.kind, s.key, seats.name), func(t *testing.T) { matrix(t, open, k, s.key, seats) })
+			}
 		}
 	}
 }
@@ -639,7 +659,7 @@ var other = map[tracker.Field]string{
 	tracker.FoundVersion: "v1.1", tracker.FixedVersion: "v1.3", tracker.Due: "2027-01-31", tracker.Assignee: "member", tracker.Reviewer: "qa2",
 }
 
-func matrix(t *testing.T, open Open, k kindTable, state string) {
+func matrix(t *testing.T, open Open, k kindTable, state string, s seating) {
 	var actions []string
 	for _, s := range k.stages {
 		for _, m := range s.moves {
@@ -649,66 +669,59 @@ func matrix(t *testing.T, open Open, k kindTable, state string) {
 		}
 	}
 	actions = append(actions, "nonsense")
-	for i, s := range seatings {
-		if k.kind == tracker.Improvement && i > 0 {
-			break // it moves as a task does
+	p := start(t, open)
+	n := p.build(k.kind, state, s)
+	p.look()
+	try := func(c call) {
+		c.ticket = n
+		if before := p.now.facts; p.do(c).err == nil && p.now.facts > before {
+			p.quiet = true // everybody looked the first time
+			n = p.build(k.kind, state, s)
+			p.quiet = false
 		}
-		t.Run(s.name, func(t *testing.T) {
-			p := start(t, open)
-			n := p.build(k.kind, state, s)
-			p.look()
-			try := func(c call) {
-				c.ticket = n
-				if before := p.now.facts; p.do(c).err == nil && p.now.facts > before {
-					p.quiet = true // everybody looked the first time
-					n = p.build(k.kind, state, s)
-					p.quiet = false
-				}
-			}
-			for _, who := range cast {
-				for _, action := range actions {
-					// Everything any action of that name needs, and nothing it does not.
-					full, there := map[tracker.Field]string{}, false
-					for _, m := range stageOf(k.kind, state).moves {
-						there = there || m.key == action
-						for _, need := range m.needs {
-							if m.key == action && need != note {
-								full[tracker.Field(need)] = other[tracker.Field(need)]
-							}
-						}
-					}
-					more := maps.Clone(full)
-					more[tracker.Title] = other[tracker.Title]
-					emptied := map[tracker.Field]string{}
-					for f := range full {
-						emptied[f] = ""
-					}
-					base := call{op: opAct, by: who.subject, action: action}
-					if !there {
-						base.note = "原因"
-						try(base)
-						continue
-					}
-					for _, set := range []map[tracker.Field]string{nil, emptied, more, full} {
-						for _, why := range []string{"", "原因"} {
-							c := base
-							c.set, c.note = set, why
-							try(c)
-						}
-					}
-					base.set, base.note, base.stale = full, "原因", true
-					try(base)
-				}
-				for _, f := range tracker.Fields() {
-					try(call{op: opEdit, by: who.subject, set: map[tracker.Field]string{f: other[f]}, note: "更正"})
-				}
-				try(call{op: opEdit, by: who.subject, note: "什麼都沒改"})
-				try(call{op: opComment, by: who.subject, note: "看一下"})
-				try(call{op: opAddFile, by: who.subject, upload: samples[0]})
-			}
-			p.look()
-		})
 	}
+	for _, who := range cast {
+		for _, action := range actions {
+			// Everything any action of that name needs, and nothing it does not.
+			full, there := map[tracker.Field]string{}, false
+			for _, m := range stageOf(k.kind, state).moves {
+				there = there || m.key == action
+				for _, need := range m.needs {
+					if m.key == action && need != note {
+						full[tracker.Field(need)] = other[tracker.Field(need)]
+					}
+				}
+			}
+			more := maps.Clone(full)
+			more[tracker.Title] = other[tracker.Title]
+			emptied := map[tracker.Field]string{}
+			for f := range full {
+				emptied[f] = ""
+			}
+			base := call{op: opAct, by: who.subject, action: action}
+			if !there {
+				base.note = "原因"
+				try(base)
+				continue
+			}
+			for _, set := range []map[tracker.Field]string{nil, emptied, more, full} {
+				for _, why := range []string{"", "原因"} {
+					c := base
+					c.set, c.note = set, why
+					try(c)
+				}
+			}
+			base.set, base.note, base.stale = full, "原因", true
+			try(base)
+		}
+		for _, f := range tracker.Fields() {
+			try(call{op: opEdit, by: who.subject, set: map[tracker.Field]string{f: other[f]}, note: "更正"})
+		}
+		try(call{op: opEdit, by: who.subject, note: "什麼都沒改"})
+		try(call{op: opComment, by: who.subject, note: "看一下"})
+		try(call{op: opAddFile, by: who.subject, upload: samples[0]})
+	}
+	p.look()
 }
 
 func openings(t *testing.T, open Open) {

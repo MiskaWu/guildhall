@@ -27,10 +27,14 @@ export const upload = {
 }
 
 /** 登入狀態檔由 tools/checks/web.mjs 的真伺服器步驟事先存好，放在 E2E_STATE_DIR。 */
-export function stateFor(user: 'alice' | 'bob' | 'dave' | 'alice-logout'): string {
+export function stateFor(user: 'alice' | 'bob' | 'dave' | 'alice-logout' | `tracker-${TrackerUser}`): string {
   const dir = process.env.E2E_STATE_DIR
   if (!dir) throw new Error('真伺服器的測試需要 E2E_STATE_DIR（見 e2e/README.md）')
   return `${dir}/${user}.json`
 }
+
+/** 工單的測試另有一台伺服器：儲存是空的 PostgreSQL，四個帳號都能用工單。 */
+export type TrackerUser = 'alice' | 'bob' | 'carol' | 'dave'
+export const trackerUrl = process.env.E2E_TRACKER_URL ?? ''
 
 export const idpUrl = process.env.E2E_IDP_URL ?? ''

@@ -1,7 +1,7 @@
 // 開單表單的草稿。能填哪些、哪些必填，一律照後端給的 createFields 與 createNeeds。
 import type {components} from '../../api/tracker/schema.gen.ts'
 import {trackerContract} from './contract.gen.ts'
-import {fieldLabels} from './labels.ts'
+import {askFor, fieldLabels} from './labels.ts'
 
 type S = components['schemas']
 type Field = S['Field']
@@ -20,7 +20,7 @@ export function missingFields(draft: Draft, createNeeds: readonly S['Need'][]): 
 export function createErrors(missing: readonly string[] = [], invalid: readonly string[] = []): Partial<Record<Field, string>> {
   const known = (f: string): f is Field => Object.hasOwn(fieldLabels, f)
   return Object.fromEntries([
-    ...missing.filter(known).map((f) => [f, `請填${fieldLabels[f]}`]),
+    ...missing.filter(known).map((f) => [f, askFor(f)]),
     ...invalid.filter(known).map((f) => [f, `${fieldLabels[f]}不合規定`]),
   ])
 }

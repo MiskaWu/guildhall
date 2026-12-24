@@ -24,6 +24,11 @@ export const fieldLabels: Record<Field, string> = {
   reviewer: '驗收人',
 }
 
+const chosen: readonly Field[] = ['assignee', 'reviewer', 'rank', 'priority', 'due']
+
+/** 必填的欄位空著時的提示：用挑的說「請選」，用打的說「請填」。 */
+export const askFor = (f: Field): string => `請${chosen.includes(f) ? '選' : '填'}${fieldLabels[f]}`
+
 export const needLabels: Record<Need, string> = {
   assignee: fieldLabels.assignee,
   reviewer: fieldLabels.reviewer,

@@ -4,7 +4,7 @@ import {useEffect, useRef, useState, type FormEvent} from 'react'
 import {flushSync} from 'react-dom'
 import {ApiError, type TrackerField, type TrackerFields, type TrackerNeed, type TrackerRole, type TrackerTicket} from '../../api/index.ts'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
-import {fieldLabels, needLabels} from '../../core/tracker/labels.ts'
+import {askFor, fieldLabels, needLabels} from '../../core/tracker/labels.ts'
 import {differenceSince, fieldsToSend, lockedFields, mustShowFirst, setField, stillMissing, valuesOf, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
 import {Button, Form, TextArea} from '../../ui/index.ts'
 import {FieldInput} from './parts.tsx'
@@ -38,8 +38,7 @@ type Props = {
 
 type Errors = Partial<Record<TrackerField | 'note', string>>
 
-const chosen: readonly string[] = ['assignee', 'reviewer', 'rank', 'priority', 'due']
-const emptyMessage = (n: TrackerNeed | 'title', noteLabel = '') => (n === 'note' ? `請寫${noteLabel}` : `請${chosen.includes(n) ? '選' : '填'}${fieldLabels[n]}`)
+const emptyMessage = (n: TrackerNeed | 'title', noteLabel = '') => (n === 'note' ? `請寫${noteLabel}` : askFor(n))
 
 export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, submitLabel, reviewerRoles, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
   const form = useRef<HTMLDivElement>(null)

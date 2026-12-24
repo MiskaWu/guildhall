@@ -1,5 +1,6 @@
-// 真伺服器模式：編出 cmd/devidp（假登入服務）與 cmd/server，起真的行程（記憶體儲存加種子資料，
-// 前端用 web/dist 的建置結果），用 deploy/dev/login.mjs 真的登入並存下登入狀態，再跑 e2e/real/ 的測試。
+// 真伺服器模式：編出 cmd/devidp（假登入服務）與 cmd/server，起真的行程（前端用 web/dist 的建置結果），
+// 用 deploy/dev/login.mjs 真的登入並存下登入狀態，再跑 e2e/real/ 的測試。伺服器有兩台：
+// 知識庫的測試用記憶體儲存加種子資料；工單的測試用空的 PostgreSQL（怎麼來的看 tools/postgres.mjs）。
 // 結束時（含失敗、被中斷）一定關掉所有行程。從專案根目錄或任何位置執行都可以：
 //   node web/e2e/real/run.mjs [playwright 的參數…]
 // 前置：web/dist 已建置（tools/checks/web.mjs 的 build 步驟）。
@@ -7,7 +8,9 @@ import {spawn, spawnSync} from 'node:child_process'
 import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {join, resolve} from 'node:path'
+import {randomBytes} from 'node:crypto'
 import {Session} from '../../../deploy/dev/login.mjs'
+import {freshDatabase} from '../../../tools/postgres.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const work = join(root, '.local/tmp/real-e2e')
@@ -25,8 +28,8 @@ const freePort = () =>
     s.on('error', fail)
   })
 
-function launch(name, bin, args) {
-  const child = spawn(bin, args, {stdio: ['ignore', 'ignore', 'pipe'], cwd: root})
+function launch(name, bin, args, env = process.env) {
+  const child = spawn(bin, args, {stdio: ['ignore', 'ignore', 'pipe'], cwd: root, env})
   let stderr = ''
   child.stderr.on('data', (d) => (stderr += d))
   const proc = {name, child, stderr: () => stderr, exited: new Promise((r) => child.once('exit', (c, s) => r(c ?? s)))}
@@ -90,22 +93,23 @@ try {
   const idp = launch('devidp', join(work, 'devidp'), ['-listen', `127.0.0.1:${idpPort}`, '-issuer', idpUrl])
   await waitUp(idpUrl + '/.well-known/openid-configuration', idp)
 
-  const port = await freePort()
-  const base = `http://127.0.0.1:${port}`
-  const config = join(work, 'server.yaml')
-  writeFileSync(
-    config,
-    `listen: 127.0.0.1:${port}
+  const startServer = async (name, storage, authExtra = '', env = process.env) => {
+    const port = await freePort()
+    const base = `http://127.0.0.1:${port}`
+    const config = join(work, `${name}.yaml`)
+    writeFileSync(
+      config,
+      `listen: 127.0.0.1:${port}
 public_url: ${base}
 web_dir: ${JSON.stringify(join(root, 'web/dist'))}
 admin_groups: [dev-org/guildhall-admins]
-storage: memory
+${storage}
+tracker: { groups: [dev-org/everyone] }
 groups:
   - { id: dev-org/everyone, name: 全體 }
   - { id: dev-org/planning, name: 企劃組 }
   - { id: dev-org/art, name: 美術組 }
   - { id: dev-org/guildhall-admins, name: 管理者 }
-seed: ${JSON.stringify(join(root, 'deploy/dev/seed/events.json'))}
 branding:
   name: ${JSON.stringify(world.brandName)}
   colors: {accent: "#3b5bdb"}
@@ -116,14 +120,24 @@ auth:
   client_secret: dev-only-client-secret-not-a-real-secret
   groups_claim: groups
   cookie_secure: false
-`,
-  )
-  const server = launch('server', join(work, 'server'), ['-config', config])
-  await waitUp(base + '/healthz', server)
+${authExtra}`,
+    )
+    await waitUp(base + '/healthz', launch(name, join(work, 'server'), ['-config', config], env))
+    return base
+  }
+  const database = freshDatabase('guildhall_browser_check')
+  const [base, trackerBase] = await Promise.all([
+    startServer('server', `storage: memory\nseed: ${JSON.stringify(join(root, 'deploy/dev/seed/events.json'))}`),
+    startServer('tracker', `storage: postgres\ndatabase: {url: ${JSON.stringify(database)}}`, '  session_key_env: GUILDHALL_SESSION_KEY\n', {
+      ...process.env,
+      GUILDHALL_SESSION_KEY: randomBytes(32).toString('base64'),
+    }),
+  ])
 
   // 真的登入。alice-logout 是另一個工作階段，專門給登出的測試用，登出不會影響別人。
-  for (const [file, user] of [['alice', 'alice'], ['bob', 'bob'], ['dave', 'dave'], ['alice-logout', 'alice']]) {
-    const s = new Session(base)
+  const tracker = ['alice', 'bob', 'carol', 'dave'].map((user) => [trackerBase, `tracker-${user}`, user])
+  for (const [site, file, user] of [[base, 'alice', 'alice'], [base, 'bob', 'bob'], [base, 'dave', 'dave'], [base, 'alice-logout', 'alice'], ...tracker]) {
+    const s = new Session(site)
     await s.login(user)
     writeFileSync(join(states, file + '.json'), JSON.stringify(s.storageState()), {mode: 0o600})
   }
@@ -136,6 +150,7 @@ auth:
       ...process.env,
       PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(root, '.local/browsers'),
       E2E_BASE_URL: base,
+      E2E_TRACKER_URL: trackerBase,
       E2E_STATE_DIR: states,
       E2E_IDP_URL: idpUrl,
     },

@@ -190,7 +190,7 @@ function TicketView({ticket, reload}: ViewProps) {
             fields={[]}
             needs={needsOf(acting)}
             noteLabel={needLabels.note}
-            submitLabel={`確認${acting.name}`}
+            submitLabel={acting.name.startsWith('確認') ? acting.name : `確認${acting.name}`}
             reviewerRoles={kind?.reviewerRoles}
             autoFocus={opened}
             send={({rev, fields, note}: ChangeInput) => tracker.act(ticket.id, acting.key, {rev, fields, note})}
@@ -243,7 +243,7 @@ function TicketView({ticket, reload}: ViewProps) {
         <TicketFacts ticket={ticket} />
         <section className={`${styles.card} ${styles.talk}`} aria-label="討論與歷程">
           <h2>討論與歷程</h2>
-          <Reply id={ticket.id} text={draft.comment} onChange={(change) => update((d) => ({...d, comment: change(d.comment)}))} onSent={() => setSaid('已送出回覆')} />
+          <Reply id={ticket.id} closed={closed} text={draft.comment} onChange={(change) => update((d) => ({...d, comment: change(d.comment)}))} onSent={() => setSaid('已送出回覆')} />
           <TicketTimeline ticket={ticket} />
         </section>
       </div>
@@ -256,9 +256,9 @@ function TicketView({ticket, reload}: ViewProps) {
   )
 }
 
-type ReplyProps = {id: number; text: string; onChange: (change: (text: string) => string) => void; onSent: () => void}
+type ReplyProps = {id: number; closed: boolean; text: string; onChange: (change: (text: string) => string) => void; onSent: () => void}
 
-function Reply({id, text, onChange, onSent}: ReplyProps) {
+function Reply({id, closed, text, onChange, onSent}: ReplyProps) {
   const {tracker} = useApi()
   const cache = useTicketCache(id)
   const box = useRef<HTMLDivElement>(null)
@@ -298,7 +298,7 @@ function Reply({id, text, onChange, onSent}: ReplyProps) {
             onChange(() => v)
           }}
           error={error}
-          placeholder="寫下想說的，或直接貼上截圖"
+          placeholder={closed ? '寫下想說的' : '寫下想說的，或直接貼上截圖'}
           onKeyDown={(e: KeyboardEvent) => {
             if ((e.ctrlKey || e.metaKey) && shouldSubmitOnEnter(e.nativeEvent)) submit()
           }}

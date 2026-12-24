@@ -31,5 +31,5 @@ func TestRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		return svc
-	}, 100)
+	}, trackertest.Size{Walks: 100})
 }

@@ -8,10 +8,9 @@
 // reported as passed, none as skipped.
 import {spawnSync} from 'node:child_process'
 import {readdirSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs'
-import {randomBytes} from 'node:crypto'
 import assert from 'node:assert/strict'
+import {postgres} from '../postgres.mjs'
 
-const IMAGE = 'docker.io/library/postgres:17.12'
 const PKG = './internal/store/'
 const started = Date.now()
 const seconds = () => ((Date.now() - started) / 1000).toFixed(1) + 's'
@@ -22,43 +21,8 @@ function run(cmd, args, options = {}) {
   return r
 }
 
-let container = ''
-function cleanup() {
-  if (!container) return
-  const name = container
-  container = ''
-  run('podman', ['rm', '-f', '-t', '0', name])
-}
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { cleanup(); process.exit(1) })
-process.on('exit', cleanup)
-
-function startDatabase() {
-  const password = randomBytes(12).toString('hex')
-  const name = `guildhall-store-check-${process.pid}-${randomBytes(3).toString('hex')}`
-  const r = run('podman', [
-    'run', '-d', '--rm', '--name', name,
-    '-e', `POSTGRES_PASSWORD=${password}`,
-    '-p', '127.0.0.1::5432',
-    '--tmpfs', '/var/lib/postgresql/data',
-    IMAGE, '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off',
-  ])
-  assert.equal(r.status, 0, `podman run failed:\n${r.stderr}`)
-  container = name
-  const deadline = Date.now() + 40_000
-  for (;;) {
-    // -h 127.0.0.1: the init-time server only listens on a unix socket, so this
-    // answers only once the real server is up.
-    if (run('podman', ['exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-q']).status === 0) break
-    assert.ok(Date.now() < deadline, 'PostgreSQL did not become ready in 40s')
-    run('sleep', ['0.2'])
-  }
-  const port = run('podman', ['port', name, '5432/tcp']).stdout.trim().split('\n')[0].split(':').pop()
-  assert.match(port, /^\d+$/, 'cannot read the published port')
-  return `postgres://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=disable`
-}
-
 const given = process.env.GUILDHALL_PG_DSN
-const dsn = given || startDatabase()
+const dsn = postgres()
 console.log(given ? 'store: using GUILDHALL_PG_DSN' : `store: throwaway PostgreSQL ready at ${seconds()}`)
 
 const r = run('go', ['test', '-count=1', '-json', PKG], {env: {...process.env, GUILDHALL_PG_DSN: dsn}})
@@ -93,7 +57,7 @@ for (const name of ['TestLibraryMatchesModel', 'TestTextPostgreSQLRejectsIsInval
   'TestClaimIsHeldUntilItsTimeUpdateOrDelete', 'TestClaimGoesToExactlyOneOfManyServers',
   'TestSearchNeverReadsWhatTheViewerCannotSee', 'TestSearchTextAndSignatureMatchTheDatabase', 'TestSearchNeverMissesAPieceOfTheText',
   'TestTrackerRepositoryConformance', 'TestTrackerWritesAreWholeOrNotAtAll', 'TestTrackerTextPostgreSQLRejectsIsInvalid',
-  'TestTrackerTimeoutsAndCancellation', 'TestTrackerListsUseIndexes']) {
+  'TestTrackerTimeoutsAndCancellation', 'TestTrackerListsUseIndexes', 'TestTrackerRules']) {
   assert.ok(declared.includes(name), `${name} is no longer declared`)
 }
 // The model must really have enumerated every history of the configured
