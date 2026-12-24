@@ -6,6 +6,12 @@ import {DocPage} from './features/DocPage.tsx'
 import {HomePage} from './features/HomePage.tsx'
 import {Layout} from './features/Layout.tsx'
 import {SearchPage} from './features/search/SearchPage.tsx'
+import {ListPage} from './features/tracker/ListPage.tsx'
+import {NewPage} from './features/tracker/NewPage.tsx'
+import {PeoplePage} from './features/tracker/PeoplePage.tsx'
+import {TicketPage} from './features/tracker/TicketPage.tsx'
+import {TrackerHomePage} from './features/tracker/TrackerHomePage.tsx'
+import {TrackerLayout} from './features/tracker/TrackerLayout.tsx'
 
 const rootRoute = createRootRoute({component: Layout, notFoundComponent: () => <p>找不到這個頁面。</p>})
 const homeRoute = createRoute({getParentRoute: () => rootRoute, path: '/', component: HomePage})
@@ -14,7 +20,17 @@ const docRoute = createRoute({getParentRoute: () => rootRoute, path: '/docs/$id'
 const captureRoute = createRoute({getParentRoute: () => rootRoute, path: '/capture', validateSearch: strictly(searchRules.capture), component: CapturePage})
 const connectRoute = createRoute({getParentRoute: () => rootRoute, path: '/connect/discord', validateSearch: strictly(searchRules.connect), component: ConnectPage})
 
-const routeTree = rootRoute.addChildren([homeRoute, searchRoute, docRoute, captureRoute, connectRoute])
+// Team Tracker：能不能用由 TrackerLayout 一處決定。
+const trackerRoute = createRoute({getParentRoute: () => rootRoute, path: '/tracker', component: TrackerLayout})
+const trackerRoutes = [
+  createRoute({getParentRoute: () => trackerRoute, path: '/', component: TrackerHomePage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/list', validateSearch: strictly(searchRules.trackerList), component: ListPage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/new', validateSearch: strictly(searchRules.trackerNew), component: NewPage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/people', component: PeoplePage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/$id', component: TicketPage}),
+] as const
+
+const routeTree = rootRoute.addChildren([homeRoute, searchRoute, docRoute, captureRoute, connectRoute, trackerRoute.addChildren(trackerRoutes)])
 
 export function makeRouter(history?: RouterHistory) {
   // 查詢字串用純 URLSearchParams（?v=1），不用預設的 JSON（?v=%221%22）。

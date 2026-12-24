@@ -552,13 +552,14 @@ components:
             accent: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
     Me:
       type: object
-      required: [subject, name, groups, admin, discord]
+      required: [subject, name, groups, admin, discord, tracker]
       properties:
         subject: { type: string }
         name: { type: string }
         groups: { type: array, items: { $ref: "#/components/schemas/Group" } }
         admin: { type: boolean }
         discord: { type: boolean, description: "This site captures from Discord, so accounts can be linked" }
+        tracker: { type: boolean, description: "This site has Team Tracker (api/tracker.yaml) and I may use it" }
     DiscordLink:
       type: object
       required: [handle, linked]

@@ -1,0 +1,60 @@
+// 型別來自 api/tracker.yaml（schema.gen.ts 由 `pnpm run gen:api` 產生，不手改）。
+import type {ListQuery} from '../../core/tracker/listQuery.ts'
+import type {components, operations} from './schema.gen.ts'
+
+type S = components['schemas']
+type Ok<K extends keyof operations, C extends number> = operations[K]['responses'] extends Record<C, {content: {'application/json': infer T}}> ? T : never
+type Body<K extends keyof operations> = operations[K] extends {requestBody: {content: {'application/json': infer T}}} ? T : never
+
+export type TrackerKind = S['Kind']
+export type TrackerRole = S['Role']
+export type TrackerWho = S['Who']
+export type TrackerPerson = S['Person']
+export type TrackerState = S['State']
+export type TrackerTurn = S['Turn']
+export type TrackerAction = S['Action']
+export type TrackerField = S['Field']
+export type TrackerNeed = S['Need']
+export type TrackerFields = S['Fields']
+export type TrackerFlowKind = S['FlowKind']
+export type TrackerRow = S['TicketRow']
+export type TrackerTicket = S['Ticket']
+export type TrackerFile = S['File']
+export type TrackerEvent = S['Event']
+export type TrackerNotice = S['Notice']
+
+export type TrackerMe = Ok<'trackerMe', 200>
+export type TrackerHome = Ok<'trackerHome', 200>
+export type TrackerPage = Ok<'trackerTickets', 200>
+export type TrackerNotices = Ok<'trackerNotices', 200>
+export type TrackerPersonInput = Body<'trackerSetPerson'>
+export type TrackerCreateInput = Body<'trackerCreate'>
+export type TrackerEditInput = Body<'trackerEdit'>
+export type TrackerActInput = Body<'trackerAct'>
+
+/**
+ * Team Tracker 的請求。被拒絕時丟出 ApiError：code 是契約的原因（core/tracker/reasons.ts），
+ * 缺的必填在 missing，值不合法的欄位在 invalid。網站沒開這個功能時全部是 404，先看 Me.tracker。
+ */
+export interface TrackerApi {
+  me(signal?: AbortSignal): Promise<TrackerMe>
+  flow(signal?: AbortSignal): Promise<TrackerFlowKind[]>
+  people(signal?: AbortSignal): Promise<TrackerPerson[]>
+  setPerson(input: TrackerPersonInput, signal?: AbortSignal): Promise<TrackerPerson>
+  home(signal?: AbortSignal): Promise<TrackerHome>
+  /** after 是上一頁的 next。 */
+  tickets(query: ListQuery, after?: string, signal?: AbortSignal): Promise<TrackerPage>
+  create(input: TrackerCreateInput, signal?: AbortSignal): Promise<TrackerTicket>
+  ticket(id: number, signal?: AbortSignal): Promise<TrackerTicket>
+  edit(id: number, input: TrackerEditInput, signal?: AbortSignal): Promise<TrackerTicket>
+  act(id: number, action: string, input: TrackerActInput, signal?: AbortSignal): Promise<TrackerTicket>
+  comment(id: number, text: string, signal?: AbortSignal): Promise<TrackerEvent>
+  /** 附件被拒絕時沒有原因代碼，訊息已經說明是太大、類型不收還是滿了。 */
+  addFile(id: number, file: File, signal?: AbortSignal): Promise<TrackerFile>
+  removeFile(file: string, signal?: AbortSignal): Promise<void>
+  /** 圖片與影片的 src。 */
+  fileUrl(file: string): string
+  notices(signal?: AbortSignal): Promise<TrackerNotices>
+  /** 把編號到 upTo 為止的通知標成已讀。 */
+  readNotices(upTo: number, signal?: AbortSignal): Promise<void>
+}

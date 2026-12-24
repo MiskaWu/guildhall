@@ -13,7 +13,7 @@
     "lint": "eslint --cache --cache-strategy content --cache-location ../.local/eslintcache .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.gen.ts && node scripts/gen-contract.mjs",
+    "gen:api": "openapi-typescript ../api/openapi.yaml -o src/api/schema.gen.ts && node scripts/gen-contract.mjs && openapi-typescript ../api/tracker.yaml -o src/api/tracker/schema.gen.ts && node scripts/gen-tracker-contract.mjs",
     "e2e": "playwright test",
     "e2e:install": "node e2e/install.mjs"
   },

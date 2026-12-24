@@ -1,0 +1,49 @@
+// @vitest-environment node
+// 工單接口的錯誤翻成哪一句話、附件怎麼送出去。
+import {describe, expect, it} from 'vitest'
+import {trackerReasons} from '../../core/tracker/reasons.ts'
+import {ApiError} from '../client.ts'
+import {makeRealTracker} from './real.ts'
+
+describe('接口的錯誤', () => {
+  const answering = (status: number, body: unknown) =>
+    makeRealTracker(async () => new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/problem+json'}}))
+  const problem = async (run: Promise<unknown>) => {
+    const e = await run.then(() => null, (x: unknown) => x)
+    expect(e).toBeInstanceOf(ApiError)
+    return e as ApiError
+  }
+
+  it('有原因代碼時，說明照代碼給，缺的與不合法的欄位一起帶出來', async () => {
+    const missing = await problem(answering(422, {title: 'x', status: 422, reason: 'missing', missing: ['steps', 'actual']}).act(1, 'verify', {rev: 1}))
+    expect([missing.status, missing.code, missing.message, missing.missing]).toEqual([422, 'missing', trackerReasons.missing, ['steps', 'actual']])
+    const invalid = await problem(answering(422, {title: 'x', status: 422, reason: 'invalid', invalid: ['title']}).create({kind: 'bug', fields: {title: ''}}))
+    expect([invalid.code, invalid.invalid]).toEqual(['invalid', ['title']])
+  })
+
+  it('不認得的代碼當成一般錯誤，不把伺服器的字直接給人看', async () => {
+    const e = await problem(answering(409, {title: 'SQLSTATE 40001', status: 409, reason: 'brand_new'}).home())
+    expect(e.code).toBe('http_409')
+    expect(e.message).not.toContain('SQLSTATE')
+  })
+
+  it('附件被拒絕時照狀態碼說原因：太大、類型不收、已經放滿', async () => {
+    const file = new File(['x'], 'a.png', {type: 'image/png'})
+    const said = async (status: number) => (await problem(answering(status, {title: 'x', status}).addFile(1, file))).message
+    expect(await said(413)).toContain('檔案太大（上限 8 MiB）')
+    expect(await said(415)).toContain('只收圖片')
+    expect(await said(409)).toContain('已經到上限')
+  })
+
+  it('附件送出去的是 multipart，欄位叫 file，檔名照原樣', async () => {
+    let sent: Request | undefined
+    const api = makeRealTracker(async (input, init) => {
+      sent = new Request(input, init)
+      return new Response(null, {status: 503})
+    })
+    await problem(api.addFile(7, new File(['內容'], '截圖 1.png', {type: 'image/png'})))
+    expect([sent!.method, new URL(sent!.url).pathname]).toEqual(['POST', '/api/tracker/tickets/7/files'])
+    const file = (await sent!.formData()).get('file') as File
+    expect([file.name, file.type]).toEqual(['截圖 1.png', 'image/png'])
+  })
+})

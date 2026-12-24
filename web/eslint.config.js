@@ -21,12 +21,12 @@ const noArk = {group: ['@ark-ui/*'], message: 'Ark UI 只能在 src/ui 匯入；
 const noTanstack = {group: ['@tanstack/*'], message: 'ui 不得依賴路由器或查詢庫（@tanstack/*）；需要導覽時由頁面層傳進來。'}
 const above = (names, why) => ({group: names.flatMap((n) => upper[n]), message: why})
 // core 只准用 api 層「產生出來的型別」（schema.gen.ts 只有型別，沒有執行期程式）；api 的其他檔案一律不行。
-const apiExceptTypes = {regex: '(^|/)api(/(?!schema\\.gen\\.ts$).*)?$', message: 'core 只能 import type 契約產生的 schema.gen.ts，不得依賴 api 層的其他檔案。'}
+const apiExceptTypes = {regex: '(^|/)api(/(?!(tracker/)?schema\\.gen\\.ts$).*)?$', message: 'core 只能 import type 契約產生的 schema.gen.ts，不得依賴 api 層的其他檔案。'}
 
 const restrict = (...patterns) => ({'no-restricted-imports': ['error', {patterns}]})
 
 export default tseslint.config(
-  {ignores: ['dist', 'node_modules', 'coverage', 'src/api/schema.gen.ts']},
+  {ignores: ['dist', 'node_modules', 'coverage', 'src/api/schema.gen.ts', 'src/api/tracker/schema.gen.ts']},
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

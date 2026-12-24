@@ -70,6 +70,7 @@ func revoke(configPath, subject string, logger *slog.Logger, out io.Writer) erro
 		return errors.New("-revoke-subject 只能用在 storage: postgres：記憶體儲存的工作階段在執行中的伺服器行程裡，這個命令碰不到；" +
 			"要讓人立刻登出，只能重啟伺服器（所有人都會登出）")
 	}
+	cfg.Tracker = nil // 用不到工單；它的流程檔有問題時也要登出得了
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	storage, err := server.OpenStorage(ctx, cfg, logger)
@@ -124,6 +125,9 @@ func serve(ctx context.Context, cfg server.Config, logger *slog.Logger, out outs
 	v := buildVersion()
 	app := server.New(cfg, authSvc, storage.Library, v, logger)
 	app.FetchGoogle(out.google)
+	if storage.Tracker != nil {
+		app.UseTracker(storage.Tracker)
+	}
 	if cfg.Discord != nil {
 		// 比資料庫先停：進行中的收錄還要寫資料庫。
 		defer startDiscord(ctx, cfg.Discord, app, authSvc, storage.Library, logger, out)()

@@ -39,6 +39,11 @@ auth:
   claims_max_age: 10m # 群組或停權的變動最遲多久生效；上限 1 小時
   session_ttl: 8h
 
+# Team Tracker 工單（選用）：拿掉下面每一行開頭的「# 」就開啟，整段不寫就沒有這個功能。說明看 deploy/README.md 的「Team Tracker」。
+# tracker:
+#   groups: [example-org/everyone] # 這些群組的成員才能用；網站管理者一定能用
+#   # flow_file: /etc/guildhall/tracker-flow.json # 選填；自己的流程檔，不寫用內建的
+
 # 從 Discord 收錄（選用）：拿掉下面每一行開頭的「# 」就開啟，整段不寫就不連 Discord。機器人怎麼開看 deploy/README.md 的「從 Discord 收錄」。
 # discord:
 #   token_file: /run/secrets/discord_token # 機器人權杖；公開網站不准寫在這份檔案裡（也可用 token_env 指定環境變數）

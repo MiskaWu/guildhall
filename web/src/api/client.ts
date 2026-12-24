@@ -1,15 +1,24 @@
 // 請求層的共用部分：錯誤轉換與取消請求。沒有任何畫面、導覽或框架相依。
 import {contract} from '../core/contract.gen.ts'
 import {isLinkReason, linkReasons} from '../core/links.ts'
+import type {components} from './tracker/schema.gen.ts'
+
+/** 工單接口說的缺什麼、哪些欄位不合法；其他接口沒有。 */
+type Details = Partial<Pick<components['schemas']['Problem'], 'missing' | 'invalid'>>
 
 export class ApiError extends Error {
   readonly status: number
+  /** 契約的 reason（有的話），不然是 http_<狀態碼>。 */
   readonly code: string
-  constructor(status: number, code: string, message: string) {
+  readonly missing: NonNullable<Details['missing']>
+  readonly invalid: NonNullable<Details['invalid']>
+  constructor(status: number, code: string, message: string, details: Details = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.missing = details.missing ?? []
+    this.invalid = details.invalid ?? []
   }
 }
 
@@ -43,7 +52,10 @@ export function isUnauthenticated(e: unknown): boolean {
 
 type Outcome<T> = {data?: T; error?: unknown; response: Response}
 
-export async function call<T>(run: () => Promise<Outcome<T>>): Promise<T> {
+const reasonOf = (status: number, body: unknown) => problemError(status, (body as {reason?: unknown} | undefined)?.reason)
+
+/** toError 把狀態碼與 problem details 變成錯誤；工單接口有自己的一套（tracker/errors.ts）。 */
+export async function call<T>(run: () => Promise<Outcome<T>>, toError: (status: number, body: unknown) => ApiError = reasonOf): Promise<T> {
   let out: Outcome<T>
   try {
     out = await run()
@@ -52,6 +64,6 @@ export async function call<T>(run: () => Promise<Outcome<T>>): Promise<T> {
     throw new ApiError(0, 'network', '連不上伺服器，請稍後再試')
   }
   if (out.response.status === 401) throw new ApiError(401, 'unauthenticated', '需要登入')
-  if (!out.response.ok) throw problemError(out.response.status, (out.error as {reason?: unknown} | undefined)?.reason)
+  if (!out.response.ok) throw toError(out.response.status, out.error)
   return out.data as T
 }

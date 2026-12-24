@@ -10,6 +10,7 @@ import {resolve} from 'node:path'
 
 const win = process.platform === 'win32'
 const generated = resolve('.local/tmp/schema.gen.ts')
+const generatedTracker = resolve('.local/tmp/tracker-schema.gen.ts')
 mkdirSync(resolve('.local/tmp'), {recursive: true})
 const webDir = resolve('web')
 
@@ -44,6 +45,7 @@ const steps = [
   ['install', ['install', '--frozen-lockfile']],
   // 從 api/openapi.yaml 重新產生型別，必須和進版控的 web/src/api/schema.gen.ts 逐位元組相同。
   ['contract', ['exec', 'openapi-typescript', '../api/openapi.yaml', '-o', generated]],
+  ['tracker-contract', ['exec', 'openapi-typescript', '../api/tracker.yaml', '-o', generatedTracker]],
   ['lint', ['run', 'lint']],
   ['typecheck', ['run', 'typecheck']],
   ['test', ['run', 'test']],
@@ -53,21 +55,23 @@ const steps = [
   // 假資料模式：啟動 Vite，只跑 web/e2e/fake/。
   ['e2e', ['run', 'e2e']],
 ]
+// 進版控的型別要和契約重新產生的逐位元組相同；清單與限制（長度上限、網址格式、檔案大小）也從同一份契約產生，前端不手抄。
+function sameAsContract(contract, freshTypes, types, script, limits) {
+  const again = '；請在 web 目錄執行 corepack pnpm run gen:api'
+  assert.ok(readFileSync(freshTypes, 'utf8') === readFileSync(types, 'utf8'), types + ' 和 ' + contract + ' 不一致' + again)
+  const freshLimits = resolve('.local/tmp/limits.gen.ts')
+  const gen = spawnSync(process.execPath, ['web/scripts/' + script, freshLimits], {stdio: 'inherit'})
+  assert.equal(gen.status, 0, script + ' 產生失敗')
+  assert.ok(readFileSync(freshLimits, 'utf8') === readFileSync(limits, 'utf8'), limits + ' 和 ' + contract + ' 不一致' + again)
+}
 const env = {...process.env, PLAYWRIGHT_BROWSERS_PATH: resolve('.local/browsers')}
 for (const [name, args] of steps) {
   const start = Date.now()
   const result = spawnSync('corepack', ['pnpm', ...args], {cwd: webDir, stdio: 'inherit', shell: win, env})
   if (result.error) throw result.error
   assert.equal(result.status, 0, 'web ' + name + ' failed')
-  if (name === 'contract') {
-    const same = readFileSync(generated, 'utf8') === readFileSync('web/src/api/schema.gen.ts', 'utf8')
-    assert.ok(same, 'web/src/api/schema.gen.ts 和 api/openapi.yaml 不一致；請在 web 目錄執行 corepack pnpm run gen:api')
-    // 契約裡的限制與格式（長度上限、網址格式、檔案大小）也從同一份契約產生，前端不手抄。
-    const limits = resolve('.local/tmp/contract.gen.ts')
-    const gen = spawnSync(process.execPath, ['web/scripts/gen-contract.mjs', limits], {stdio: 'inherit'})
-    assert.equal(gen.status, 0, 'web 契約限制產生失敗')
-    assert.ok(readFileSync(limits, 'utf8') === readFileSync('web/src/core/contract.gen.ts', 'utf8'), 'web/src/core/contract.gen.ts 和 api/openapi.yaml 不一致；請在 web 目錄執行 corepack pnpm run gen:api')
-  }
+  if (name === 'contract') sameAsContract('api/openapi.yaml', generated, 'web/src/api/schema.gen.ts', 'gen-contract.mjs', 'web/src/core/contract.gen.ts')
+  if (name === 'tracker-contract') sameAsContract('api/tracker.yaml', generatedTracker, 'web/src/api/tracker/schema.gen.ts', 'gen-tracker-contract.mjs', 'web/src/core/tracker/contract.gen.ts')
   console.log(`web ${name}: ok (${((Date.now() - start) / 1000).toFixed(1)}s)`)
 }
 
@@ -86,7 +90,7 @@ console.log('web fake-build refused: ok')
 
 // 反向檢查二：正式 build 的成品裡不能有假資料（它帶著管理者身分）。
 // 掃成品裡的假資料字串；掃描器本身也要驗：丟一份含這些字串的檔案給它，它必須抓得到。
-const fakeMarkers = ['example.invalid', 'HERO_07', '缺號示範', '企劃甲', '升星規格 v1', '春季改版排程']
+const fakeMarkers = ['example.invalid', 'HERO_07', '缺號示範', '企劃甲', '升星規格 v1', '春季改版排程', '示範工單']
 function scanFor(dir) {
   const hits = []
   const walk = (d) => {

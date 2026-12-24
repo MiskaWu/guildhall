@@ -1,6 +1,7 @@
 import createClient from 'openapi-fetch'
 import {call} from './client.ts'
 import type {operations, paths} from './schema.gen.ts'
+import {makeRealTracker} from './tracker/real.ts'
 import type {Api, CaptureInput, SearchParams} from './types.ts'
 
 const enc = encodeURIComponent
@@ -72,6 +73,7 @@ export function makeRealApi(fetchImpl?: typeof fetch): Api {
     logout: async (signal) => {
       await call(() => http.POST('/auth/logout', {signal}))
     },
+    tracker: makeRealTracker(fetchImpl),
   }
 }
 

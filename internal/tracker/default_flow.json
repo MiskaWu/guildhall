@@ -1,0 +1,54 @@
+{
+  "categories": ["todo", "doing", "review", "returned", "closed"],
+  "kinds": {
+    "bug": {
+      "name": "Bug",
+      "initial": "triage",
+      "initialByRole": {"qa": {"state": "ready", "needs": ["assignee", "rank"]}},
+      "reviewerRoles": ["qa", "pm", "admin"],
+      "states": [
+        {"key": "triage", "name": "待 QA 認證", "category": "todo", "turn": "qa"},
+        {"key": "need_info", "name": "待補充", "category": "todo", "turn": "reporter"},
+        {"key": "ready", "name": "待修正", "category": "todo", "turn": "assignee"},
+        {"key": "fixing", "name": "修正中", "category": "doing", "turn": "assignee"},
+        {"key": "verify", "name": "待複驗", "category": "review", "turn": "reviewer"},
+        {"key": "failed", "name": "複驗未過", "category": "returned", "turn": "assignee"},
+        {"key": "done", "name": "已結案", "category": "closed", "outcome": "done"},
+        {"key": "invalid", "name": "不處理", "category": "closed", "outcome": "dropped"}
+      ],
+      "actions": [
+        {"key": "accept", "name": "確認有效", "from": ["triage"], "to": "ready", "who": ["qa", "pm", "admin"], "needs": ["assignee", "rank"]},
+        {"key": "ask", "name": "請回報者補充", "from": ["triage"], "to": "need_info", "who": ["qa", "pm", "admin"], "needs": ["note"]},
+        {"key": "dismiss", "name": "無效或重複", "from": ["triage"], "to": "invalid", "who": ["qa", "pm", "admin"], "needs": ["note"]},
+        {"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["reporter"], "needs": ["note"]},
+        {"key": "start", "name": "開始修正", "from": ["ready", "failed"], "to": "fixing", "who": ["assignee", "manager"], "needs": []},
+        {"key": "submit", "name": "送驗", "from": ["ready", "fixing", "failed"], "to": "verify", "who": ["assignee", "manager"], "needs": ["reviewer", "fixedVersion", "note"]},
+        {"key": "pass", "name": "通過", "from": ["verify"], "to": "done", "who": ["reviewer"], "needs": []},
+        {"key": "fail", "name": "退回", "from": ["verify"], "to": "failed", "who": ["reviewer"], "needs": ["note"]},
+        {"key": "reopen", "name": "重開", "from": ["done"], "to": "failed", "who": ["reviewer", "manager"], "needs": ["note"]},
+        {"key": "recheck", "name": "重新認證", "from": ["invalid"], "to": "triage", "who": ["reporter", "qa", "manager"], "needs": ["note"]}
+      ]
+    },
+    "improvement": {"name": "改善需求", "sameAs": "task"},
+    "task": {
+      "name": "工作任務",
+      "initial": "todo",
+      "states": [
+        {"key": "todo", "name": "待處理", "category": "todo", "turn": "assignee"},
+        {"key": "doing", "name": "處理中", "category": "doing", "turn": "assignee"},
+        {"key": "review", "name": "待驗收", "category": "review", "turn": "reviewer"},
+        {"key": "returned", "name": "退回", "category": "returned", "turn": "assignee"},
+        {"key": "done", "name": "已完成", "category": "closed", "outcome": "done"},
+        {"key": "dropped", "name": "不做了", "category": "closed", "outcome": "dropped"}
+      ],
+      "actions": [
+        {"key": "start", "name": "開始處理", "from": ["todo", "returned"], "to": "doing", "who": ["assignee", "manager"], "needs": ["assignee"]},
+        {"key": "submit", "name": "送驗", "from": ["todo", "doing", "returned"], "to": "review", "who": ["assignee", "manager"], "needs": ["assignee", "reviewer", "acceptance", "note"]},
+        {"key": "pass", "name": "通過", "from": ["review"], "to": "done", "who": ["reviewer"], "needs": []},
+        {"key": "fail", "name": "退回", "from": ["review"], "to": "returned", "who": ["reviewer"], "needs": ["note"]},
+        {"key": "drop", "name": "不做了", "from": ["todo", "doing", "returned"], "to": "dropped", "who": ["manager"], "needs": ["note"]},
+        {"key": "reopen", "name": "重開", "from": ["done", "dropped"], "to": "returned", "who": ["reviewer", "manager"], "needs": ["note"]}
+      ]
+    }
+  }
+}

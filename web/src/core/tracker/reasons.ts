@@ -1,0 +1,19 @@
+// 工單接口拒絕時的原因，每種一句給人看的話。
+import type {components} from '../../api/tracker/schema.gen.ts'
+
+export type TrackerReason = NonNullable<components['schemas']['Problem']['reason']>
+
+/** 契約多一種原因而這裡沒補，編譯就過不了。 */
+export const trackerReasons: Record<TrackerReason, string> = {
+  conflict: '這張單剛被別人改過，請看過新的內容再送一次。',
+  unavailable_action: '這張單的狀態已經變了，現在不能這樣做。',
+  missing: '還有必填的欄位沒填。',
+  invalid: '有欄位的內容不合規定，請檢查後再送一次。',
+  self_review: '驗收人不能和負責人是同一個人。',
+  forbidden: '你沒有權限做這件事。',
+  inactive: '你的帳號在 Team Tracker 已經停用，請找管理者。',
+}
+
+export function isTrackerReason(code: unknown): code is TrackerReason {
+  return typeof code === 'string' && Object.hasOwn(trackerReasons, code)
+}

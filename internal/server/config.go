@@ -42,6 +42,8 @@ type Config struct {
 	Seed string `yaml:"seed"`
 	// Discord 有寫這一段，伺服器才會連上 Discord 開放右鍵收錄；沒寫就不連，也沒有連結帳號的頁面。
 	Discord *Discord `yaml:"discord"`
+	// Tracker 有寫這一段才開 Team Tracker（工單）；沒寫就沒有它的路由，選單也不出現。
+	Tracker *Tracker `yaml:"tracker"`
 }
 
 // Discord 是右鍵收錄的設定。
@@ -223,6 +225,11 @@ func ParseConfig(raw []byte) (Config, error) {
 	}
 	if c.Discord != nil {
 		if err := c.Discord.resolve(local); err != nil {
+			return Config{}, err
+		}
+	}
+	if c.Tracker != nil {
+		if err := c.Tracker.resolve(); err != nil {
 			return Config{}, err
 		}
 	}

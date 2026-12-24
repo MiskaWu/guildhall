@@ -7,3 +7,4 @@ export const api: Api = __API_MODE__ === 'fake' ? createFakeApi() : realApi
 
 export {ApiError, isAbort, isUnauthenticated} from './client.ts'
 export type * from './types.ts'
+export type * from './tracker/types.ts'

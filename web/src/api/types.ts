@@ -1,6 +1,7 @@
 // 型別來自 api/openapi.yaml（schema.gen.ts 由 `pnpm run gen:api` 產生，不手改）。
 import type {SearchQuery} from '../core/search.ts'
 import type {components, operations} from './schema.gen.ts'
+import type {TrackerApi} from './tracker/types.ts'
 
 type S = components['schemas']
 export type Branding = S['Branding']
@@ -52,4 +53,6 @@ export interface Api {
   unlink(signal?: AbortSignal): Promise<void>
   /** POST /auth/logout：結束伺服器端的登入。 */
   logout(signal?: AbortSignal): Promise<void>
+  /** Team Tracker（工單）；契約是另一份 api/tracker.yaml。 */
+  tracker: TrackerApi
 }

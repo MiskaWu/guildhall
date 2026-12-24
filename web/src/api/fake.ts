@@ -1,7 +1,9 @@
 import {searchToParams, withDefaults, type SearchQuery} from '../core/search.ts'
 import {problemError} from './client.ts'
 import {scheduleBook, scheduleV1Book, textOf} from './fakeSheets.ts'
+import {createFakeTracker} from './tracker/fake.ts'
 import type {Api, CaptureInput, DiscordLink, Group, LinkInput, Page, Result, SearchResult, Sharing, Version, Workbook} from './types.ts'
+import {wait} from './wait.ts'
 
 // 假資料只放「固定的回應」：給什麼請求，就回事先寫好的那一份，沒有任何搜尋、過濾、去重或權限規則。
 // 規則由後端負責，會在整合時用 Playwright 對真後端驗；這裡只讓畫面有東西可看、可測。
@@ -85,17 +87,6 @@ const searches = new Map<string, SearchResult>([
   [key({q: '12 枚'}), {results: [heroResult(heroMatch(xiaofang, heroV2))], truncated: false}],
 ])
 
-function wait(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new DOMException('aborted', 'AbortError'))
-    const t = setTimeout(resolve, ms)
-    signal?.addEventListener('abort', () => {
-      clearTimeout(t)
-      reject(new DOMException('aborted', 'AbortError'))
-    })
-  })
-}
-
 /** 測試用：記下畫面送了什麼。 */
 export type FakeApi = Api & {calls: {capture: CaptureInput[]; captureLink: LinkInput[]; setAccess: {id: string; allowed: boolean}[]; setSharedBy: {id: string; sharing: string; sharedBy: string}[]; logout: number; startLink: string[]; unlink: number}}
 
@@ -104,9 +95,10 @@ export function createFakeApi(delayMs = 120): FakeApi {
   let links: DiscordLink[] = [{handle: 'demo_dc', linked: '2026-12-20T02:00:00Z'}]
   return {
     calls,
+    tracker: createFakeTracker(delayMs),
     async me(signal) {
       await wait(delayMs, signal)
-      return {subject: 'demo', name: '示範使用者', groups: [planning, art], admin: true, discord: true}
+      return {subject: 'demo', name: '示範使用者', groups: [planning, art], admin: true, discord: true, tracker: true}
     },
     async branding(signal) {
       await wait(delayMs, signal)

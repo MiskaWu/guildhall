@@ -14,6 +14,7 @@ import {navigateTo} from './navigation.ts'
 import {useBranding, useMe, useVersion} from './queries.ts'
 import {SearchForm} from './search/SearchForm.tsx'
 import {SessionContext} from './session.tsx'
+import {HeaderNotices} from './tracker/HeaderNotices.tsx'
 import {UnsavedProvider, useHasUnsaved} from './unsaved.tsx'
 
 export function Layout() {
@@ -33,8 +34,9 @@ function LayoutInner() {
   const href = useRouterState({select: (s) => s.location.href})
   const pathname = useRouterState({select: (s) => s.location.pathname})
   const navigate = useNavigate()
-  // 首頁與搜尋頁自己有搜尋表單；其他頁面在標頭放一列關鍵字。
-  const headerSearch = !!me.data && pathname !== '/' && pathname !== '/search'
+  const inTracker = pathname === '/tracker' || pathname.startsWith('/tracker/')
+  // 首頁與搜尋頁自己有搜尋表單，工單頁找的不是文件；其他頁面在標頭放一列關鍵字。
+  const headerSearch = !!me.data && pathname !== '/' && pathname !== '/search' && !inTracker
   // 最近一次收到 401 的時間；之後 me 又問成功（dataUpdatedAt 比它新），就不算失效了。
   const [expiredAt, setExpiredAt] = useState<number | null>(null)
   const expired = expiredAt !== null && me.dataUpdatedAt <= expiredAt
@@ -99,11 +101,21 @@ function LayoutInner() {
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
-        <div className={styles.bar}>
+        <div className={`${styles.bar} ${me.data?.tracker ? styles.barWithAreas : ''}`}>
           <Link to="/" className={styles.brand}>
             {branding.logoUrl ? <img src={branding.logoUrl} alt="" className={styles.logo} /> : <span className={styles.mark} aria-hidden="true">{initialOf(branding.name)}</span>}
-            <span>{branding.name}</span>
+            <span className={styles.brandName}>{branding.name}</span>
           </Link>
+          {me.data?.tracker ? (
+            <nav className={styles.areas} aria-label="功能">
+              <Link to="/" className={`${styles.area} ${inTracker ? '' : styles.areaOn}`}>
+                文件
+              </Link>
+              <Link to="/tracker" className={`${styles.area} ${inTracker ? styles.areaOn : ''}`}>
+                Team Tracker
+              </Link>
+            </nav>
+          ) : null}
           {headerSearch ? (
             <div className={styles.headerSearch}>
               <SearchForm initial={emptySearch} variant="bar" onSubmit={(search) => void navigate({to: '/search', search})} />
@@ -114,6 +126,7 @@ function LayoutInner() {
               <Link to="/capture" className={`${styles.linkButton} ${pathname === '/capture' ? styles.linkButtonOn : ''}`}>
                 收錄
               </Link>
+              {me.data.tracker ? <HeaderNotices /> : null}
               <AccountMenu me={me.data} switchHref={loginUrl({next: href, prompt: 'login'})} onLogout={() => logout.mutate()} loggingOut={logout.isPending} />
             </div>
           ) : null}

@@ -1,0 +1,51 @@
+import createClient from 'openapi-fetch'
+import {call as request} from '../client.ts'
+import {fileError, trackerError} from './errors.ts'
+import type {paths} from './schema.gen.ts'
+import type {TrackerApi} from './types.ts'
+
+export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
+  const http = createClient<paths>({
+    baseUrl: globalThis.location?.origin ?? 'http://localhost',
+    ...(fetchImpl ? {fetch: fetchImpl} : {}),
+  })
+  const call = <T>(run: Parameters<typeof request<T>>[0]) => request(run, trackerError)
+  const ticket = (id: number) => ({path: {id}})
+  return {
+    me: (signal) => call(() => http.GET('/api/tracker/me', {signal})),
+    flow: async (signal) => (await call(() => http.GET('/api/tracker/flow', {signal}))).kinds,
+    people: async (signal) => (await call(() => http.GET('/api/tracker/people', {signal}))).people,
+    setPerson: (body, signal) => call(() => http.PUT('/api/tracker/people', {body, signal})),
+    home: (signal) => call(() => http.GET('/api/tracker/home', {signal})),
+    tickets: (query, after, signal) => call(() => http.GET('/api/tracker/tickets', {params: {query: {...query, ...(after ? {after} : {})}}, signal})),
+    create: (body, signal) => call(() => http.POST('/api/tracker/tickets', {body, signal})),
+    ticket: (id, signal) => call(() => http.GET('/api/tracker/tickets/{id}', {params: ticket(id), signal})),
+    edit: (id, body, signal) => call(() => http.PATCH('/api/tracker/tickets/{id}', {params: ticket(id), body, signal})),
+    act: (id, action, body, signal) => call(() => http.POST('/api/tracker/tickets/{id}/actions/{action}', {params: {path: {id, action}}, body, signal})),
+    comment: (id, text, signal) => call(() => http.POST('/api/tracker/tickets/{id}/comments', {params: ticket(id), body: {text}, signal})),
+    addFile: (id, file, signal) =>
+      request(
+        () =>
+          http.POST('/api/tracker/tickets/{id}/files', {
+            params: ticket(id),
+            // 型別上 file 是 string，所以 body 放檔名，bodySerializer 再換成實際檔案組 multipart。
+            body: {file: file.name},
+            bodySerializer: () => {
+              const form = new FormData()
+              form.set('file', file)
+              return form
+            },
+            signal,
+          }),
+        fileError,
+      ),
+    removeFile: async (file, signal) => {
+      await call(() => http.DELETE('/api/tracker/files/{file}', {params: {path: {file}}, signal}))
+    },
+    fileUrl: (file) => `/api/tracker/files/${encodeURIComponent(file)}/raw`,
+    notices: (signal) => call(() => http.GET('/api/tracker/notices', {signal})),
+    readNotices: async (upTo, signal) => {
+      await call(() => http.POST('/api/tracker/notices/read', {body: {upTo}, signal}))
+    },
+  }
+}

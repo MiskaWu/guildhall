@@ -311,7 +311,7 @@ func TestLoginFlowEndToEnd(t *testing.T) {
 	want := map[string]any{"subject": "u-alice", "name": "Alice", "groups": []any{
 		map[string]any{"id": "planning", "name": "企劃組"}, map[string]any{"id": "everyone", "name": "全體"},
 		map[string]any{"id": "unlisted", "name": "unlisted"}, // 設定沒命名的群組，名稱就是 ID
-	}, "admin": false, "discord": true}
+	}, "admin": false, "discord": true, "tracker": false}
 	if !reflect.DeepEqual(v, want) {
 		t.Fatalf("/api/me %v，應為 %v", v, want)
 	}

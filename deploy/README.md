@@ -190,6 +190,15 @@ node tools/image-smoke.mjs
 - 權杖外洩：到上面第 5 步 Reset Token，舊的立刻失效，再更新金鑰檔重啟。
 - 開多台、或更新時新舊兩台重疊：每次點按只有一台會處理，不會收兩份。
 
+## Team Tracker（選用）
+
+團隊的 Bug 單與工作單，和 Guildhall 同一支程式、同一個資料庫、同一次登入。不開就沒有它的路由與選單。
+
+- 開啟：照 [config.example.yaml](config.example.yaml) 填 `tracker`。`tracker.groups` 要和身分提供者給的群組 ID 完全一致，列出的群組成員與網站管理者能用，其他人看到的和沒開一樣。
+- 角色：第一次打開時自動建檔。網站管理者是管理者，其他人是成員，之後在「人員」頁改。沒登入過的人不在名單上，不能被指派。
+- 流程：不寫 `flow_file` 就用內建的。要改狀態名稱、按鈕、誰能按，複製 `internal/tracker/default_flow.json` 改好，掛進容器，把路徑寫進 `flow_file`。寫錯時伺服器拒絕啟動並說明原因，所以先在本機用同一份設定啟動過再上線。還有工單在用的狀態不能刪，只能標 `"retired": true`。
+- 關閉：拿掉整段再重啟。Guildhall 其他功能照常，工單資料留在 `tracker_` 開頭的資料表，再開就回來了。
+
 ## 反向代理
 
 TLS 在代理這一層結束，Guildhall 只講 http。nginx 的範例是 [nginx.example.conf](nginx.example.conf)；其他代理照同樣的要求設。代理要做到：

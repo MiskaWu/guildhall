@@ -76,6 +76,22 @@ test('頁首最多兩行：品牌、收錄與帳號選單一行，搜尋列另�
   await expect(page.getByRole('button', {name: '登出'})).toBeHidden()
 })
 
+test('工單頁的頁首只有一行，放得下通知按鈕', async ({page}) => {
+  await page.goto('/tracker')
+  await expect(page.getByRole('navigation', {name: 'Team Tracker'})).toBeVisible()
+  // 通知按鈕還沒做時先放一顆一樣大的，免得做好那天才發現擠成兩行。
+  await page.getByRole('link', {name: '收錄', exact: true}).evaluate((el) => {
+    if (el.parentElement!.children.length > 2) return
+    const box = document.createElement('span')
+    box.style.cssText = 'width:40px;height:40px;flex:none'
+    el.after(box)
+  })
+  expect((await page.locator('header').boundingBox())!.height).toBeLessThanOrEqual(60 + 16)
+  await noHorizontalScroll(page)
+  await expectTapTarget(page, page.getByRole('link', {name: '文件', exact: true}))
+  await expectTapTarget(page, page.getByRole('link', {name: 'Team Tracker'}))
+})
+
 // 點擊範圍：不挑清單，掃頁面上所有看得到、按得下去的元素，每一個都要夠大。
 // 例外只有一種：隱藏的檔案輸入（Ark 的 HiddenInput，視覺上由 dropzone 代替）。
 async function tooSmall(page: Page): Promise<string[]> {

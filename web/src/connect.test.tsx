@@ -19,7 +19,7 @@ const confirmButton = () => screen.findByRole('button', {name: '是我的帳號�
 function without(links: 'links' | 'all' = 'links'): FakeApi {
   const api = createFakeApi(0)
   api.links = async () => []
-  if (links === 'all') api.me = async () => ({subject: 'a', name: '甲', groups: [], admin: false, discord: false})
+  if (links === 'all') api.me = async () => ({subject: 'a', name: '甲', groups: [], admin: false, discord: false, tracker: false})
   return api
 }
 

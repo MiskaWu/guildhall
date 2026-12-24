@@ -167,6 +167,45 @@ func TestOlderBuildOnANewerDatabase(t *testing.T) {
 	}
 }
 
+// Going back from the build that brought Team Tracker (0010) to the one before
+// it: that build starts on the new database, says so once, and reads and
+// writes its own tables; the tickets are still there for the way forward.
+func TestBuildBeforeTheTrackerOnItsDatabase(t *testing.T) {
+	ctx := context.Background()
+	pool := newPool(t)
+	if err := store.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO tracker_people (subject, name, first_seen, last_seen) VALUES ('u', 'U', now(), now())`,
+		`INSERT INTO tracker_tickets (kind, state, title, reporter, created, updated) VALUES ('bug', 'triage', 'T', 'u', now(), now())`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	var w warnings
+	if err := store.MigrateFS(ctx, pool, files(t, 9, nil), w.add); err != nil {
+		t.Fatalf("the build before 0010: %v", err)
+	}
+	if len(w) != latest(t)-9 || !strings.Contains(w[0], "0010_tracker") {
+		t.Fatalf("warnings = %q; want 0010_tracker first", w)
+	}
+	repo := store.New(pool)
+	d := knowledge.Document{ID: "d", Allowed: true, Checked: t0, Versions: []knowledge.Version{version(1, "T", "text", []byte("x"))},
+		Sharings: []knowledge.Sharing{sharing("x", "nas", "a", "2026-12-18", 1)}}
+	if err := repo.Save(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.Load(ctx, "d"); err != nil || len(got.Versions) != 1 {
+		t.Fatalf("Load = %+v, %v", got, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tracker_tickets`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d tickets left, %v", n, err)
+	}
+}
+
 // A database nobody declared anything for (the schema_migrations table of the
 // first build has no breaking column) is read as breaking: the cautious answer.
 func TestUnknownMigrationOfAnOldLogIsBreaking(t *testing.T) {

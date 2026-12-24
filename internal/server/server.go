@@ -11,6 +11,7 @@ import (
 	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
 	"guildhall/internal/server/problem"
+	"guildhall/internal/tracker"
 )
 
 // Access 宣告一條路由要不要登入。每條路由註冊時都必須明寫。
@@ -35,9 +36,10 @@ type Server struct {
 	lib     knowledge.Library
 	version string
 	logger  *slog.Logger
-	google  gdocs.Fetcher // 抓 Google 文件的內容
-	origin  string        // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
-	hsts    bool          // 公開的 https 網站才送 Strict-Transport-Security
+	google  gdocs.Fetcher   // 抓 Google 文件的內容
+	tracker tracker.Service // 工單；沒開時是 nil，見 UseTracker
+	origin  string          // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
+	hsts    bool            // 公開的 https 網站才送 Strict-Transport-Security
 	admins  map[string]bool
 	names   map[string]string // 群組 ID → 顯示名稱，來自設定
 	mux     *http.ServeMux
@@ -67,7 +69,7 @@ func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, log
 	return s
 }
 
-// register 是全部路由唯一的註冊處。新增路由只能走 handle，才會進得了路由表。
+// register 註冊全部的路由，工單的除外（有開才註冊，見 UseTracker）。新增路由只能走 handle，才會進得了路由表。
 func (s *Server) register() {
 	s.handle("GET /healthz", Public, s.healthz)
 	s.handle("GET /api/branding", Public, s.branding)
@@ -198,13 +200,15 @@ func (s *Server) groupsJSON(ids []string) []groupJSON {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	v, _ := s.viewerOf(r)
+	_, tracker := s.trackerVisitor(v)
 	writeJSON(w, http.StatusOK, struct {
 		Subject string      `json:"subject"`
 		Name    string      `json:"name"`
 		Groups  []groupJSON `json:"groups"`
 		Admin   bool        `json:"admin"`
 		Discord bool        `json:"discord"`
-	}{v.Subject, v.Name, s.groupsJSON(v.Groups), v.Admin, s.auth.LinksEnabled()})
+		Tracker bool        `json:"tracker"`
+	}{v.Subject, v.Name, s.groupsJSON(v.Groups), v.Admin, s.auth.LinksEnabled(), tracker})
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) {

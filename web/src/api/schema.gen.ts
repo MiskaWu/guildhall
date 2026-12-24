@@ -393,6 +393,8 @@ export interface components {
             admin: boolean;
             /** @description This site captures from Discord, so accounts can be linked */
             discord: boolean;
+            /** @description This site has Team Tracker (api/tracker.yaml) and I may use it */
+            tracker: boolean;
         };
         DiscordLink: {
             /** @description The Discord username when it was linked */
