@@ -1,0 +1,79 @@
+// Runs against temporary overlays. No tracked file is changed.
+// Every mutation plants one deliberate mistake in the rules of Team Tracker
+// and must be caught: by the independent model (TestRules) when it is about
+// what people can do and see, by the flow file tests (TestFlow…) when it is
+// about which flow files are accepted. The real program passes both.
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {resolve,join} from 'node:path'
+import {spawn} from 'node:child_process'
+import assert from 'node:assert/strict'
+
+const dir=mkdtempSync(join(tmpdir(),'guildhall-tracker-'))
+const sources=Object.fromEntries(['service','rules','flow'].map(name=>[name,readFileSync(resolve(`internal/tracker/${name}.go`),'utf8')]))
+const run=(test,overlay)=>new Promise((done,fail)=>{
+  const args=['test','-count=1','-failfast','-vet=off','-parallel=4','-run',test]
+  if(overlay)args.push('-overlay='+overlay)
+  const child=spawn('go',[...args,'./internal/tracker'],{env:{...process.env,GOGC:'400'}})
+  let output=''
+  child.stdout.on('data',d=>output+=d)
+  child.stderr.on('data',d=>output+=d)
+  child.on('error',fail)
+  child.on('close',code=>done({code,output}))
+})
+
+const MODEL='^TestRules$', FLOW='^TestFlow'
+const mutations=[
+  // [what goes wrong, file, original, mistake, who has to notice]
+  ['the reviewer can be the assignee','rules','t.Assignee != "" && t.Assignee == t.Reviewer','false'],
+  ['the assignee can press the reviewer\'s buttons','rules','return t.holder(Seat(who)) == p.Subject','return t.holder(Seat(who)) == p.Subject || t.Assignee == p.Subject'],
+  ['an old rev is good enough','service','err == nil && t.Rev != rev','false'],
+  ['whoever did it gets a notice, too','rules','subject == sc.me.Subject || !p.Active','!p.Active'],
+  ['deactivated people get notices','rules','subject == sc.me.Subject || !p.Active','subject == sc.me.Subject'],
+  ['a ticket can be given to somebody deactivated','rules','case Assignee:\n\t\treturn sc.people[value].Active','case Assignee:\n\t\treturn sc.people[value].Subject != ""'],
+  ['anybody can be made the reviewer','rules','sc.people[value].Active && slices.Contains(sc.flow.reviewerRoles(k), sc.people[value].Role)','sc.people[value].Active'],
+  ['what is needed is checked before the fields are applied','rules','\tvar changed map[Field][2]string\n','\tif missing := t.missing(needs, note); len(missing) > 0 {\n\t\treturn nil, &MissingError{missing}\n\t}\n\tvar changed map[Field][2]string\n'],
+  ['text with a NUL gets to the database','rules',' && !strings.ContainsRune(s, 0)',''],
+  ['text that is not UTF-8 gets to the database','rules','utf8.ValidString(s) && ',''],
+  ['deactivated people can go on','service','err == nil && !sc.me.Active','false'],
+  ['an empty seat is nobody\'s turn','rules','sc.people[who].Active {\n\t\t\treturn s.Turn, who','true {\n\t\t\treturn s.Turn, who'],
+  ['without QA nobody is asked','rules','if sc.anyQA() {\n\t\t\treturn SeatQA, ""\n\t\t}','return SeatQA, ""'],
+  ['the reporter hands out an unconfirmed bug','rules','unconfirmed := t.Kind == Bug && s.Category == Todo && (s.Turn == SeatQA || s.Turn == SeatReporter)','unconfirmed := false'],
+  ['the acceptance can be rewritten during the review','rules','case Assignee, Acceptance, FixedVersion:','case Assignee, FixedVersion:'],
+  ['an action brings fields nobody asked for','rules','!slices.Contains(can, f) && !slices.Contains(needs, Need(f))','!slices.Contains(can, f) && false'],
+  ['reopening leaves the closing time','service','t.State, t.Updated, t.Closed = a.To, sc.now, time.Time{}','t.State, t.Updated = a.To, sc.now'],
+  ['an edit that changes nothing counts','service','if len(changes) > 0 {','if true {'],
+  ['removed files can still be opened','service','!f.Removed.IsZero()','false'],
+  ['people can deactivate themselves','service',' || c.Subject == v.Subject && !c.Active',''],
+  ['tickets without a due date come first','rules','cmp.Or(t.Due, "~")','t.Due'],
+  ['a flow file lets a ticket be done without a review','flow','to.Outcome == outcomeDone && s.Category != Review','s.Category == ""',FLOW],
+  ['a flow file lets others than the reviewer pass','flow','to.Outcome == outcomeDone && !slices.Equal(a.Who, []string{string(SeatReviewer)})','false',FLOW],
+  ['a flow file has a state nobody can reach','flow','!reached[s.Key] && !s.Retired','false',FLOW],
+  ['a flow file has a dead end','flow','!ends[s.Key]','false',FLOW],
+  ['a flow file drops a state tickets are in','service','len(gone) > 0','false',FLOW],
+]
+
+async function check([name,file,original,mistake,test=MODEL],i){
+  assert.equal(sources[file].split(original).length,2,'update mutation site for: '+name)
+  const source=resolve(`internal/tracker/${file}.go`), copy=join(dir,i+'.go'), overlay=join(dir,i+'.json')
+  writeFileSync(copy,sources[file].replace(original,()=>mistake))
+  writeFileSync(overlay,JSON.stringify({Replace:{[source]:copy}}))
+  const {code,output}=await run(test,overlay)
+  const caught=output.match(test===MODEL?/MODEL: ([^\n]+)/:/_test\.go:\d+: ([^\n]+)/)
+  assert.ok(code===1&&caught&&!output.includes('[build failed]'),name+' was not caught:\n'+output.slice(0,4000))
+  return name+' => '+caught[1].slice(0,120)
+}
+
+try {
+  const clean=async()=>{
+    const {code,output}=await run(`${MODEL}|${FLOW}`)
+    assert.equal(code,0,output.slice(0,8000))
+    return 'the real program => passes'
+  }
+  const results=[], queue=[clean,...mutations.map((m,i)=>()=>check(m,i))].entries()
+  await Promise.all(Array.from({length:4},async()=>{
+    for(const [i,job] of queue)results[i]=await job()
+  }))
+  for(const line of results)console.log(line)
+  console.log(`${mutations.length} deliberate mistakes caught`)
+} finally {rmSync(dir,{recursive:true,force:true})}

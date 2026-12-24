@@ -1,13 +1,22 @@
 package tracker
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"net/http"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 )
-
-// errUnbuilt is what the parts of this module that do not exist yet answer.
-var errUnbuilt = errors.New("tracker: not built yet")
 
 // service implements the rules of port.go on any Repository.
 type service struct {
@@ -27,61 +36,542 @@ func WithClock(now func() time.Time) Option { return func(s *service) { s.now = 
 // NewService returns the Service that keeps its tickets in repo and moves
 // them by flow. It refuses a flow that lacks a state some ticket is in (rule
 // 18), which is why it reads repo.
-//
-// TODO(task 1): the check and every method.
-func NewService(_ context.Context, repo Repository, flow *Flow, opts ...Option) (Service, error) {
+func NewService(ctx context.Context, repo Repository, flow *Flow, opts ...Option) (Service, error) {
 	s := &service{repo: repo, flow: flow, now: time.Now}
 	for _, o := range opts {
 		o(s)
 	}
+	used, err := repo.StatesInUse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var gone []string
+	for _, u := range used {
+		if _, ok := flow.state(u.Kind, u.State); !ok {
+			gone = append(gone, string(u.Kind)+" "+strconv.Quote(u.State))
+		}
+	}
+	if len(gone) > 0 {
+		slices.Sort(gone)
+		return nil, fmt.Errorf("the flow file lacks states some tickets are in: %s; put them back and mark them retired (rule 18)", strings.Join(gone, ", "))
+	}
 	return s, nil
 }
 
-func (*service) Me(ctx context.Context, v Visitor) (Me, error) {
-	return Me{}, errUnbuilt
+// seenEvery is how accurate LastSeen is (rule 2).
+const seenEvery = time.Hour
+
+// meet reads who is asking and everybody else, and keeps the record of who
+// is asking up to date (rule 2).
+func (s *service) meet(ctx context.Context, v Visitor) (*scene, error) {
+	if v.Subject == "" {
+		return nil, errors.New("tracker: a visitor without a subject")
+	}
+	if !plain(v.Subject, len(v.Subject)) || !plain(v.Account, len(v.Account)) {
+		return nil, &InvalidError{} // rule 26: the login's strings are stored as well
+	}
+	all, err := s.repo.People(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Whole microseconds are what the database keeps (rule 29).
+	sc := &scene{flow: s.flow, now: s.now().UTC().Truncate(time.Microsecond), people: make(map[string]Person, len(all)+1)}
+	for _, p := range all {
+		sc.people[p.Subject] = p
+	}
+	me, known := sc.people[v.Subject]
+	if !known || me.Account != v.Account || sc.now.Sub(me.LastSeen) >= seenEvery {
+		if !known {
+			me = Person{Subject: v.Subject, Role: Member, Active: true, FirstSeen: sc.now}
+			if v.Admin {
+				me.Role = Admin
+			}
+		}
+		me.Account, me.LastSeen = v.Account, sc.now
+		if me, err = s.repo.SeePerson(ctx, me); err != nil {
+			return nil, err
+		}
+		sc.people[v.Subject] = me
+	}
+	sc.me = me
+	return sc, nil
 }
-func (*service) Flow(ctx context.Context, v Visitor) ([]KindInfo, error) {
-	return nil, errUnbuilt
+
+// enter is meet for everything but Me (rule 4).
+func (s *service) enter(ctx context.Context, v Visitor) (*scene, error) {
+	sc, err := s.meet(ctx, v)
+	if err == nil && !sc.me.Active {
+		return nil, ErrInactive
+	}
+	return sc, err
 }
-func (*service) People(ctx context.Context, v Visitor) ([]Person, error) {
-	return nil, errUnbuilt
+
+func managesPeople(v Visitor, p Person) bool { return p.Active && (v.Admin || p.Role == Admin) }
+
+func (s *service) Me(ctx context.Context, v Visitor) (Me, error) {
+	sc, err := s.meet(ctx, v)
+	if err != nil {
+		return Me{}, err
+	}
+	unread, err := s.repo.Unread(ctx, v.Subject)
+	if err != nil {
+		return Me{}, err
+	}
+	return Me{Person: sc.me, CanManagePeople: managesPeople(v, sc.me), Unread: unread}, nil
 }
-func (*service) SetPerson(ctx context.Context, v Visitor, c PersonChange) (Person, error) {
-	return Person{}, errUnbuilt
+
+func (s *service) Flow(ctx context.Context, v Visitor) ([]KindInfo, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	var out []KindInfo
+	for _, k := range Kinds() {
+		info := KindInfo{Kind: k, Name: s.flow.kinds[k].Name, ReviewerRoles: s.flow.reviewerRoles(k),
+			CreateFields: s.flow.createFields(k, sc.me), CreateNeeds: Ticket{}.missing(s.flow.opening(k, sc.me.Role).Needs, "")}
+		for _, st := range s.flow.kinds[k].States {
+			if !st.Retired {
+				info.States = append(info.States, s.flow.view(k, st.Key))
+			}
+		}
+		out = append(out, info)
+	}
+	return out, nil
 }
-func (*service) Home(ctx context.Context, v Visitor) (Home, error) {
-	return Home{}, errUnbuilt
+
+func (s *service) People(ctx context.Context, v Visitor) ([]Person, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Person, 0, len(sc.people))
+	for _, p := range sc.people {
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b Person) int {
+		return cmp.Or(cmp.Compare(a.Name(), b.Name()), cmp.Compare(a.Subject, b.Subject))
+	})
+	return out, nil
 }
-func (*service) Tickets(ctx context.Context, v Visitor, q Query) (TicketPage, error) {
-	return TicketPage{}, errUnbuilt
+
+func (s *service) SetPerson(ctx context.Context, v Visitor, c PersonChange) (Person, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return Person{}, err
+	}
+	if _, ok := sc.people[c.Subject]; !ok {
+		return Person{}, ErrNotFound
+	}
+	if !managesPeople(v, sc.me) || c.Subject == v.Subject && !c.Active {
+		return Person{}, ErrForbidden
+	}
+	c.DisplayName = strings.TrimSpace(c.DisplayName)
+	if !slices.Contains(Roles(), c.Role) || !plainLine(c.DisplayName, MaxDisplayName) {
+		return Person{}, &InvalidError{}
+	}
+	return s.repo.SetPerson(ctx, c)
 }
-func (*service) Ticket(ctx context.Context, v Visitor, id int64) (Detail, error) {
-	return Detail{}, errUnbuilt
+
+func (s *service) Home(ctx context.Context, v Visitor) (Home, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return Home{}, err
+	}
+	// Everything that can be my turn or that I take part in; row says which.
+	q, manager, anyQA := Inbox{Person: v.Subject}, sc.me.Role.Manager(), sc.anyQA()
+	s.flow.each(func(ref StateRef, st stateFlow) {
+		if st.Category == Closed {
+			return
+		}
+		q.States = append(q.States, ref)
+		switch {
+		case st.Turn == SeatQA && (sc.me.Role == QA || manager && !anyQA):
+			q.All = append(q.All, ref)
+		case st.Turn != SeatQA && manager:
+			q.Vacant = append(q.Vacant, SeatRef{ref, st.Turn})
+		}
+	})
+	list, err := s.repo.Inbox(ctx, q)
+	if err != nil {
+		return Home{}, err
+	}
+	slices.SortFunc(list, urgency)
+	var h Home
+	for _, r := range sc.rows(list) {
+		to := &h.Waiting
+		switch {
+		case r.Turn == nil: // it was closed since
+			continue
+		case r.Turn.Mine && r.Turn.Seat == SeatReviewer:
+			to = &h.Review
+		case r.Turn.Mine:
+			to = &h.Mine
+		case !r.Ticket.takesPart(v.Subject):
+			continue
+		}
+		if len(*to) < MaxHome {
+			*to = append(*to, r)
+		}
+	}
+	return h, nil
 }
-func (*service) Create(ctx context.Context, v Visitor, k Kind, c Changes) (Detail, error) {
-	return Detail{}, errUnbuilt
+
+func (s *service) Tickets(ctx context.Context, v Visitor, q Query) (TicketPage, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return TicketPage{}, err
+	}
+	f, ok := s.filter(q)
+	if !ok {
+		return TicketPage{}, &InvalidError{}
+	}
+	list, err := s.repo.List(ctx, f)
+	if err != nil {
+		return TicketPage{}, err
+	}
+	var page TicketPage
+	if len(list) > PageSize {
+		list = list[:PageSize]
+		last := list[PageSize-1]
+		page.Next = Cursor{last.Updated, last.ID}.String()
+	}
+	page.Tickets = sc.rows(list)
+	return page, nil
 }
-func (*service) Edit(ctx context.Context, v Visitor, id, rev int64, c Changes, note string) (Detail, error) {
-	return Detail{}, errUnbuilt
+
+// filter translates q; false if some part of it cannot be.
+func (s *service) filter(q Query) (Filter, bool) {
+	f := Filter{Words: strings.Fields(q.Text), Kind: q.Kind, States: []StateRef{}, Rank: q.Rank,
+		Assignee: q.Assignee, Reporter: q.Reporter, Milestone: q.Milestone, Limit: PageSize + 1}
+	for _, text := range []string{q.Text, q.Assignee, q.Reporter, q.Milestone} {
+		if !plain(text, len(text)) {
+			return f, false
+		}
+	}
+	if q.Kind != "" && !slices.Contains(Kinds(), q.Kind) || q.Category != "" && !slices.Contains(Categories(), q.Category) ||
+		q.Rank != "" && !slices.Contains(Ranks(), q.Rank) {
+		return f, false
+	}
+	if len(f.Words) == 1 {
+		if n, err := strconv.ParseUint(strings.TrimPrefix(f.Words[0], "#"), 10, 63); err == nil {
+			f.Number = int64(n)
+		}
+	}
+	known := false
+	s.flow.each(func(ref StateRef, st stateFlow) {
+		known = known || q.State == st.Key
+		open := q.Category != "" || q.State != "" || st.Category != Closed
+		if open && (q.Category == "" || q.Category == st.Category) && (q.State == "" || q.State == st.Key) {
+			f.States = append(f.States, ref)
+		}
+	})
+	if q.State != "" && !known {
+		return f, false
+	}
+	if q.After != "" {
+		after, ok := parseCursor(q.After)
+		if !ok {
+			return f, false
+		}
+		f.After = &after
+	}
+	return f, true
 }
-func (*service) Act(ctx context.Context, v Visitor, id, rev int64, action string, c Changes, note string) (Detail, error) {
-	return Detail{}, errUnbuilt
+
+func (c Cursor) String() string { return fmt.Sprintf("%d.%d", c.Updated.UnixMicro(), c.ID) }
+
+func parseCursor(s string) (Cursor, bool) {
+	at, id, _ := strings.Cut(s, ".")
+	micro, err := strconv.ParseInt(at, 10, 64)
+	n, err2 := strconv.ParseInt(id, 10, 64)
+	c := Cursor{time.UnixMicro(micro).UTC(), n}
+	// One this program gave out reads back the same, and is a time the database knows.
+	return c, err == nil && err2 == nil && micro >= 0 && c.Updated.Year() < 10000 && n > 0 && c.String() == s
 }
-func (*service) Comment(ctx context.Context, v Visitor, id int64, text string) (EventView, error) {
-	return EventView{}, errUnbuilt
+
+func (s *service) Ticket(ctx context.Context, v Visitor, id int64) (Detail, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return Detail{}, err
+	}
+	return s.show(ctx, sc, id)
 }
-func (*service) AddFile(ctx context.Context, v Visitor, id int64, name string, raw []byte) (FileView, error) {
-	return FileView{}, errUnbuilt
+
+func (s *service) show(ctx context.Context, sc *scene, id int64) (Detail, error) {
+	r, err := s.repo.Load(ctx, id)
+	if err != nil {
+		return Detail{}, err
+	}
+	return sc.detail(r), nil
 }
-func (*service) RemoveFile(ctx context.Context, v Visitor, file string) error {
-	return errUnbuilt
+
+func (s *service) Create(ctx context.Context, v Visitor, k Kind, c Changes) (Detail, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return Detail{}, err
+	}
+	if !slices.Contains(Kinds(), k) {
+		return Detail{}, &InvalidError{}
+	}
+	if err := permit(c, s.flow.createFields(k, sc.me), nil); err != nil {
+		return Detail{}, err
+	}
+	start := s.flow.opening(k, sc.me.Role)
+	t := Ticket{Rev: 1, Kind: k, State: start.State, Reporter: v.Subject, Created: sc.now, Updated: sc.now}
+	if _, err := sc.apply(&t, c, "", start.Needs); err != nil {
+		return Detail{}, err
+	}
+	id, err := s.repo.Create(ctx, t, Event{At: sc.now, Actor: v.Subject, Kind: Created, To: t.State}, sc.recipients(t, true))
+	if err != nil {
+		return Detail{}, err
+	}
+	return s.show(ctx, sc, id)
 }
-func (*service) OpenFile(ctx context.Context, v Visitor, file string) (File, []byte, error) {
-	return File{}, nil, errUnbuilt
+
+// current reads a ticket about to be changed.
+func (s *service) current(ctx context.Context, v Visitor, id, rev int64) (*scene, Ticket, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return nil, Ticket{}, err
+	}
+	t, err := s.repo.Ticket(ctx, id)
+	if err == nil && t.Rev != rev {
+		err = ErrConflict
+	}
+	return sc, t, err
 }
-func (*service) Notices(ctx context.Context, v Visitor) (NoticeList, error) {
-	return NoticeList{}, errUnbuilt
+
+func (s *service) Edit(ctx context.Context, v Visitor, id, rev int64, c Changes, note string) (Detail, error) {
+	sc, t, err := s.current(ctx, v, id, rev)
+	if err != nil {
+		return Detail{}, err
+	}
+	if s.flow.view(t.Kind, t.State).Category == Closed {
+		return Detail{}, ErrForbidden
+	}
+	if err := permit(c, s.flow.editable(t, sc.me), nil); err != nil {
+		return Detail{}, err
+	}
+	changes, err := sc.apply(&t, c, note, []Need{Note})
+	if err != nil {
+		return Detail{}, err
+	}
+	if len(changes) > 0 {
+		t.Updated = sc.now
+		e := Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: Edited, Note: note, Changes: changes}
+		if err := s.repo.Update(ctx, t, e, nil); err != nil {
+			return Detail{}, err
+		}
+	}
+	return s.show(ctx, sc, id)
 }
-func (*service) ReadNotices(ctx context.Context, v Visitor, upTo int64) error {
-	return errUnbuilt
+
+func (s *service) Act(ctx context.Context, v Visitor, id, rev int64, action string, c Changes, note string) (Detail, error) {
+	sc, t, err := s.current(ctx, v, id, rev)
+	if err != nil {
+		return Detail{}, err
+	}
+	a, ok := s.flow.action(t.Kind, t.State, action)
+	if !ok {
+		return Detail{}, ErrUnavailable
+	}
+	if !a.may(t, sc.me) {
+		return Detail{}, ErrForbidden
+	}
+	if err := permit(c, s.flow.editable(t, sc.me), a.Needs); err != nil {
+		return Detail{}, err
+	}
+	changes, err := sc.apply(&t, c, note, a.Needs)
+	if err != nil {
+		return Detail{}, err
+	}
+	e := Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: Moved, Action: a.Key, From: t.State, To: a.To, Note: unblank(note), Changes: changes}
+	t.State, t.Updated, t.Closed = a.To, sc.now, time.Time{}
+	if s.flow.view(t.Kind, t.State).Category == Closed {
+		t.Closed = sc.now
+	}
+	if err := s.repo.Update(ctx, t, e, sc.recipients(t, true)); err != nil {
+		return Detail{}, err
+	}
+	return s.show(ctx, sc, id)
+}
+
+func (s *service) Comment(ctx context.Context, v Visitor, id int64, text string) (EventView, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return EventView{}, err
+	}
+	t, err := s.repo.Ticket(ctx, id)
+	if err != nil {
+		return EventView{}, err
+	}
+	if !plain(text, MaxNote) {
+		return EventView{}, &InvalidError{}
+	}
+	if unblank(text) == "" {
+		return EventView{}, &MissingError{[]Need{Note}}
+	}
+	e, err := s.repo.Comment(ctx, Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: Commented, Note: text}, sc.recipients(t, false))
+	if err != nil {
+		return EventView{}, err
+	}
+	return sc.event(t.Kind, e), nil
+}
+
+func (s *service) AddFile(ctx context.Context, v Visitor, id int64, name string, raw []byte) (FileView, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return FileView{}, err
+	}
+	t, err := s.repo.Ticket(ctx, id)
+	if err != nil {
+		return FileView{}, err
+	}
+	category := s.flow.view(t.Kind, t.State).Category
+	if category == Closed {
+		return FileView{}, ErrForbidden
+	}
+	if len(raw) > MaxFileBytes {
+		return FileView{}, ErrFileTooLarge
+	}
+	is := fileType(raw)
+	if is == "" {
+		return FileView{}, ErrFileType
+	}
+	f := File{ID: newFileID(), Ticket: id, Name: fileName(name), Type: is, Size: len(raw), AddedBy: v.Subject, Added: sc.now}
+	e := Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: FileAdded, Note: f.Name}
+	if err := s.repo.AddFile(ctx, f, raw, MaxFiles, e); err != nil {
+		return FileView{}, err
+	}
+	return sc.file(f, category), nil
+}
+
+func (s *service) RemoveFile(ctx context.Context, v Visitor, file string) error {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return err
+	}
+	f, err := s.file(ctx, file)
+	if err != nil {
+		return err
+	}
+	t, err := s.repo.Ticket(ctx, f.Ticket)
+	if err != nil {
+		return err
+	}
+	if !sc.file(f, s.flow.view(t.Kind, t.State).Category).Removable {
+		return ErrForbidden
+	}
+	return s.repo.RemoveFile(ctx, file, Event{Ticket: t.ID, At: sc.now, Actor: v.Subject, Kind: FileRemoved, Note: f.Name})
+}
+
+func (s *service) OpenFile(ctx context.Context, v Visitor, file string) (File, []byte, error) {
+	if _, err := s.enter(ctx, v); err != nil {
+		return File{}, nil, err
+	}
+	f, err := s.file(ctx, file)
+	if err != nil {
+		return File{}, nil, err
+	}
+	raw, err := s.repo.FileBytes(ctx, file)
+	if err != nil {
+		return File{}, nil, err
+	}
+	return f, raw, nil
+}
+
+var fileIDFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+
+func newFileID() string {
+	b := make([]byte, 16)
+	rand.Read(b) // never fails
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// file is a file that has not been removed.
+func (s *service) file(ctx context.Context, id string) (File, error) {
+	if !fileIDFormat.MatchString(id) {
+		return File{}, ErrNotFound
+	}
+	f, err := s.repo.File(ctx, id)
+	if err != nil {
+		return File{}, err
+	}
+	if !f.Removed.IsZero() {
+		return File{}, ErrNotFound
+	}
+	return f, nil
+}
+
+// fileType is what raw is, if it is one of FileTypes (rule 27).
+func fileType(raw []byte) string {
+	is := http.DetectContentType(raw)
+	if !slices.Contains(FileTypes(), is) {
+		return ""
+	}
+	// Every Matroska file is called video/webm; a real one says so at its start.
+	if is == "video/webm" && !bytes.Contains(raw[:min(len(raw), 64)], []byte("webm")) {
+		return ""
+	}
+	return is
+}
+
+// fileName is the base name of an upload without control characters, cut to
+// MaxFileName. One of which nothing is left is called file.
+func fileName(name string) string {
+	name = strings.ToValidUTF8(name, "")
+	name = name[strings.LastIndexAny(name, `/\`)+1:]
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name))
+	if name == "" || name == "." || name == ".." {
+		return "file"
+	}
+	if all := []rune(name); len(all) > MaxFileName {
+		ext := []rune(path.Ext(name))
+		if len(ext) > 20 { // not an extension
+			ext = nil
+		}
+		name = string(all[:MaxFileName-len(ext)]) + string(ext)
+	}
+	return name
+}
+
+func (s *service) Notices(ctx context.Context, v Visitor) (NoticeList, error) {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return NoticeList{}, err
+	}
+	list, err := s.repo.Notices(ctx, v.Subject, MaxNotices)
+	if err != nil {
+		return NoticeList{}, err
+	}
+	unread, err := s.repo.Unread(ctx, v.Subject)
+	if err != nil {
+		return NoticeList{}, err
+	}
+	out, kinds := NoticeList{Unread: unread}, map[int64]Kind{}
+	for _, n := range list {
+		// The names of states and actions depend on the kind, which a notice does not carry.
+		if _, ok := kinds[n.Event.Ticket]; !ok && n.Event.To != "" {
+			t, err := s.repo.Ticket(ctx, n.Event.Ticket)
+			if err != nil {
+				return NoticeList{}, err
+			}
+			kinds[n.Event.Ticket] = t.Kind
+		}
+		out.Notices = append(out.Notices, Notice{ID: n.ID, Reason: n.Reason, Read: n.Read, Title: n.Title, Event: sc.event(kinds[n.Event.Ticket], n.Event)})
+	}
+	return out, nil
+}
+
+func (s *service) ReadNotices(ctx context.Context, v Visitor, upTo int64) error {
+	sc, err := s.enter(ctx, v)
+	if err != nil {
+		return err
+	}
+	return s.repo.ReadNotices(ctx, v.Subject, upTo, sc.now)
 }

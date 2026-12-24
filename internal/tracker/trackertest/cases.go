@@ -32,19 +32,23 @@ type Open func(t *testing.T, now func() time.Time) tracker.Service
 // After every request that changed something, everybody's view of everything is
 // compared. A failure prints the requests that led to it.
 func RunModel(t *testing.T, open Open, walks int) {
+	// The quick ones come first.
+	for _, c := range []struct {
+		name string
+		run  func(*testing.T, Open)
+	}{
+		{"opening", openings}, {"values", values}, {"not text", notText}, {"files", files}, {"people", people}, {"inactive", inactive},
+		{"nobody left", nobodyLeft}, {"lists", lists}, {"notices", notices}, {"at once", atOnce},
+	} {
+		t.Run(c.name, func(t *testing.T) { c.run(t, open) })
+	}
+	for i := range walks {
+		t.Run(fmt.Sprint("walk/", i), func(t *testing.T) { walk(t, open, uint64(i)) })
+	}
 	for _, k := range kinds {
 		for _, s := range k.stages {
 			t.Run("matrix/"+string(k.kind)+"/"+s.key, func(t *testing.T) { matrix(t, open, k, s.key) })
 		}
-	}
-	for name, f := range map[string]func(*testing.T, Open){
-		"opening": openings, "values": values, "files": files, "people": people, "inactive": inactive,
-		"nobody left": nobodyLeft, "lists": lists, "notices": notices, "at once": atOnce,
-	} {
-		t.Run(name, func(t *testing.T) { f(t, open) })
-	}
-	for i := range walks {
-		t.Run(fmt.Sprint("walk/", i), func(t *testing.T) { walk(t, open, uint64(i)) })
 	}
 }
 
@@ -774,6 +778,65 @@ func values(t *testing.T, open Open) {
 			p.look()
 		})
 	}
+}
+
+// Every string that is no text is refused, whichever way it comes, and
+// changes nothing (rule 26). A field is named; nothing else is.
+func notText(t *testing.T, open Open) {
+	p := start(t, open)
+	n := p.build(tracker.Bug, "ready", seatings[0])
+	ctx, id, rev := t.Context(), p.ids.ticket[n-1], p.now.tickets[n-1].Rev
+	pm := p.visitor("pm")
+	for _, bad := range []string{"a\x00b", "\x00", "a\xffb", "\xe5\xad"} {
+		tries := map[string]func() error{
+			"the note of an edit": func() error {
+				_, err := p.svc.Edit(ctx, pm, id, rev, tracker.Changes{tracker.Body: "x"}, bad)
+				return err
+			},
+			"the note of an edit that changes nothing": func() error { _, err := p.svc.Edit(ctx, pm, id, rev, nil, bad); return err },
+			"the note of an action":                    func() error { _, err := p.svc.Act(ctx, pm, id, rev, "start", nil, bad); return err },
+			"a comment":                                func() error { _, err := p.svc.Comment(ctx, pm, id, bad); return err },
+			"a display name": func() error {
+				_, err := p.svc.SetPerson(ctx, p.visitor("root"), tracker.PersonChange{Subject: "dev", Role: tracker.Member, DisplayName: bad, Active: true})
+				return err
+			},
+			"a role": func() error {
+				_, err := p.svc.SetPerson(ctx, p.visitor("root"), tracker.PersonChange{Subject: "dev", Role: tracker.Role(bad), Active: true})
+				return err
+			},
+			"a kind":                 func() error { _, err := p.svc.Create(ctx, pm, tracker.Kind(bad), nil); return err },
+			"the account of a login": func() error { _, err := p.svc.Me(ctx, tracker.Visitor{Subject: "pm", Account: bad}); return err },
+			"the subject of a login": func() error { _, err := p.svc.Me(ctx, tracker.Visitor{Subject: bad, Account: "x"}); return err },
+		}
+		for name, q := range map[string]tracker.Query{
+			"text": {Text: bad}, "kind": {Kind: tracker.Kind(bad)}, "category": {Category: tracker.Category(bad)}, "state": {State: bad}, "rank": {Rank: bad},
+			"assignee": {Assignee: bad}, "reporter": {Reporter: bad}, "milestone": {Milestone: bad}, "after": {After: bad},
+		} {
+			tries["the filter "+name] = func() error { _, err := p.svc.Tickets(ctx, pm, q); return err }
+		}
+		for name, try := range tries {
+			if err := try(); tell(err) != refuse(tracker.ErrInvalid).String() {
+				p.fail("%s is %q: %v", name, bad, err)
+			}
+		}
+		for _, f := range bugFields {
+			named := verdict{err: tracker.ErrInvalid, fields: []tracker.Field{f}}.String()
+			set := tracker.Changes{tracker.Title: "x", f: bad}
+			if _, err := p.svc.Edit(ctx, pm, id, rev, set, "更正"); tell(err) != named {
+				p.fail("%s is edited to %q: %v", f, bad, err)
+			}
+			if f == tracker.FixedVersion { // nobody fills it in when opening
+				continue
+			}
+			if _, err := p.svc.Create(ctx, pm, tracker.Bug, set); tell(err) != named {
+				p.fail("a bug is opened with %s %q: %v", f, bad, err)
+			}
+		}
+	}
+	for _, c := range cast {
+		p.see(c.subject, n)
+	}
+	p.look()
 }
 
 // sample is an upload: is is the type it should get, "" to be refused.
