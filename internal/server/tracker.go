@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"guildhall/internal/knowledge"
-	"guildhall/internal/server/problem"
 	"guildhall/internal/tracker"
 )
 
@@ -19,27 +18,29 @@ func (s *Server) UseTracker(svc tracker.Service) {
 }
 
 func (s *Server) registerTracker() {
-	// 任務 3 把 trackerTodo 逐一換成真的處理函式。
-	s.tracking("GET /api/tracker/me", trackerTodo)
-	s.tracking("GET /api/tracker/flow", trackerTodo)
-	s.tracking("GET /api/tracker/people", trackerTodo)
-	s.tracking("PUT /api/tracker/people", trackerTodo)
-	s.tracking("GET /api/tracker/home", trackerTodo)
-	s.tracking("GET /api/tracker/tickets", trackerTodo)
-	s.tracking("POST /api/tracker/tickets", trackerTodo)
-	s.tracking("GET /api/tracker/tickets/{id}", trackerTodo)
-	s.tracking("PATCH /api/tracker/tickets/{id}", trackerTodo)
-	s.tracking("POST /api/tracker/tickets/{id}/actions/{action}", trackerTodo)
-	s.tracking("POST /api/tracker/tickets/{id}/comments", trackerTodo)
-	s.tracking("POST /api/tracker/tickets/{id}/files", trackerTodo)
-	s.tracking("DELETE /api/tracker/files/{file}", trackerTodo)
-	s.tracking("GET /api/tracker/files/{file}/raw", trackerTodo)
-	s.tracking("GET /api/tracker/notices", trackerTodo)
-	s.tracking("POST /api/tracker/notices/read", trackerTodo)
+	s.tracking("GET /api/tracker/me", s.trackerMe)
+	s.tracking("GET /api/tracker/flow", s.trackerFlow)
+	s.tracking("GET /api/tracker/people", s.trackerPeople)
+	s.tracking("PUT /api/tracker/people", s.trackerSetPerson)
+	s.tracking("GET /api/tracker/home", s.trackerHome)
+	s.tracking("GET /api/tracker/tickets", s.trackerTickets)
+	s.tracking("POST /api/tracker/tickets", s.trackerCreate)
+	s.tracking("GET /api/tracker/tickets/{id}", s.trackerTicket)
+	s.tracking("PATCH /api/tracker/tickets/{id}", s.trackerEdit)
+	s.tracking("POST /api/tracker/tickets/{id}/actions/{action}", s.trackerAct)
+	s.tracking("POST /api/tracker/tickets/{id}/comments", s.trackerComment)
+	s.tracking("POST /api/tracker/tickets/{id}/files", s.trackerAddFile)
+	s.tracking("DELETE /api/tracker/files/{file}", s.trackerRemoveFile)
+	s.tracking("GET /api/tracker/files/{file}/raw", s.trackerFileRaw)
+	s.tracking("GET /api/tracker/notices", s.trackerNotices)
+	s.tracking("POST /api/tracker/notices/read", s.trackerReadNotices)
 }
 
+// trackerHandler 讀請求、呼叫 Service、寫回應；失敗就回傳錯誤，由 trackerFail 照工單自己的對照表寫出去。
+type trackerHandler func(w http.ResponseWriter, r *http.Request, v tracker.Visitor) error
+
 // tracking 註冊一條工單的路由：一定要登入；不能用 Team Tracker 的人和不存在的路徑一樣回 404。
-func (s *Server) tracking(pattern string, h func(http.ResponseWriter, *http.Request, tracker.Visitor)) {
+func (s *Server) tracking(pattern string, h trackerHandler) {
 	s.handle(pattern, Authenticated, func(w http.ResponseWriter, r *http.Request) {
 		viewer, _ := s.viewerOf(r)
 		v, ok := s.trackerVisitor(viewer)
@@ -47,7 +48,9 @@ func (s *Server) tracking(pattern string, h func(http.ResponseWriter, *http.Requ
 			notFound(w, r)
 			return
 		}
-		h(w, r, v)
+		if err := h(w, r, v); err != nil {
+			s.trackerFail(w, r, err)
+		}
 	})
 }
 
@@ -62,8 +65,4 @@ func (s *Server) trackerVisitor(v knowledge.Viewer) (tracker.Visitor, bool) {
 		return tracker.Visitor{}, false
 	}
 	return tracker.Visitor{Subject: v.Subject, Account: v.Name, Admin: v.Admin}, true
-}
-
-func trackerTodo(w http.ResponseWriter, _ *http.Request, _ tracker.Visitor) {
-	problem.Write(w, http.StatusNotImplemented, "not built yet")
 }

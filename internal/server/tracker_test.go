@@ -15,20 +15,6 @@ import (
 	"guildhall/internal/tracker"
 )
 
-// withTracker 是開了 Team Tracker 的伺服器，everyone 的成員能用。
-func withTracker(t *testing.T) *fixture {
-	t.Helper()
-	f := newFixtureWith(t, func(c *Config) {
-		c.Tracker = &Tracker{Groups: []string{"everyone"}, Flow: tracker.DefaultFlow()}
-	})
-	svc, err := openTracker(context.Background(), f.srv.cfg, tracker.NewMemory())
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.srv.UseTracker(svc)
-	return f
-}
-
 func trackerRoutes(f *fixture) []string {
 	var out []string
 	for _, r := range f.srv.Routes() {
@@ -49,7 +35,8 @@ func TestTrackerIsNotThereForOthers(t *testing.T) {
 	member := map[string]any{"sub": "m", "name": "M", "groups": []string{"everyone"}}
 	outsider := map[string]any{"sub": "o", "name": "O", "groups": []string{"planning"}}
 	admin := map[string]any{"sub": "a", "name": "A", "groups": []string{"admins"}}
-	on, off := withTracker(t), newFixture(t)
+	on, fake := withFake(t)
+	off := newFixture(t)
 	routes := trackerRoutes(on)
 	if len(routes) == 0 || len(trackerRoutes(off)) != 0 {
 		t.Fatalf("開的時候要有路由（%d 條），沒開的時候不能有（%v）", len(routes), trackerRoutes(off))
@@ -66,6 +53,7 @@ func TestTrackerIsNotThereForOthers(t *testing.T) {
 		if _, me := tc.f.get(t, c, "GET", "/api/me"); strings.Contains(me, `"tracker":true`) != tc.can || strings.Contains(me, `"tracker":false`) == tc.can {
 			t.Errorf("%s：/api/me 是 %s", name, me)
 		}
+		fake.take()
 		for _, r := range routes {
 			method, path := trackerProbe(r)
 			resp, body := tc.f.get(t, c, method, path)
@@ -76,6 +64,9 @@ func TestTrackerIsNotThereForOthers(t *testing.T) {
 			if resp, _ := tc.f.get(t, anon(), method, path); resp.StatusCode != http.StatusUnauthorized {
 				t.Errorf("%s：%s 沒登入回 %d", name, r, resp.StatusCode)
 			}
+		}
+		if calls := fake.take(); !tc.can && len(calls) != 0 {
+			t.Errorf("%s：不能用的人到了 Service：%+v", name, calls)
 		}
 	}
 }
@@ -167,7 +158,8 @@ func TestTrackerRoutesMatchContract(t *testing.T) {
 			spec = append(spec, method+" "+path)
 		}
 	}
-	got := trackerRoutes(withTracker(t))
+	f, _ := withFake(t)
+	got := trackerRoutes(f)
 	slices.Sort(spec)
 	slices.Sort(got)
 	if !slices.Equal(spec, got) {
