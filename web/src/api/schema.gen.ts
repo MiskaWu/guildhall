@@ -187,6 +187,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/docs/{id}/versions/{n}/sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One version of a spreadsheet, laid out as a table
+         * @description Read from the original file on every request, so spreadsheets captured
+         *     before this route existed have it too. The words are those of the
+         *     version's text. Also 404 when the version is not a spreadsheet or
+         *     cannot be read as one; its text is still there in openVersion.
+         */
+        get: operations["openSheets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs/{id}/access": {
         parameters: {
             query?: never;
@@ -441,6 +464,10 @@ export interface components {
                 title: string;
                 author: string;
                 snippet: string;
+                /** @description The sheet of a spreadsheet the snippet was found in; empty otherwise */
+                sheet: string;
+                /** @description The cell in that sheet, such as B3; empty when sheet is */
+                cell: string;
             }[];
         };
         Version: {
@@ -462,6 +489,61 @@ export interface components {
             versions: number[];
             /** @description Sharings this viewer sees, in match order */
             sharings: components["schemas"]["Sharing"][];
+        };
+        /**
+         * @description A spreadsheet the way it looks. Hidden sheets, rows and columns are
+         *     included, because search finds them. What is left out is counted, so
+         *     that the page can say so.
+         */
+        Workbook: {
+            sheets: components["schemas"]["Sheet"][];
+            /** @description What a cell's s refers to; the first is the plain one. Only what is out of the ordinary is given. */
+            styles: {
+                fill?: components["schemas"]["Color"];
+                color?: components["schemas"]["Color"];
+                bold?: boolean;
+                italic?: boolean;
+                strike?: boolean;
+                /** @enum {string} */
+                align?: "center" | "right";
+            }[];
+            pictures: number;
+            charts: number;
+            /** @description Sheets with a filter; all their rows are here */
+            filters: number;
+            /** @description Conditional formatting rules, whose colours are not here */
+            rules: number;
+        };
+        Color: string;
+        Sheet: {
+            name: string;
+            /** @description Rows from the top that stay in sight */
+            frozenRows: number;
+            frozenCols: number;
+            /** @description In pixels, one for each column from A to the last used */
+            widths: number[];
+            /** @description Ascending; rows that show nothing are left out */
+            rows: {
+                /** @description The number the sheet gives this row */
+                n: number;
+                /** @description Ascending; only cells with text or a fill */
+                cells: {
+                    /** @description Column, A is 0 */
+                    c: number;
+                    /** @description What the cell shows; absent when nothing */
+                    t?: string;
+                    /** @description Index into styles; absent means 0 */
+                    s?: number;
+                }[];
+            }[];
+            merges: {
+                row: number;
+                col: number;
+                rows: number;
+                cols: number;
+            }[];
+            /** @description Too large to send whole; some rows or columns at the end are missing */
+            cut: boolean;
         };
     };
     responses: {
@@ -751,6 +833,33 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    openSheets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DocID"];
+                /** @description Version number from 1. Anything else answers 404, like a version that does not exist. */
+                n: components["parameters"]["VersionN"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sheets in tab order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Workbook"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

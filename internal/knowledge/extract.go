@@ -39,12 +39,9 @@ func Extract(name string, raw []byte) (Version, error) {
 			v.Text = markdownText(v.Text)
 		}
 	case ".xlsx", ".pptx":
-		z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+		z, err := openOffice(raw)
 		if err != nil {
 			return Version{}, err
-		}
-		if len(z.File) > 4096 {
-			return Version{}, errors.New("too many archive entries")
 		}
 		if v.Text, err = officeText(z, ext); err != nil {
 			return Version{}, err
@@ -56,6 +53,14 @@ func Extract(name string, raw []byte) (Version, error) {
 		return Version{}, fmt.Errorf("%w %s", ErrUnsupported, ext)
 	}
 	return v, nil
+}
+
+func openOffice(raw []byte) (*zip.Reader, error) {
+	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err == nil && len(z.File) > 4096 {
+		err = errors.New("too many archive entries")
+	}
+	return z, err
 }
 
 func officeText(z *zip.Reader, ext string) (string, error) {
@@ -70,7 +75,7 @@ func officeText(z *zip.Reader, ext string) (string, error) {
 		}
 		content, err := readPart(f, &budget)
 		if err == nil {
-			err = appendPart(&b, f.Name, content, nil)
+			err = appendSlide(&b, f.Name, content)
 		}
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", f.Name, err)
@@ -159,10 +164,9 @@ func sharedStrings(data []byte) ([]string, error) {
 	}
 }
 
-// appendPart adds the text of one slide, or of one sheet when c is given.
-func appendPart(b *strings.Builder, name string, data []byte, c *cells) error {
+// appendSlide adds the text of one slide.
+func appendSlide(b *strings.Builder, name string, data []byte) error {
 	d := xml.NewDecoder(bytes.NewReader(data))
-	cell, kind, style := "", "", ""
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -171,42 +175,26 @@ func appendPart(b *strings.Builder, name string, data []byte, c *cells) error {
 		if err != nil {
 			return err
 		}
-		t, ok := tok.(xml.StartElement)
-		if !ok {
-			continue
-		}
-		if c != nil && t.Name.Local == "c" {
-			cell, kind, style = "", "", ""
-			for _, a := range t.Attr {
-				switch a.Name.Local {
-				case "r":
-					cell = a.Value
-				case "t":
-					kind = a.Value
-				case "s":
-					style = a.Value
-				}
+		if t, ok := tok.(xml.StartElement); ok && t.Name.Local == "t" {
+			var text string
+			if err = d.DecodeElement(&text, &t); err == nil {
+				err = appendText(b, name, "", text)
 			}
-		}
-		stored := c != nil && t.Name.Local == "v"
-		if t.Name.Local != "t" && !stored {
-			continue
-		}
-		var value string
-		if err = d.DecodeElement(&value, &t); err != nil {
-			return err
-		}
-		if stored {
-			if value, err = c.text(kind, style, value); err != nil {
+			if err != nil {
 				return err
 			}
 		}
-		if value == "" {
-			continue
-		}
-		if len(cell) > 32 || len(name) > 512 || b.Len()+len(value)+len(cell)+len(name)+6 > maxExpanded {
-			return errors.New("too much extracted text")
-		}
-		fmt.Fprintf(b, "[%s %s] %s\n", name, cell, value)
 	}
+}
+
+// appendText adds one piece of text and where it stands: a slide, or a sheet and a cell.
+func appendText(b *strings.Builder, name, cell, text string) error {
+	if text == "" {
+		return nil
+	}
+	if len(cell) > 32 || len(name) > 512 || b.Len()+len(text)+len(cell)+len(name)+6 > maxExpanded {
+		return errors.New("too much extracted text")
+	}
+	fmt.Fprintf(b, "[%s %s] %s\n", name, cell, text)
+	return nil
 }

@@ -2,7 +2,8 @@ import {expect, test, type Page} from '@playwright/test'
 import {mkdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {seed, stateFor, upload} from './data.ts'
-import {dropFileOnto} from '../support.ts'
+import {dropFileOnto, openUpload} from '../support.ts'
+import {workbook} from './xlsx.ts'
 
 // 真伺服器模式。會改資料（記憶體儲存），所以檔名排在最後；整個資料夾一個接一個跑。
 test.use({storageState: stateFor('alice')})
@@ -79,4 +80,36 @@ test('從文件頁上傳新版，落在新的第 3 版，舊版不受影響', as
   expect(res.status()).toBe(404)
   await bob.close()
   void request
+})
+
+test('上傳試算表：打開就是有底色的表格；搜尋結果停在那一格；別組的人連表格都要不到', async ({page, browser}, testInfo) => {
+  mkdirSync(testInfo.outputDir, {recursive: true})
+  const file = join(testInfo.outputDir, 'e2e-schedule.xlsx')
+  const marker = '合成的燈塔機關'
+  writeFileSync(file, workbook(marker))
+
+  await openUpload(page)
+  await dropFileOnto(page, '[data-part="dropzone"]', file)
+  await expect(page.getByText('e2e-schedule.xlsx')).toBeVisible()
+  await pick(page, '群組', seed.rules.group)
+  await pick(page, '來源', upload.source)
+  await page.getByRole('button', {name: '送出收錄'}).click()
+  await page.getByRole('link', {name: '開啟這一版'}).click()
+  await expect(page.getByRole('grid', {name: '工作表 說明'})).toContainText('這是自動測試產生的試算表')
+  const doc = new URL(page.url()).pathname.split('/').pop()!
+
+  await page.goto(`/search?q=${encodeURIComponent(marker)}`)
+  await page.getByRole('link', {name: 'e2e-schedule'}).click()
+  await expect(page.getByRole('grid', {name: '工作表 排程'})).toBeVisible()
+  const row = page.getByRole('complementary', {name: '整列內容'})
+  await expect(row).toContainText(marker)
+  await expect(row).toContainText('B40')
+  await expect(row).toContainText('狀態完成')
+  await expect(page.getByRole('gridcell', {name: '完成'})).toHaveCSS('background-color', 'rgb(147, 196, 125)')
+
+  const table = `/api/docs/${doc}/versions/1/sheets`
+  expect((await page.request.get(table)).status()).toBe(200)
+  const bob = await browser.newContext({storageState: stateFor('bob')})
+  expect((await bob.request.get(table)).status()).toBe(404)
+  await bob.close()
 })

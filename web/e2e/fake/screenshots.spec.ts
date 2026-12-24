@@ -26,6 +26,12 @@ for (const [name, viewport] of [
       await page.screenshot({path: join(dir, `${name}-doc.png`), fullPage: true})
     })
 
+    test(`${name} 試算表`, async ({page}) => {
+      await page.goto('/docs/schedule?v=2&sheet=甘特圖&cell=B12')
+      await page.getByRole('complementary').waitFor()
+      await page.screenshot({path: join(dir, `${name}-sheet.png`)})
+    })
+
     test(`${name} 貼連結收錄`, async ({page}) => {
       await page.goto('/capture')
       await page.getByLabel('連結', {exact: true}).fill('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit\nhttps://docs.google.com/document/d/1private-private-private/edit')

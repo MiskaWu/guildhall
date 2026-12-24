@@ -181,7 +181,7 @@ async function story(base,label,{seeded}){
 
   // 一之二、版本號只收 ^[1-9][0-9]*$：01、+1、1e0、空白、超大數字都是 404（開啟與下載原檔一樣）。
   ok(await alice.fetch(`/api/docs/${doc}/versions/1`),200,'版本 1')
-  for(const bad of ['01','%2B1','1e0','%201','1%20','99999999999999999999'])for(const suffix of ['','/raw'])
+  for(const bad of ['01','%2B1','1e0','%201','1%20','99999999999999999999'])for(const suffix of ['','/raw','/sheets'])
     ok(await alice.fetch(`/api/docs/${doc}/versions/${bad}${suffix}`),404,`版本 ${bad}${suffix}`)
 
   // 二、bob（美術組）搜不到、打不開；看不到的與不存在的 404 一模一樣，不洩漏「它存在」。
@@ -192,6 +192,7 @@ async function story(base,label,{seeded}){
   assert.equal(await missing.text(),hiddenBody,'兩種 404 的本文必須相同')
   ok(await bob.fetch(`/api/docs/${doc}/versions/1`),404,'bob 開啟版本 1')
   ok(await bob.fetch(`/api/docs/${doc}/versions/1/raw`),404,'bob 下載')
+  ok(await bob.fetch(`/api/docs/${doc}/versions/1/sheets`),404,'bob 看表格')
 
   // 三、bob 對他看不到的文件補傳 → 404，而且什麼都沒改。
   ok(await upload(bob,{group:'dev-org/art',doc,text:`# 偷改\n\n${mark} bob 的版本\n`}),404,'bob 對看不到的文件補傳')

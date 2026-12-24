@@ -45,6 +45,7 @@ export function makeRealApi(fetchImpl?: typeof fetch): Api {
           ? http.GET('/api/docs/{id}', {params: {path: {id}}, signal})
           : http.GET('/api/docs/{id}/versions/{n}', {params: {path: {id, n: version}}, signal}),
       ),
+    sheets: (id, n, signal) => call(() => http.GET('/api/docs/{id}/versions/{n}/sheets', {params: {path: {id, n}}, signal})),
     rawUrl: (id, n) => `/api/docs/${enc(id)}/versions/${n}/raw`,
     capture: ({file, ...meta}, signal) =>
       call(() =>

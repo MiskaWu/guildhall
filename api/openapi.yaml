@@ -198,6 +198,28 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "503": { $ref: "#/components/responses/Busy" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/docs/{id}/versions/{n}/sheets:
+    get:
+      operationId: openSheets
+      tags: [knowledge]
+      summary: One version of a spreadsheet, laid out as a table
+      description: |
+        Read from the original file on every request, so spreadsheets captured
+        before this route existed have it too. The words are those of the
+        version's text. Also 404 when the version is not a spreadsheet or
+        cannot be read as one; its text is still there in openVersion.
+      parameters:
+        - $ref: "#/components/parameters/DocID"
+        - $ref: "#/components/parameters/VersionN"
+      responses:
+        "200":
+          description: The sheets in tab order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workbook" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/Busy" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/docs/{id}/access:
     put:
       operationId: setAccess
@@ -602,12 +624,14 @@ components:
               description: Ordered by sharedOn descending, then version descending
               items:
                 type: object
-                required: [sharing, title, author, snippet]
+                required: [sharing, title, author, snippet, sheet, cell]
                 properties:
                   sharing: { $ref: "#/components/schemas/Sharing" }
                   title: { type: string, description: Of the pinned version }
                   author: { type: string }
                   snippet: { type: string, maxLength: 96 }
+                  sheet: { type: string, description: "The sheet of a spreadsheet the snippet was found in; empty otherwise" }
+                  cell: { type: string, description: "The cell in that sheet, such as B3; empty when sheet is" }
     Version:
       type: object
       required: [n, digest, title, author, name, text, captured]
@@ -629,3 +653,68 @@ components:
             version: { $ref: "#/components/schemas/Version" }
             versions: { type: array, items: { type: integer }, description: "Versions this viewer can open, ascending" }
             sharings: { type: array, items: { $ref: "#/components/schemas/Sharing" }, description: "Sharings this viewer sees, in match order" }
+    Workbook:
+      type: object
+      description: |
+        A spreadsheet the way it looks. Hidden sheets, rows and columns are
+        included, because search finds them. What is left out is counted, so
+        that the page can say so.
+      required: [sheets, styles, pictures, charts, filters, rules]
+      properties:
+        sheets: { type: array, items: { $ref: "#/components/schemas/Sheet" } }
+        styles:
+          type: array
+          minItems: 1
+          description: What a cell's s refers to; the first is the plain one. Only what is out of the ordinary is given.
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              fill: { $ref: "#/components/schemas/Color" }
+              color: { $ref: "#/components/schemas/Color" }
+              bold: { type: boolean }
+              italic: { type: boolean }
+              strike: { type: boolean }
+              align: { type: string, enum: [center, right] }
+        pictures: { type: integer, minimum: 0 }
+        charts: { type: integer, minimum: 0 }
+        filters: { type: integer, minimum: 0, description: Sheets with a filter; all their rows are here }
+        rules: { type: integer, minimum: 0, description: "Conditional formatting rules, whose colours are not here" }
+    Color: { type: string, pattern: "^#[0-9a-f]{6}$" }
+    Sheet:
+      type: object
+      required: [name, frozenRows, frozenCols, widths, rows, merges, cut]
+      properties:
+        name: { type: string }
+        frozenRows: { type: integer, minimum: 0, description: Rows from the top that stay in sight }
+        frozenCols: { type: integer, minimum: 0 }
+        widths: { type: array, items: { type: integer, minimum: 1 }, description: "In pixels, one for each column from A to the last used" }
+        rows:
+          type: array
+          description: Ascending; rows that show nothing are left out
+          items:
+            type: object
+            required: [n, cells]
+            properties:
+              n: { type: integer, minimum: 1, description: The number the sheet gives this row }
+              cells:
+                type: array
+                description: Ascending; only cells with text or a fill
+                items:
+                  type: object
+                  required: [c]
+                  properties:
+                    c: { type: integer, minimum: 0, description: "Column, A is 0" }
+                    t: { type: string, description: What the cell shows; absent when nothing }
+                    s: { type: integer, minimum: 0, description: Index into styles; absent means 0 }
+        merges:
+          type: array
+          items:
+            type: object
+            required: [row, col, rows, cols]
+            properties:
+              row: { type: integer, minimum: 1 }
+              col: { type: integer, minimum: 0 }
+              rows: { type: integer, minimum: 1 }
+              cols: { type: integer, minimum: 1 }
+        cut: { type: boolean, description: "Too large to send whole; some rows or columns at the end are missing" }

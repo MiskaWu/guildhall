@@ -126,7 +126,7 @@ func TestCrossSiteApiRequests(t *testing.T) {
 	cross := map[string]string{"Sec-Fetch-Site": "cross-site"}
 	sameSite := map[string]string{"Sec-Fetch-Site": "same-site"} // 兄弟子網域上的網站發出的：帶得上 SameSite=Lax 的 cookie
 
-	reads := []string{"/api/me", "/api/branding", "/api/search?q=企劃", "/api/docs/" + rec.Doc, "/api/docs/" + rec.Doc + "/versions/1", "/api/docs/" + rec.Doc + "/versions/1/raw", "/api/docs/doc-does-not-exist/versions/1/raw", "/api/nope"}
+	reads := []string{"/api/me", "/api/branding", "/api/search?q=企劃", "/api/docs/" + rec.Doc, "/api/docs/" + rec.Doc + "/versions/1", "/api/docs/" + rec.Doc + "/versions/1/raw", "/api/docs/" + rec.Doc + "/versions/1/sheets", "/api/docs/doc-does-not-exist/versions/1/raw", "/api/nope"}
 	for _, p := range reads {
 		for site, h := range map[string]map[string]string{"cross-site": cross, "same-site": sameSite} {
 			for who, c := range map[string]*http.Client{"登入的 alice": alice, "沒登入": anon()} {

@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"archive/zip"
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -15,31 +16,41 @@ import (
 	"time"
 )
 
+const stylesPart = "xl/styles.xml"
+
 var sheetPart = regexp.MustCompile(`^xl/worksheets/sheet[0-9]+\.xml$`)
 
-// workbookText is what people read and search in a spreadsheet, one line per
-// cell: "[甘特圖 B3] 2026/12/31". Sheets go by the name on their tab, in tab
-// order, and a value reads the way the sheet shows it: the file stores a date
-// as a day count and 2% as 0.02, and only the cell's format tells them apart.
-func workbookText(z *zip.Reader) (string, error) {
-	budget := int64(maxExpanded)
-	read := func(name string, into func([]byte) error) error {
-		i := slices.IndexFunc(z.File, func(f *zip.File) bool { return f.Name == name })
-		if i < 0 {
-			return nil
-		}
-		data, err := readPart(z.File[i], &budget)
-		if err == nil {
-			err = into(data)
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
+// book is an opened spreadsheet: its sheets in tab order, and what their cells
+// refer to by number.
+type book struct {
+	z      *zip.Reader
+	budget int64 // bytes that may still be expanded
+	cells  cells
+	sheets []sheetRef
+}
+
+// sheetRef is one sheet: its part of the file and the name on its tab.
+type sheetRef struct{ part, name string }
+
+// read hands the content of one part to into. A part that is not there is skipped.
+func (b *book) read(name string, into func([]byte) error) error {
+	i := slices.IndexFunc(b.z.File, func(f *zip.File) bool { return f.Name == name })
+	if i < 0 {
 		return nil
 	}
+	data, err := readPart(b.z.File[i], &b.budget)
+	if err == nil {
+		err = into(data)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
 
-	var c cells
-	var book struct {
+func openBook(z *zip.Reader) (*book, error) {
+	b := &book{z: z, budget: maxExpanded}
+	var index struct {
 		Properties struct {
 			Date1904 string `xml:"date1904,attr"`
 		} `xml:"workbookPr"`
@@ -55,18 +66,16 @@ func workbookText(z *zip.Reader) (string, error) {
 		} `xml:"Relationship"`
 	}
 	if err := errors.Join(
-		read("xl/sharedStrings.xml", func(b []byte) (err error) { c.pool, err = sharedStrings(b); return }),
-		read("xl/styles.xml", func(b []byte) (err error) { c.formats, err = cellFormats(b); return }),
-		read("xl/workbook.xml", func(b []byte) error { return xml.Unmarshal(b, &book) }),
-		read("xl/_rels/workbook.xml.rels", func(b []byte) error { return xml.Unmarshal(b, &links) }),
+		b.read("xl/sharedStrings.xml", func(d []byte) (err error) { b.cells.pool, err = sharedStrings(d); return }),
+		b.read(stylesPart, func(d []byte) (err error) { b.cells.formats, err = cellFormats(d); return }),
+		b.read("xl/workbook.xml", func(d []byte) error { return xml.Unmarshal(d, &index) }),
+		b.read("xl/_rels/workbook.xml.rels", func(d []byte) error { return xml.Unmarshal(d, &links) }),
 	); err != nil {
-		return "", err
+		return nil, err
 	}
-	c.date1904 = book.Properties.Date1904 == "1" || book.Properties.Date1904 == "true"
+	b.cells.date1904 = index.Properties.Date1904 == "1" || index.Properties.Date1904 == "true"
 
-	type sheet struct{ part, name string }
-	var sheets []sheet
-	for _, s := range book.Sheets {
+	for _, s := range index.Sheets {
 		for _, l := range links.Links {
 			if l.ID != s.ID {
 				continue
@@ -77,24 +86,52 @@ func workbookText(z *zip.Reader) (string, error) {
 			}
 			name := []rune(strings.Join(strings.Fields(s.Name), " "))
 			if sheetPart.MatchString(part) && len(name) > 0 {
-				sheets = append(sheets, sheet{part, string(name[:min(len(name), 100)])})
+				b.sheets = append(b.sheets, sheetRef{part, string(name[:min(len(name), 100)])})
 			}
 		}
 	}
 	// A sheet the workbook does not name is still read, under its file name.
 	for _, f := range z.File {
-		if sheetPart.MatchString(f.Name) && !slices.ContainsFunc(sheets, func(s sheet) bool { return s.part == f.Name }) {
-			sheets = append(sheets, sheet{f.Name, f.Name})
+		if sheetPart.MatchString(f.Name) && !slices.ContainsFunc(b.sheets, func(s sheetRef) bool { return s.part == f.Name }) {
+			b.sheets = append(b.sheets, sheetRef{f.Name, f.Name})
 		}
 	}
+	return b, nil
+}
 
-	var b strings.Builder
-	for _, s := range sheets {
-		if err := read(s.part, func(data []byte) error { return appendPart(&b, s.name, data, &c) }); err != nil {
+// workbookText is what people read and search in a spreadsheet, one line per
+// cell: "[甘特圖 B3] 2026/12/31". Sheets go by the name on their tab, in tab
+// order, and a value reads the way the sheet shows it: the file stores a date
+// as a day count and 2% as 0.02, and only the cell's format tells them apart.
+func workbookText(z *zip.Reader) (string, error) {
+	b, err := openBook(z)
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	for _, s := range b.sheets {
+		if err := b.read(s.part, func(data []byte) error {
+			return b.cells.each(data, func(c rawCell) error { return appendText(&out, s.name, c.ref, c.text) }, nil)
+		}); err != nil {
 			return "", err
 		}
 	}
-	return b.String(), nil
+	return out.String(), nil
+}
+
+// textLine is the start of a line workbookText wrote.
+var textLine = regexp.MustCompile(`^\[(.+?) ([A-Z]{1,3}[1-9][0-9]*)\] `)
+
+// cellOf finds the cell whose line of workbookText holds line number n; a
+// cell's own line breaks make it several lines.
+func cellOf(text string, n int) (sheet, cell string) {
+	lines := strings.SplitN(text, "\n", n+2)
+	for i := min(n, len(lines)-1); i >= 0; i-- {
+		if m := textLine.FindStringSubmatch(lines[i]); m != nil {
+			return m[1], m[2]
+		}
+	}
+	return "", ""
 }
 
 func readPart(f *zip.File, budget *int64) ([]byte, error) {
@@ -118,6 +155,105 @@ type cells struct {
 	pool     []string
 	formats  []format // by style number
 	date1904 bool
+}
+
+// rawCell is a cell as the file has it, with the text the sheet shows in it.
+type rawCell struct {
+	row, col          int // the first row is 1, the first column 0
+	ref               string
+	kind, style, text string
+}
+
+// each reads a sheet. Every cell goes to cell, and what stands around the
+// cells to other, when that is given.
+func (c *cells) each(data []byte, cell func(rawCell) error, other func(xml.StartElement)) error {
+	row, col := 0, -1
+	d := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		e, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if e.Name.Local == "row" {
+			row, col = row+1, -1
+			if n, err := strconv.Atoi(attrOf(e, "r")); err == nil {
+				row = n
+			}
+		}
+		if e.Name.Local != "c" {
+			if other != nil {
+				other(e)
+			}
+			continue
+		}
+		var in struct {
+			Value  *string  `xml:"v"`
+			Inline []string `xml:"is>t"`
+			Runs   []string `xml:"is>r>t"`
+		}
+		if err := d.DecodeElement(&in, &e); err != nil {
+			return err
+		}
+		// Files may leave out where a cell is; it then follows the one before it.
+		r := rawCell{row: max(row, 1), col: col + 1, ref: attrOf(e, "r"), kind: attrOf(e, "t"), style: attrOf(e, "s")}
+		if at, across, ok := cellAt(r.ref); ok {
+			r.row, r.col = at, across
+		} else if r.ref == "" {
+			r.ref = cellName(r.row, r.col)
+		}
+		row, col = r.row, r.col
+		if in.Value != nil {
+			r.text, err = c.text(r.kind, r.style, *in.Value)
+		} else {
+			r.text = strings.Join(append(in.Inline, in.Runs...), "")
+		}
+		if err == nil {
+			err = cell(r)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func attrOf(e xml.StartElement, name string) string {
+	for _, a := range e.Attr {
+		if a.Name.Local == name {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+const (
+	maxRow = 1 << 20 // what a sheet can hold
+	maxCol = 1 << 14
+)
+
+// cellAt reads "BC12" as row 12, column 54.
+func cellAt(ref string) (row, col int, ok bool) {
+	i := 0
+	for ; i < len(ref) && 'A' <= ref[i] && ref[i] <= 'Z' && col <= maxCol; i++ {
+		col = col*26 + int(ref[i]-'A') + 1
+	}
+	row, err := strconv.Atoi(ref[i:])
+	return row, col - 1, err == nil && 0 < col && col <= maxCol && 0 < row && row <= maxRow
+}
+
+// cellName is the reverse of cellAt.
+func cellName(row, col int) string {
+	name := strconv.Itoa(row)
+	for col++; col > 0; col = (col - 1) / 26 {
+		name = string(rune('A'+(col-1)%26)) + name
+	}
+	return name
 }
 
 // text is what the sheet shows for a stored value; kind is the cell's type.

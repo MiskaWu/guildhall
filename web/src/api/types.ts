@@ -11,6 +11,7 @@ export type Sharing = S['Sharing']
 export type Result = S['Result']
 export type Version = S['Version']
 export type Page = S['Page']
+export type Workbook = S['Workbook']
 export type Problem = S['Problem']
 export type DiscordLink = S['DiscordLink']
 export type SearchResult = operations['search']['responses'][200]['content']['application/json']
@@ -32,6 +33,8 @@ export interface Api {
   search(query: SearchParams, signal?: AbortSignal): Promise<SearchResult>
   /** version 為 null 時開最新版。 */
   page(id: string, version: number | null, signal?: AbortSignal): Promise<Page>
+  /** 試算表的表格。不是試算表、或讀不出表格是 404。 */
+  sheets(id: string, n: number, signal?: AbortSignal): Promise<Workbook>
   rawUrl(id: string, n: number): string
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
   /** 收錄一個 Google 文件的連結。連結本身收不了時，ApiError.code 是契約的 LinkReason。 */

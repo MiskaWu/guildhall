@@ -1,0 +1,46 @@
+import {crc32} from 'node:zlib'
+
+/** 最小的 zip（不壓縮）：真伺服器的測試要一份真的 .xlsx，資料全是合成的，不放二進位檔進版控。 */
+function zip(files: Record<string, string>): Buffer {
+  const parts: Buffer[] = []
+  const index: Buffer[] = []
+  let at = 0
+  for (const [name, text] of Object.entries(files)) {
+    const data = Buffer.from(text)
+    const common = Buffer.alloc(26) // 版本、旗標、方法、時間都是 0
+    common.writeUInt16LE(20, 0)
+    common.writeUInt32LE(crc32(data), 10)
+    common.writeUInt32LE(data.length, 14)
+    common.writeUInt32LE(data.length, 18)
+    common.writeUInt16LE(name.length, 22)
+    const local = Buffer.concat([Buffer.from('PK\x03\x04', 'latin1'), common, Buffer.from(name), data])
+    const tail = Buffer.alloc(14)
+    tail.writeUInt32LE(at, 10)
+    index.push(Buffer.concat([Buffer.from('PK\x01\x02\x14\x00', 'latin1'), common, tail, Buffer.from(name)]))
+    parts.push(local)
+    at += local.length
+  }
+  const central = Buffer.concat(index)
+  const end = Buffer.alloc(22)
+  end.write('PK\x05\x06', 'latin1')
+  end.writeUInt16LE(index.length, 8)
+  end.writeUInt16LE(index.length, 10)
+  end.writeUInt32LE(central.length, 12)
+  end.writeUInt32LE(at, 16)
+  return Buffer.concat([...parts, central, end])
+}
+
+const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const text = (ref: string, value: string, style = 0) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t>${value}</t></is></c>`
+
+/** 兩張工作表；「排程」有標題列、底色，字在 B40。 */
+export function workbook(marker: string): Buffer {
+  return zip({
+    'xl/workbook.xml': `<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="說明" sheetId="1" r:id="r1"/><sheet name="排程" sheetId="2" r:id="r2"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="r2" Type="${rel}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="r3" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+    'xl/styles.xml': `<styleSheet xmlns="${ns}"><fonts><font/><font><b/></font></fonts><fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF93C47D"/></patternFill></fill></fills><cellXfs><xf fontId="0" fillId="0"/><xf fontId="1" fillId="0"/><xf fontId="0" fillId="2"/></cellXfs></styleSheet>`,
+    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${ns}"><sheetData><row r="1">${text('A1', '這是自動測試產生的試算表')}</row></sheetData></worksheet>`,
+    'xl/worksheets/sheet2.xml': `<worksheet xmlns="${ns}"><sheetData><row r="1">${text('A1', '項目', 1)}${text('B1', '內容', 1)}${text('C1', '狀態', 1)}</row><row r="40">${text('A40', '40')}${text('B40', marker)}${text('C40', '完成', 2)}</row></sheetData></worksheet>`,
+  })
+}

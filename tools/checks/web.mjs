@@ -86,7 +86,7 @@ console.log('web fake-build refused: ok')
 
 // 反向檢查二：正式 build 的成品裡不能有假資料（它帶著管理者身分）。
 // 掃成品裡的假資料字串；掃描器本身也要驗：丟一份含這些字串的檔案給它，它必須抓得到。
-const fakeMarkers = ['example.invalid', 'HERO_07', '缺號示範', '企劃甲', '升星規格 v1']
+const fakeMarkers = ['example.invalid', 'HERO_07', '缺號示範', '企劃甲', '升星規格 v1', '春季改版排程']
 function scanFor(dir) {
   const hits = []
   const walk = (d) => {

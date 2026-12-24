@@ -21,6 +21,7 @@ const (
 	opSearch  op = "search"
 	opOpen    op = "open"
 	opRaw     op = "raw"
+	opSheets  op = "sheets"
 	opAccess  op = "access"
 	opCapture op = "capture"
 	opCorrect op = "correct"
@@ -46,13 +47,13 @@ type errorRule struct {
 }
 
 var (
-	readOps  = []op{opSearch, opOpen, opRaw}
+	readOps  = []op{opSearch, opOpen, opRaw, opSheets}
 	writeOps = []op{opAccess, opCapture, opCorrect, opLink}
 )
 
 func all(status int) map[op]int { return byKind(status, status) }
 
-// byKind 讀取類操作（搜尋、開啟、下載）一個狀態碼，寫入類操作（撤下、上傳、改分享者）另一個。
+// byKind 讀取類操作（搜尋、開啟、下載、看表格）一個狀態碼，寫入類操作（撤下、上傳、改分享者）另一個。
 func byKind(read, write int) map[op]int {
 	m := map[op]int{}
 	for _, o := range readOps {

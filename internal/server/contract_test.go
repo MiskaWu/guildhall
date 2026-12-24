@@ -18,6 +18,7 @@ import (
 	"github.com/getkin/kin-openapi/routers"
 	"github.com/getkin/kin-openapi/routers/legacy"
 
+	"guildhall/internal/gdocs/gdocstest"
 	"guildhall/internal/knowledge"
 	"guildhall/internal/store"
 )
@@ -250,7 +251,18 @@ func TestContractConformance(t *testing.T) {
 	f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1")
 	f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/2/raw")
 
+	table := gdocstest.Zip(t, time.Now(), "xl/worksheets/sheet1.xml", `<worksheet><sheetViews><sheetView><pane ySplit="1" state="frozen"/></sheetView></sheetViews><row><c t="inlineStr" s="1"><is><t>排程</t></is></c><c s="1"/></row><mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>`,
+		"xl/styles.xml", `<styleSheet><fonts><font><b/><color rgb="FF990000"/></font></fonts><fills><fill><patternFill patternType="solid"><fgColor rgb="FFB6D7A8"/></patternFill></fill></fills><cellXfs><xf/><xf fontId="0" fillId="0"><alignment horizontal="center"/></xf></cellXfs></styleSheet>`)
+	_, body = f.upload(t, alice, validFields("planning"), "排程.xlsx", string(table))
+	var sheet struct{ Doc string }
+	decode(t, body, &sheet)
+	if resp, body := f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/sheets"); resp.StatusCode != 200 || !strings.Contains(body, `"fill":"#b6d7a8"`) {
+		t.Fatalf("看表格 %d %s", resp.StatusCode, body)
+	}
+	f.get(t, alice, "GET", "/api/search?q=%E6%8E%92%E7%A8%8B") // 命中在儲存格裡
+
 	negative(func() {
+		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/sheets")                                                   // 404 不是試算表
 		f.get(t, alice, "GET", "/api/search?from=2026-13-40")                                                               // 400
 		f.get(t, bob, "GET", "/api/docs/"+rec.Doc)                                                                          // 404 看不到
 		f.get(t, bob, "GET", "/api/docs/"+rec.Doc+"/versions/1")                                                            // 404
@@ -279,6 +291,7 @@ func TestContractConformance(t *testing.T) {
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc)
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1")
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/raw")
+		f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/sheets")
 		f.lib.failWith(nil)
 	})
 	// 工作階段的身分資料到期、身分提供者又連不上 → /api/me 503 + Retry-After（工作階段保留，不是 401）。

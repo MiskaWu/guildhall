@@ -1,0 +1,86 @@
+import {columnName, type Cell, type Sheet, type Style, type Workbook} from '../core/sheet.ts'
+
+// 假資料的試算表：一份合成的排程，畫面上會遇到的樣子都有（甘特圖、合併、凍結、很長的字、很多列、空的工作表）。
+
+type Look = Style & {t?: string}
+const looks: Style[] = [{}]
+const cellOf = (c: number, {t, ...style}: Look): Cell => {
+  const key = JSON.stringify(style)
+  let s = looks.findIndex((l) => JSON.stringify(l) === key)
+  if (s < 0) s = looks.push(style) - 1
+  return {c, ...(t ? {t} : {}), ...(s ? {s} : {})}
+}
+const text = (t: string, more: Style = {}): Look => ({t, ...more})
+const head = (t: string) => text(t, {bold: true, fill: '#d9d9d9'})
+
+function sheet(name: string, widths: number[], rows: (Look | string | undefined)[][], more: Partial<Sheet> = {}): Sheet {
+  const cells = rows.map((r, i) => ({n: i + 1, cells: r.flatMap((l, c) => (l === undefined || l === '' ? [] : [cellOf(c, typeof l === 'string' ? {t: l} : l)]))}))
+  return {name, frozenRows: 0, frozenCols: 0, widths, rows: cells.filter((r) => r.cells.length), merges: [], cut: false, ...more}
+}
+
+const weeks = 24
+const day = (n: number) => new Date(Date.UTC(2027, 0, 4 + n))
+const date = (n: number) => `${day(n).getUTCFullYear()}/${day(n).getUTCMonth() + 1}/${day(n).getUTCDate()}`
+const colors: Record<string, [string, string]> = {劇情: ['#fce5cd', '#f6b26b'], 美術: ['#d9ead3', '#93c47d'], 程式: ['#cfe2f3', '#6fa8dc'], 音效: ['#d9d2e9', '#b4a7d6']}
+const states: Record<string, string> = {完成: '#b6d7a8', 進行中: '#ffe599', 卡住: '#ea9999'}
+const tasks: [group: string, name: string, who: string, state: string, from: number, weeks: number, note?: string][] = [
+  ['劇情', '第一章劇本', '小安', '完成', 0, 2],
+  ['劇情', '第二章劇本', '小安', '進行中', 2, 3, '結局分支要等企劃確認'],
+  ['劇情', '旁白校對', '阿哲', '未開始', 8, 1],
+  ['美術', '主角立繪', '米娜', '完成', 0, 3],
+  ['美術', '場景：港口', '米娜', '進行中', 2, 4, '白天和晚上各一張。晚上的燈光要配合燈塔機關的節奏，先出草圖給程式確認光源位置，再上色；如果來不及，晚上那張可以延到第三章之後補。'],
+  ['美術', '介面圖示', '大熊', '進行中', 1, 5, '共 48 個，已完成 20 個'],
+  ['程式', '存檔重做', '阿凱', '完成', 0, 2],
+  ['程式', '燈塔機關', '小雷', '卡住', 4, 3, '等美術給機關的尺寸'],
+  ['音效', '港口環境音', '小路', '進行中', 3, 2],
+  ['音效', '配音錄製', '小路', '未開始', 6, 2, '錄音室只有 2/15 那一週有空'],
+]
+
+const plan = sheet(
+  '甘特圖',
+  [72, 150, 64, 72, 88, 88, 210, ...Array<number>(weeks).fill(50)],
+  [
+    [text('春季改版排程（示範），週一開會前更新', {bold: true})],
+    [...['分類', '項目', '負責', '狀態', '開始', '結束', '說明'].map(head), ...Array.from({length: weeks}, (_, i) => head(date(i * 7).slice(5)))],
+    ...tasks.map(([group, name, who, state, from, length, note], i): (Look | string | undefined)[] => [
+      tasks[i - 1]?.[0] === group ? undefined : text(group, {bold: true, fill: colors[group]![0]}),
+      name,
+      who,
+      states[state] ? text(state, {fill: states[state]}) : state,
+      text(date(from * 7), {align: 'right'}),
+      text(date((from + length - 1) * 7 + 4), {align: 'right'}),
+      note,
+      ...Array.from({length: weeks}, (_, w) => (w >= from && w < from + length ? {fill: colors[group]![1]} : undefined)),
+    ]),
+  ],
+  {
+    frozenRows: 2,
+    merges: Object.keys(colors).map((group) => ({row: 3 + tasks.findIndex((t) => t[0] === group), col: 0, rows: tasks.filter((t) => t[0] === group).length, cols: 1})),
+  },
+)
+
+const content = sheet('內容規劃', [110, 120, 300, 220, 300], [
+  ['章節', '地點', '玩法', '獎勵', '備註'].map(head),
+  ['第一章', '漁村、港口', '認識操作：走路、對話、撿東西', '提燈', text('不放戰鬥，先讓玩家記得每個角色的名字', {color: '#1b417b'})],
+  ['第二章', '港口（夜）', '用提燈照出看不見的腳印，追到倉庫', text('倉庫鑰匙', {fill: '#fff2cc'}), '腳印的亮度要在暗的螢幕上也看得到'],
+  ['第三章', '燈塔', '轉動鏡子，把光送到指定的窗戶', '燈塔的門', text('機關尺寸未定', {fill: '#1b417b', color: '#ffffff', strike: true})],
+])
+
+const log = sheet('每日紀錄', [100, 90, 90, 90], [
+  ['日期', '人數', '時數', '備註'].map(head),
+  ...Array.from({length: 1500}, (_, i) => [date(i), text(String(1000 + ((i * 37) % 900)), {align: 'right'}), text(`${(i * 7) % 10}.5`, {align: 'right'}), i === 1400 ? '伺服器維護' : ''] as (Look | string)[]),
+])
+
+export const scheduleBook: Workbook = {
+  sheets: [plan, content, log, sheet('空的', [], [])],
+  styles: looks,
+  pictures: 1,
+  charts: 0,
+  filters: 1,
+  rules: 0,
+}
+export const scheduleV1Book: Workbook = {...scheduleBook, sheets: [content], pictures: 0, filters: 0}
+
+/** 和伺服器一樣，每格一行：「[甘特圖 B3] 第一章劇本」。 */
+export const textOf = (book: Workbook): string =>
+  book.sheets.flatMap((s) => s.rows.flatMap((r) => r.cells.flatMap((c) => (c.t ? [`[${s.name} ${columnName(c.c)}${r.n}] ${c.t}\n`] : [])))).join('')

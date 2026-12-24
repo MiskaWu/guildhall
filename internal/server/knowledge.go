@@ -25,6 +25,7 @@ func (s *Server) registerKnowledge() {
 	s.knowledge("GET /api/docs/{id}", opOpen, s.openLatest)
 	s.knowledge("GET /api/docs/{id}/versions/{n}", opOpen, s.openVersion)
 	s.knowledge("GET /api/docs/{id}/versions/{n}/raw", opRaw, s.downloadRaw)
+	s.knowledge("GET /api/docs/{id}/versions/{n}/sheets", opSheets, s.openSheets)
 	s.knowledge("PUT /api/docs/{id}/access", opAccess, s.setAccess)
 	s.knowledge("PUT /api/docs/{id}/sharings/{sharing}/shared-by", opCorrect, s.setSharedBy)
 	s.knowledge("POST /api/captures", opCapture, s.capture)
@@ -90,6 +91,8 @@ type matchJSON struct {
 	Title   string      `json:"title"`
 	Author  string      `json:"author"`
 	Snippet string      `json:"snippet"`
+	Sheet   string      `json:"sheet"`
+	Cell    string      `json:"cell"`
 }
 
 type resultJSON struct {
@@ -167,7 +170,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, v knowledge.View
 		rj := resultJSON{Doc: d.Doc, Latest: d.Latest, Matches: make([]matchJSON, 0, len(d.Matches)),
 			statusJSON: statusJSON{d.Missing, d.Restored, checkedJSON(d.Checked)}}
 		for _, m := range d.Matches {
-			rj.Matches = append(rj.Matches, matchJSON{s.toSharing(m.Sharing), m.Title, m.Author, m.Snippet})
+			rj.Matches = append(rj.Matches, matchJSON{s.toSharing(m.Sharing), m.Title, m.Author, m.Snippet, m.Sheet, m.Cell})
 		}
 		out.Results = append(out.Results, rj)
 	}
@@ -238,6 +241,28 @@ func (s *Server) downloadRaw(w http.ResponseWriter, r *http.Request, v knowledge
 	h.Set("Content-Length", strconv.Itoa(len(raw)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
+	return nil
+}
+
+// openSheets 從留下的原檔讀出表格。看不看得到，和下載原檔是同一個判斷（lib.Raw）。
+// 不是試算表、或讀不出表格的，對外和「不存在」一樣是 404；看得到的人仍然讀得到這一版的文字。
+func (s *Server) openSheets(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	n, err := versionParam(r)
+	if err != nil {
+		return err
+	}
+	ver, raw, err := s.lib.Raw(r.Context(), v, r.PathValue("id"), n)
+	if err != nil {
+		return err
+	}
+	book, err := knowledge.Table(ver.Name, raw)
+	if err != nil {
+		if !errors.Is(err, knowledge.ErrUnsupported) {
+			s.logger.Warn("讀不出表格", "doc", r.PathValue("id"), "version", n, "err", err)
+		}
+		return knowledge.ErrNotFound
+	}
+	writeJSON(w, http.StatusOK, book)
 	return nil
 }
 

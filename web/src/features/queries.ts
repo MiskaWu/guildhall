@@ -74,3 +74,10 @@ export const usePage = (id: string, version: number | null, enabled = true) => {
     enabled: enabled && isDocId(id),
   })
 }
+
+/** 一版試算表的表格。同一版的內容不會變，看過就不必再問；看不看得到由 usePage 每次確認。 */
+export const useSheets = (id: string, version: number, enabled: boolean) => {
+  const api = useApi()
+  const {subject} = useSession()
+  return useQuery({queryKey: contentKey(subject, 'sheets', id, version), queryFn: ({signal}) => api.sheets(id, version, signal), enabled, staleTime: Infinity})
+}

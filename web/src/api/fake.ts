@@ -1,6 +1,7 @@
 import {searchToParams, withDefaults, type SearchQuery} from '../core/search.ts'
 import {problemError} from './client.ts'
-import type {Api, CaptureInput, DiscordLink, Group, LinkInput, Page, Result, SearchResult, Sharing, Version} from './types.ts'
+import {scheduleBook, scheduleV1Book, textOf} from './fakeSheets.ts'
+import type {Api, CaptureInput, DiscordLink, Group, LinkInput, Page, Result, SearchResult, Sharing, Version, Workbook} from './types.ts'
 
 // 假資料只放「固定的回應」：給什麼請求，就回事先寫好的那一份，沒有任何搜尋、過濾、去重或權限規則。
 // 規則由後端負責，會在整合時用 Playwright 對真後端驗；這裡只讓畫面有東西可看、可測。
@@ -29,6 +30,14 @@ const gapSharing3: Sharing = {id: sid('6'), group: planning, source: 'discord', 
 const gapV1: Version = {n: 1, digest: digest('f'), title: '缺號示範', author: '企劃丁', name: 'gap.md', text: '# 缺號 v1\n\n缺號示範的第一版。\n', captured: '2026-12-09T03:00:00Z'}
 const gapV3: Version = {n: 3, digest: digest('g'), title: '缺號示範', author: '企劃丁', name: 'gap.md', text: '# 缺號 v3\n\n缺號示範的第三版。\n', captured: '2026-12-13T03:00:00Z'}
 
+// 試算表：第 1 版只有一張工作表，第 2 版加了甘特圖等三張。平衡數值表（balance）則是讀不出表格的例子。
+const scheduleSharing1: Sharing = {id: sid('7'), group: planning, source: 'drive', channel: '排程', sharedBy: '米娜', sharedOn: '2026-12-10', url: 'https://example.invalid/sheets/schedule', version: 1, recordedBy: {subject: 'u-米娜', name: '米娜'}, recorded: '2026-12-10T03:00:00Z'}
+const scheduleSharing2: Sharing = {id: sid('8'), group: planning, source: 'discord', channel: '排程', sharedBy: '小安', sharedOn: '2026-12-18', url: 'https://example.invalid/sheets/schedule', version: 2, recordedBy: {subject: 'demo', name: '示範使用者'}, recorded: '2026-12-18T03:00:00Z'}
+const scheduleV1: Version = {n: 1, digest: digest('8'), title: '春季改版排程', author: '', name: 'schedule.xlsx', text: textOf(scheduleV1Book), captured: '2026-12-10T03:00:00Z'}
+const scheduleV2: Version = {n: 2, digest: digest('9'), title: '春季改版排程', author: '', name: 'schedule.xlsx', text: textOf(scheduleBook), captured: '2026-12-18T03:00:00Z'}
+const schedulePage = (version: Version): Page => ({doc: 'schedule', version, versions: [1, 2], sharings: [scheduleSharing2, scheduleSharing1], missing: false, restored: false, checked: '2026-12-18T03:00:00Z'})
+const books: Record<string, Workbook> = {'schedule@1': scheduleV1Book, 'schedule@2': scheduleBook}
+
 const newV1: Version = {n: 1, digest: digest('e'), title: '新收錄的文件', author: '', name: 'new.md', text: '# 新收錄的文件\n', captured: '2026-12-18T01:00:00Z'}
 
 const ok = {missing: false, restored: false}
@@ -40,6 +49,9 @@ const pages: Record<string, Page> = {
   'balance@latest': {doc: 'balance', version: balanceV1, versions: [1], sharings: [balanceSharing], missing: true, restored: false, checked: '2026-12-08T00:00:00Z'},
   'legacy@latest': {doc: 'legacy', version: legacyV1, versions: [1], sharings: [legacySharing], missing: false, restored: true, checked: null},
   'gap@latest': {doc: 'gap', version: gapV3, versions: [1, 3], sharings: [gapSharing1, gapSharing3], ...ok, checked: '2026-12-13T03:00:00Z'},
+  'schedule@latest': schedulePage(scheduleV2),
+  'schedule@2': schedulePage(scheduleV2),
+  'schedule@1': schedulePage(scheduleV1),
   'doc-100@latest': {doc: 'doc-100', version: newV1, versions: [1], sharings: [], ...ok, checked: '2026-12-18T01:00:00Z'},
 }
 pages['balance@1'] = pages['balance@latest']!
@@ -48,17 +60,26 @@ pages['gap@3'] = pages['gap@latest']!
 pages['gap@1'] = {...pages['gap@latest']!, version: gapV1}
 pages['doc-100@1'] = pages['doc-100@latest']!
 
-const heroMatch = (sharing: Sharing, v: Version) => ({sharing, title: v.title, author: v.author, snippet: v.text.replace(/^#.*\n+/, '').trim()})
+const heroMatch = (sharing: Sharing, v: Version) => ({sharing, title: v.title, author: v.author, snippet: v.text.replace(/^#.*\n+/, '').trim(), sheet: '', cell: ''})
 const heroResult = (...matches: ReturnType<typeof heroMatch>[]): Result => ({doc: 'hero', latest: 2, ...ok, checked: '2026-12-03T01:20:00Z', matches})
 const balanceResult: Result = {doc: 'balance', latest: 1, missing: true, restored: false, checked: '2026-12-08T00:00:00Z', matches: [heroMatch(balanceSharing, balanceV1)]}
 const legacyResult: Result = {doc: 'legacy', latest: 1, missing: false, restored: true, checked: null, matches: [heroMatch(legacySharing, legacyV1)]}
 
 const gapResult: Result = {doc: 'gap', latest: 3, ...ok, checked: '2026-12-13T03:00:00Z', matches: [heroMatch(gapSharing3, gapV3), heroMatch(gapSharing1, gapV1)]}
 
+const scheduleResult: Result = {
+  doc: 'schedule',
+  latest: 2,
+  ...ok,
+  checked: '2026-12-18T03:00:00Z',
+  matches: [{sharing: scheduleSharing2, title: scheduleV2.title, author: '', snippet: '[甘特圖 B12] 配音錄製 [甘特圖 C12] 小路', sheet: '甘特圖', cell: 'B12'}],
+}
+
 const key = (q: Partial<SearchQuery>) => searchToParams(withDefaults(q)).toString()
 const searches = new Map<string, SearchResult>([
   [key({}), {results: [balanceResult, heroResult(heroMatch(xiaofang, heroV2), heroMatch(xiaoming, heroV1)), legacyResult], truncated: false}],
   [key({q: '升星'}), {results: [heroResult(heroMatch(xiaofang, heroV2), heroMatch(xiaoming, heroV1))], truncated: false}],
+  [key({q: '配音'}), {results: [scheduleResult], truncated: false}],
   [key({q: '缺號'}), {results: [gapResult], truncated: false}],
   [key({q: '8 枚'}), {results: [heroResult(heroMatch(xiaoming, heroV1))], truncated: false}],
   [key({q: '12 枚'}), {results: [heroResult(heroMatch(xiaofang, heroV2))], truncated: false}],
@@ -104,6 +125,12 @@ export function createFakeApi(delayMs = 120): FakeApi {
       const page = pages[`${id}@${version ?? 'latest'}`]
       if (!page) throw problemError(404)
       return page
+    },
+    async sheets(id, n, signal) {
+      await wait(delayMs, signal)
+      const book = books[`${id}@${n}`]
+      if (!book) throw problemError(404)
+      return book
     },
     rawUrl: (id, n) => `data:text/plain;charset=utf-8,${encodeURIComponent(`${id} v${n}`)}`,
     async capture(input, signal) {

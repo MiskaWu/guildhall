@@ -281,6 +281,9 @@ type Match struct {
 	// occurrence of the first term (in query order) found in the text, or at
 	// the start when no term occurs in the text.
 	Snippet string
+	// Sheet and Cell ("甘特圖", "B3") say where in a spreadsheet that first
+	// occurrence is. Both are empty for other files and when there is none.
+	Sheet, Cell string
 }
 
 // Page is what a viewer gets when opening a document.

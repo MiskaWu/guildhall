@@ -324,9 +324,9 @@ describe('文件頁', () => {
     expect(screen.queryByText(/定位：/)).toBeNull()
   })
 
-  it('Office 檔提供下載原檔；來源失效單獨標出，其他狀態不出現', async () => {
+  it('讀不出表格的試算表退回一格一行的文字，也能下載原檔；來源失效單獨標出，其他狀態不出現', async () => {
     renderAt('/docs/balance?v=1')
-    expect(await screen.findByText(/還不能預覽/)).toBeTruthy()
+    expect(await screen.findByText(/一格一行/)).toBeTruthy()
     expect(screen.getAllByRole('link', {name: '下載原檔'}).length).toBeGreaterThan(0)
     const notes = screen.getByLabelText('文件狀態')
     expect(within(notes).getByText('來源失效')).toBeTruthy()
@@ -379,6 +379,137 @@ describe('文件頁', () => {
     expect(screen.queryByRole('button', {name: /申請/})).toBeNull()
     expect(screen.queryByRole('link', {name: /申請/})).toBeNull()
   })
+})
+
+describe('試算表', () => {
+  const grid = () => screen.findByRole('grid')
+  const cell = (row: number, col: number) => document.querySelector<HTMLElement>(`[data-row="${row}"][data-col="${col}"]`)!
+  const row = () => screen.getByRole('complementary', {name: '整列內容'})
+  const findBox = () => screen.getByLabelText<HTMLInputElement>('在這份表裡找')
+  const result = () => findBox().parentElement!.querySelector('output')?.textContent
+
+  it('打開就是表格：工作表分頁、格子的底色、少了什麼；不列整份文字', async () => {
+    renderAt('/docs/schedule')
+    expect((await grid()).getAttribute('aria-label')).toBe('工作表 甘特圖')
+    expect(within(screen.getByRole('group', {name: '工作表'})).getAllByRole('button').map((b) => b.textContent)).toEqual(['甘特圖', '內容規劃', '每日紀錄', '空的'])
+    expect(cell(3, 1).textContent).toBe('第一章劇本')
+    expect(cell(3, 3).style.getPropertyValue('--fill')).toBe('#b6d7a8')
+    expect(screen.getByText('未顯示 1 張圖片、1 張表的篩選，下載原檔可以看到。')).toBeTruthy()
+    expect(screen.getByText('小安 在 Discord #排程 分享，2026-12-18')).toBeTruthy()
+    expect(screen.queryByText(/一格一行/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name: '空的'}))
+    expect(screen.getByText('這張工作表是空的。')).toBeTruthy()
+  })
+
+  it('點一格：旁邊列出整列，包括往下合併的分類；那一格的連結打開就停在同一格', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText}, configurable: true})
+    renderAt('/docs/schedule')
+    await grid()
+    expect(screen.queryByRole('complementary')).toBeNull()
+    fireEvent.click(cell(5, 2))
+    expect(within(row()).getByRole('heading').textContent).toBe('旁白校對C5')
+    expect(row().textContent).toContain('分類劇情')
+    expect(row().textContent).toContain('負責阿哲')
+    expect(row().textContent).toContain('有底色：3/1')
+    fireEvent.click(within(row()).getByRole('button', {name: '複製這一格的連結'}))
+    await screen.findByText('已複製')
+    const link = new URL(writeText.mock.calls[0]![0])
+    expect(Object.fromEntries(link.searchParams)).toEqual({v: '2', sheet: '甘特圖', cell: 'C5'})
+    cleanup()
+    renderAt(link.pathname + link.search)
+    await grid()
+    expect(within(row()).getByRole('heading').textContent).toBe('旁白校對C5')
+    fireEvent.keyDown(within(row()).getByRole('button', {name: '關閉'}), {key: 'Escape'})
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('從搜尋結果點進來，停在找到的那一格', async () => {
+    renderAt('/search?q=配音')
+    const link = await screen.findByRole('link', {name: '春季改版排程'})
+    expect(Object.fromEntries(new URL(link.getAttribute('href')!, 'http://x').searchParams)).toEqual({v: '2', sheet: '甘特圖', cell: 'B12'})
+    fireEvent.click(link)
+    await grid()
+    expect(within(row()).getByRole('heading').textContent).toBe('配音錄製B12')
+  })
+
+  it('連結指的格子這一版沒有：說一聲，照樣看得到表格', async () => {
+    renderAt('/docs/schedule?v=1&sheet=甘特圖&cell=B12')
+    expect((await grid()).getAttribute('aria-label')).toBe('工作表 內容規劃')
+    expect(screen.getByText('連結指的是工作表「甘特圖」的 B12，這一版的表格裡沒有這一格。')).toBeTruthy()
+    expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('在表裡找：先停在這張工作表，下一個會換到別張，分頁上有各有幾個', async () => {
+    renderAt('/docs/schedule')
+    await grid()
+    fireEvent.change(findBox(), {target: {value: '燈塔'}})
+    const tabs = () => within(screen.getByRole('group', {name: '工作表'})).getAllByRole('button').map((b) => (b.getAttribute('aria-pressed') === 'true' ? '*' : '') + b.textContent)
+    expect(tabs()).toEqual(['*甘特圖2', '內容規劃2', '每日紀錄', '空的'])
+    expect(result()).toBe('1/4')
+    fireEvent.click(screen.getByRole('button', {name: '下一個'}))
+    fireEvent.keyDown(findBox(), {key: 'Enter'})
+    expect(tabs()[1]).toBe('*內容規劃2')
+    expect(result()).toBe('3/4')
+    expect([...document.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['燈塔', '燈塔'])
+    fireEvent.change(findBox(), {target: {value: '找不到的字'}})
+    expect(result()).toBe('沒有')
+  })
+
+  it('組字中的字不拿去找，選好字才找', async () => {
+    renderAt('/docs/schedule')
+    await grid()
+    fireEvent.input(findBox(), {target: {value: 'ㄉㄥ'}, isComposing: true})
+    expect(findBox().value).toBe('ㄉㄥ')
+    expect(result()).toBeUndefined()
+    fireEvent.input(findBox(), {target: {value: '燈塔'}, isComposing: true})
+    fireEvent.compositionEnd(findBox())
+    expect(result()).toBe('1/4')
+  })
+
+  it('分享紀錄收在按鈕後面；點格子就讓位給整列內容；Escape 收起來，焦點回到按鈕', async () => {
+    renderAt('/docs/schedule')
+    await grid()
+    const open = screen.getByRole('button', {name: '分享紀錄 2'})
+    fireEvent.click(open)
+    const panel = screen.getByRole('complementary', {name: '文件的分享紀錄'})
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(panel).getByText('收錄副本')).toBeTruthy()
+    expect(within(panel).getByRole('link', {name: '上傳新版'})).toBeTruthy()
+    fireEvent.keyDown(panel, {key: 'Escape'})
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(document.activeElement).toBe(open)
+    fireEvent.click(open)
+    fireEvent.click(cell(3, 1))
+    expect(screen.getAllByRole('complementary')).toHaveLength(1)
+    expect(within(row()).getByRole('heading').textContent).toBe('第一章劇本B3')
+  })
+
+  it('換版本；舊版提醒有新版；兩版並排比的是文字，關掉回到表格', async () => {
+    const {router} = renderAt('/docs/schedule?v=1')
+    await grid()
+    expect(screen.getByText(/這不是最新版/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', {name: '分享紀錄 2'}))
+    fireEvent.click(screen.getByRole('button', {name: '兩版並排（比文字）'}))
+    await waitFor(() => expect(screen.getAllByText(/一格一行/)).toHaveLength(2))
+    expect(document.querySelectorAll('details[open]')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', {name: '兩版並排'}))
+    await grid()
+    fireEvent.click(screen.getByRole('link', {name: '看最新版'}))
+    await waitFor(() => expect(router.state.location.href).toBe('/docs/schedule?v=2'))
+    await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-label')).toBe('工作表 甘特圖'))
+  })
+
+  it('表格暫時讀不到：說明並可以重試，不會當成讀不出表格', async () => {
+    const api = createFakeApi(0)
+    const real = api.sheets
+    api.sheets = () => Promise.reject(new ApiError(503, 'unavailable', '暫時無法使用'))
+    renderAt('/docs/schedule', api)
+    expect((await screen.findByRole('alert', {}, {timeout: 8000})).textContent).toContain('暫時無法使用')
+    api.sheets = real
+    fireEvent.click(screen.getByRole('button', {name: '重試'}))
+    await grid()
+  }, 10_000)
 })
 
 describe('收錄頁', () => {

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -412,8 +413,9 @@ func filtered(s Sharing, q Query) bool {
 // however many sharings pin it: the cost of a search follows the versions it
 // reads, not the sharings that point at them.
 type versionHit struct {
-	ok      bool
-	snippet string
+	ok          bool
+	snippet     string
+	sheet, cell string
 }
 
 func hitOf(d Document, ver Version, terms []string) versionHit {
@@ -426,7 +428,16 @@ func hitOf(d Document, ver Version, terms []string) versionHit {
 			return versionHit{}
 		}
 	}
-	return versionHit{ok: true, snippet: snippet(ver.Text, terms)}
+	hit := versionHit{ok: true, snippet: snippet(ver.Text, terms)}
+	if strings.EqualFold(filepath.Ext(ver.Name), ".xlsx") {
+		for _, term := range terms {
+			if i := strings.Index(text, term); i >= 0 {
+				hit.sheet, hit.cell = cellOf(ver.Text, strings.Count(text[:i], "\n"))
+				break
+			}
+		}
+	}
+	return hit
 }
 
 // matchDoc applies every rule of Search to one candidate.
@@ -448,7 +459,7 @@ func matchDoc(d Document, v Viewer, q Query, terms []string) (Result, bool, erro
 			hits[s.Version] = hit
 		}
 		if hit.ok {
-			matches = append(matches, Match{Sharing: s, Title: ver.Title, Author: ver.Author, Snippet: hit.snippet})
+			matches = append(matches, Match{Sharing: s, Title: ver.Title, Author: ver.Author, Snippet: hit.snippet, Sheet: hit.sheet, Cell: hit.cell})
 		}
 	}
 	if len(matches) == 0 {

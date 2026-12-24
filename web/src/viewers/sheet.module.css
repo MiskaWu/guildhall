@@ -1,0 +1,71 @@
+/* 試算表：分頁與找字一列，下面左邊是表格、右邊是整列內容；窄的畫面整列內容移到下面。 */
+.viewer { --line: #d9dbdf; --heads: #f1f3f4; flex: 1; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; background: var(--color-surface); }
+@media (prefers-color-scheme: dark) { .viewer { --line: #3a3d45; --heads: #25272c; } }
+.tools { flex: none; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-block: 1px solid var(--color-border); }
+.tabs { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
+.tabs button { flex: none; font: inherit; background: none; color: var(--color-muted); min-height: var(--control-height); padding: 0 14px; border: solid transparent; border-width: 3px 0; cursor: pointer; }
+.tabs button[aria-pressed='true'] { color: var(--color-text); font-weight: 700; border-bottom-color: var(--color-primary); }
+.tabs button:focus-visible { box-shadow: inset var(--focus-ring); }
+.count { font: 600 12px var(--font-mono); background: var(--color-mark); color: var(--color-text); border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
+.find { flex: none; display: flex; align-items: center; gap: 6px; }
+.find input { width: 190px; min-width: 0; min-height: 40px; font: inherit; font-size: 16px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: inherit; }
+.find button { font: inherit; font-size: 14px; min-height: 40px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: inherit; white-space: nowrap; cursor: pointer; }
+.find button:disabled { opacity: .55; cursor: not-allowed; }
+.find output { font: 13px var(--font-mono); color: var(--color-muted); white-space: nowrap; }
+.main { flex: 1; min-height: 0; display: flex; }
+.empty { flex: 1; padding: 48px 20px; text-align: center; color: var(--color-muted); }
+.note { flex: none; padding: 6px 12px; border-top: 1px solid var(--color-border); color: var(--color-muted); font-size: 13px; }
+
+.grid { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; font-size: 13.5px; line-height: 1.35; }
+.grid:focus-visible { box-shadow: inset var(--focus-ring); }
+.canvas { position: relative; }
+/* 由下往上：一般的格子、固定欄的底、固定欄的格子、整個表頭。 */
+.head { position: sticky; top: 0; z-index: 1; background: var(--color-surface); border-bottom: 2px solid var(--color-muted); box-sizing: content-box; margin-bottom: -2px; }
+.body { position: relative; z-index: 0; }
+.head, .body { background-image: repeating-linear-gradient(to bottom, transparent 0 29px, var(--line) 29px 30px); }
+.head { background-position-y: 24px; background-repeat: no-repeat; }
+.band { position: sticky; left: 0; z-index: 1; height: 100%; background: linear-gradient(to right, var(--heads) 0 var(--numbers), transparent var(--numbers)), repeating-linear-gradient(to bottom, transparent 0 29px, var(--line) 29px 30px), var(--color-surface); border-right: 2px solid var(--color-muted); box-sizing: content-box; }
+.head .band { background: var(--color-surface); }
+.rule { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.row { position: absolute; left: 0; width: 100%; height: 30px; pointer-events: none; }
+.row > *, .stick > * { pointer-events: auto; }
+.stick { position: sticky; left: 0; z-index: 2; height: 100%; }
+.number, .letter { background: var(--heads); color: var(--color-muted); font: 12px var(--font-mono); display: flex; align-items: center; justify-content: center; border: solid var(--line); border-width: 0 1px 1px 0; }
+.number { position: absolute; left: 0; height: 30px; }
+.letters { position: absolute; inset: 0 0 auto; height: 24px; background: var(--heads); }
+.letters .stick { background: var(--heads); }
+.letter { position: absolute; top: 0; height: 24px; }
+.cell { position: absolute; top: 0; display: flex; align-items: center; cursor: cell; color: var(--ink, inherit); border: solid transparent; border-width: 0 1px 1px 0; }
+@media (prefers-color-scheme: dark) { .cell { color: var(--ink-dark, inherit); } }
+.cell > span { flex: none; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.solid { background: var(--fill, var(--color-surface)); border-color: var(--line); }
+@media (prefers-color-scheme: dark) { .pale { background: var(--color-surface); } }
+/* 字寫到旁邊的空格時，蓋掉底下的格線。 */
+.over > span { background: var(--color-surface); }
+.selected { box-shadow: inset 0 0 0 2px var(--color-primary); }
+.found { box-shadow: inset 0 0 0 3px #e8710a; }
+.grid mark, .panel mark { background: #ffe45c; color: #1b1c1f; }
+
+.panel { flex: 0 0 320px; min-width: 0; overflow: auto; padding: 14px 16px; border-left: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 12px; }
+.panelHead { display: flex; gap: var(--space-2); align-items: flex-start; }
+.panelHead h2 { flex: 1; min-width: 0; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+.panelHead small { display: block; font: 14px var(--font-mono); color: var(--color-muted); }
+.fields { margin: 0; display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 7px 14px; font-size: 14.5px; }
+.fields dt { color: var(--color-muted); overflow-wrap: anywhere; }
+.fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fields dd[data-now] { outline: 2px solid var(--color-primary); outline-offset: 3px; border-radius: 3px; }
+.chip { border-radius: 6px; padding: 2px 8px; display: inline-block; }
+.whole { overflow-wrap: anywhere; white-space: pre-wrap; }
+.bars { display: flex; gap: 2px; }
+.bars i { flex: 1; height: 14px; background: var(--color-surface-2); border-radius: 2px; }
+.caption { font-size: 13px; color: var(--color-muted); margin-top: 4px; }
+
+@container (max-width: 700px) {
+  .tools { flex-wrap: wrap; padding: 0 8px; gap: 0; }
+  .tabs { flex: 1 1 100%; }
+  .find { width: 100%; padding: 6px 0; }
+  .find input { flex: 1; width: auto; }
+  .main { flex-direction: column; }
+  .panel { flex: 0 1 auto; max-height: 58%; border-left: 0; border-top: 1px solid var(--color-border); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / .28); z-index: 1; }
+  .grid { min-height: 0; }
+}

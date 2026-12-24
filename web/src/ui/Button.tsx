@@ -1,7 +1,7 @@
-import type {ButtonHTMLAttributes, ReactNode} from 'react'
+import type {ComponentProps} from 'react'
 import styles from './components.module.css'
 
-type Props = ButtonHTMLAttributes<HTMLButtonElement> & {variant?: 'primary' | 'plain'; children: ReactNode}
+type Props = ComponentProps<'button'> & {variant?: 'primary' | 'plain'}
 
 export function Button({variant = 'plain', className, type = 'button', ...rest}: Props) {
   const cls = [styles.button, variant === 'primary' ? styles.primary : '', className ?? ''].filter(Boolean).join(' ')
