@@ -30,7 +30,7 @@ export const needLabels: Record<Need, string> = {
   rank: fieldLabels.rank,
   fixedVersion: fieldLabels.fixedVersion,
   acceptance: fieldLabels.acceptance,
-  note: '說明',
+  note: '處理說明',
 }
 
 export const roleLabels: Record<S['Role'], string> = {member: '成員', qa: 'QA', pm: 'PM', producer: '製作人', admin: '管理者'}

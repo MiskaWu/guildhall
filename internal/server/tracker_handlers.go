@@ -469,14 +469,14 @@ func (s *Server) trackerNotices(w http.ResponseWriter, r *http.Request, v tracke
 }
 
 func (s *Server) trackerReadNotices(w http.ResponseWriter, r *http.Request, v tracker.Visitor) error {
-	var upTo int64
-	if err := readMembers(w, r, required("upTo", &upTo)); err != nil {
+	from, upTo := int64(1), int64(0)
+	if err := readMembers(w, r, optional("from", &from), required("upTo", &upTo)); err != nil {
 		return err
 	}
-	if upTo < 1 {
+	if from < 1 || upTo < 1 {
 		return badRequest()
 	}
-	if err := s.tracker.ReadNotices(r.Context(), v, upTo); err != nil {
+	if err := s.tracker.ReadNotices(r.Context(), v, from, upTo); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

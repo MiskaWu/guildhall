@@ -136,6 +136,7 @@
   .meName { display: none; }
   /* 多了功能選單與通知，頁首還是只有一行：品牌只留標誌（名稱只給輔助工具讀），帳號選單只留頭像。 */
   .barWithAreas { gap: var(--space-2); }
+  .barWithAreas .headerSearch { order: 1; flex-basis: 100%; }
   .barWithAreas .area { padding: 0 var(--space-1); }
   .barWithAreas .menuSummary > [aria-hidden]:last-child { display: none; }
   .barWithAreas .brandName { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

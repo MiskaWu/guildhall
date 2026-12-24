@@ -518,10 +518,10 @@ func (s *TrackerStore) FileBytes(ctx context.Context, id string) ([]byte, error)
 func (s *TrackerStore) Notices(ctx context.Context, person string, limit int) ([]tracker.StoredNotice, error) {
 	return all(ctx, s, "list notices", func(row pgx.CollectableRow) (n tracker.StoredNotice, err error) {
 		into, done := eventInto(&n.Event)
-		err = row.Scan(append([]any{&n.ID, &n.Reason, &n.Read, &n.Title}, into...)...)
+		err = row.Scan(append([]any{&n.ID, &n.Reason, &n.Read, &n.Kind, &n.Title}, into...)...)
 		done()
 		return n, err
-	}, `SELECT n.id, n.reason, n.read IS NOT NULL, t.title, `+eventColumns+`
+	}, `SELECT n.id, n.reason, n.read IS NOT NULL, t.kind, t.title, `+eventColumns+`
 		FROM (SELECT * FROM tracker_notices WHERE person = $1 ORDER BY id DESC LIMIT $2) n
 		JOIN tracker_events e ON e.id = n.event JOIN tracker_tickets t ON t.id = e.ticket
 		ORDER BY n.id DESC`, person, max(limit, 0))
@@ -533,9 +533,9 @@ func (s *TrackerStore) Unread(ctx context.Context, person string) (int, error) {
 }
 
 // ReadNotices implements tracker.Repository.
-func (s *TrackerStore) ReadNotices(ctx context.Context, person string, upTo int64, at time.Time) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE tracker_notices SET read = $3
-		WHERE person = $1 AND id <= $2 AND read IS NULL`, person, upTo, at); err != nil {
+func (s *TrackerStore) ReadNotices(ctx context.Context, person string, from, upTo int64, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE tracker_notices SET read = $4
+		WHERE person = $1 AND id BETWEEN $2 AND $3 AND read IS NULL`, person, from, upTo, at); err != nil {
 		return trackerFail(ctx, "mark notices", err)
 	}
 	return nil

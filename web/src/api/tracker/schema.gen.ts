@@ -238,7 +238,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark my notices read, up to and including one */
+        /** Mark my notices read, from one (without from, the oldest) up to and including another */
         post: operations["trackerReadNotices"];
         delete?: never;
         options?: never;
@@ -333,7 +333,7 @@ export interface components {
             /** @description Still missing on the ticket; note is listed whenever one is required */
             needs: components["schemas"]["Need"][];
         };
-        /** @description Only the fields sent change. An empty string or null clears one. */
+        /** @description Only the fields sent change. An empty string clears one; due is cleared with null, which assignee and reviewer take as well. */
         Fields: {
             title?: string;
             body?: string;
@@ -887,6 +887,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    from?: number;
                     upTo: number;
                 };
             };

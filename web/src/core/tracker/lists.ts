@@ -1,20 +1,15 @@
 // 首頁、清單與通知要顯示的資料整理。畫面只管排版。
 import type {components} from '../../api/tracker/schema.gen.ts'
+import {isOverdue} from './due.ts'
 import {fieldLabels} from './labels.ts'
 import type {ListQuery} from './listQuery.ts'
 
 type S = components['schemas']
 
-/** YYYY-MM-DD，使用者自己時區的今天。 */
-export function localDate(now: Date): string {
-  const two = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
-}
-
 /** 期限那一欄的字；overdue 是真的要注意的事。已結束的單不算過期。 */
-export function dueText(due: string | null, category: S['Category'], today: string): {text: string; overdue: boolean} {
+export function dueText(due: string | null, category: S['Category'], now: Date): {text: string; overdue: boolean} {
   if (!due) return {text: '沒有期限', overdue: false}
-  const overdue = category !== 'closed' && due < today
+  const overdue = category !== 'closed' && isOverdue(due, now)
   return {text: overdue ? `期限 ${due}（已過期）` : `期限 ${due}`, overdue}
 }
 

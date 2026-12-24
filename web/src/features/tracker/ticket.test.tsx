@@ -34,7 +34,7 @@ describe('伺服器拒絕', () => {
     await press('通過')
     const form = await screen.findByRole('form', {name: '通過'})
     expect(within(form).getByLabelText('修正版本')).toBeTruthy()
-    expect(within(form).getByLabelText('說明')).toBeTruthy()
+    expect(within(form).getByLabelText('處理說明')).toBeTruthy()
   })
 
   it('沒有權限了：說明原因，重新讀過之後按鈕不見', async () => {
@@ -77,7 +77,7 @@ describe('伺服器拒絕', () => {
     const edit = vi.spyOn(api.tracker, 'edit')
     await press('編輯')
     await press('儲存修改')
-    expect(await screen.findByText('請寫說明')).toBeTruthy()
+    expect(await screen.findByText('請寫為什麼改')).toBeTruthy()
     type('為什麼改', '原因')
     await press('儲存修改')
     expect((await screen.findByRole('alert')).textContent).toContain('還沒有改任何欄位')
@@ -123,7 +123,7 @@ describe('別人改了', () => {
       throw trackerError(409, {reason: 'conflict'})
     }
     await press('退回')
-    type('說明', '第二關還是會黑')
+    type('處理說明', '第二關還是會黑')
     await press('確認退回')
     expect(await screen.findByText(/現在不能做「退回」了/)).toBeTruthy()
     await press('放進回覆框')
@@ -141,10 +141,10 @@ describe('取消', () => {
     expect(confirm).not.toHaveBeenCalled()
     expect(screen.queryByRole('form', {name: '退回'})).toBeNull()
     await press('退回')
-    type('說明', '原因')
+    type('處理說明', '原因')
     await press('取消')
     expect(confirm).toHaveBeenCalledTimes(1)
-    expect((screen.getByLabelText('說明') as HTMLTextAreaElement).value).toBe('原因')
+    expect((screen.getByLabelText('處理說明') as HTMLTextAreaElement).value).toBe('原因')
   })
 })
 

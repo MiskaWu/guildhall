@@ -38,7 +38,7 @@ func RunModel(t *testing.T, open Open, walks int) {
 		run  func(*testing.T, Open)
 	}{
 		{"opening", openings}, {"values", values}, {"not text", notText}, {"files", files}, {"people", people}, {"inactive", inactive},
-		{"nobody left", nobodyLeft}, {"lists", lists}, {"notices", notices}, {"at once", atOnce},
+		{"nobody left", nobodyLeft}, {"handing on", handingOn}, {"lists", lists}, {"notices", notices}, {"at once", atOnce},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, open) })
 	}
@@ -534,8 +534,8 @@ func (p *play) list(subject string, q tracker.Query) int {
 	return len(want)
 }
 
-// markRead reads subject's notices up to the i-th newest.
-func (p *play) markRead(subject string, i int) {
+// markRead reads subject's notices up to the i-th newest, or only that one.
+func (p *play) markRead(subject string, i int, one bool) {
 	p.t.Helper()
 	ctx, v := p.t.Context(), p.visitor(subject)
 	got, err := p.svc.Notices(ctx, v)
@@ -548,9 +548,13 @@ func (p *play) markRead(subject string, i int) {
 		return
 	}
 	i %= len(facts)
-	p.trace = append(p.trace, fmt.Sprintf("%s reads the notices up to the %d-th newest", subject, i))
-	p.fine(p.svc.ReadNotices(ctx, v, got.Notices[i].ID), subject, "ReadNotices")
-	p.add(fact{what: read, subject: subject, upTo: facts[i]})
+	p.trace = append(p.trace, fmt.Sprintf("%s reads the notices up to the %d-th newest (only that one: %v)", subject, i, one))
+	from, first := int64(0), 0
+	if one {
+		from, first = got.Notices[i].ID, facts[i]
+	}
+	p.fine(p.svc.ReadNotices(ctx, v, from, got.Notices[i].ID), subject, "ReadNotices")
+	p.add(fact{what: read, subject: subject, from: first, upTo: facts[i]})
 }
 
 // Every state, every identity, every action and field.
@@ -1009,8 +1013,8 @@ func inactive(t *testing.T, open Open) {
 		"RemoveFile":   func() error { return p.svc.RemoveFile(ctx, v, file) },
 		"OpenFile":     func() error { _, _, err := p.svc.OpenFile(ctx, v, file); return err },
 		"Notices":      func() error { _, err := p.svc.Notices(ctx, v); return err },
-		"ReadNotices":  func() error { return p.svc.ReadNotices(ctx, v, 1) },
-		"ReadNotices0": func() error { return p.svc.ReadNotices(ctx, v, 0) },
+		"ReadNotices":  func() error { return p.svc.ReadNotices(ctx, v, 1, 1) },
+		"ReadNotices0": func() error { return p.svc.ReadNotices(ctx, v, 0, 0) },
 	} {
 		if err := f(); !errors.Is(err, tracker.ErrInactive) {
 			p.fail("%s of somebody deactivated: %v", name, err)
@@ -1035,6 +1039,44 @@ func nobodyLeft(t *testing.T, open Open) {
 	become("member", tracker.QA, true)(p, 0)
 	p.see("pm", n)
 	p.look()
+}
+
+// The assignee cannot become the reviewer of their own work by handing the
+// ticket on, whatever step they do it in (rule 14).
+func handingOn(t *testing.T, open Open) {
+	for _, k := range []tracker.Kind{tracker.Bug, tracker.Task} {
+		t.Run(string(k), func(t *testing.T) {
+			doing, seats := "doing", seating{reporter: "rep", assignee: "qa2", reviewer: "qa1"}
+			if k == tracker.Bug {
+				doing = "fixing"
+			}
+			swap := map[tracker.Field]string{tracker.Assignee: "dev", tracker.Reviewer: "qa2"}
+			p := start(t, open)
+			n := p.build(k, doing, seats)
+			submit := call{op: opAct, by: "qa2", ticket: n, action: "submit", set: swap, note: "做好了"}
+			if v := p.do(submit); v.err != tracker.ErrSelfReview {
+				p.fail("the assignee hands on and becomes the reviewer in one step: the model says %s", v)
+			}
+			submit.by = "pm" // nor can anybody arrange it for them
+			if v := p.do(submit); v.err != tracker.ErrSelfReview {
+				p.fail("a manager makes the assignee the reviewer in one step: the model says %s", v)
+			}
+			// Handing on first is fine: then somebody else says it is done.
+			p.must(call{op: opEdit, by: "qa2", ticket: n, set: swap, note: "換人做"})
+			submit.set = nil
+			submit.by = "qa2"
+			if v := p.do(submit); v.err != tracker.ErrForbidden {
+				p.fail("who handed the ticket on still sends it to review: the model says %s", v)
+			}
+			submit.by = "dev"
+			p.must(submit)
+			p.must(call{op: opAct, by: "qa2", ticket: n, action: "pass"})
+			// A manager sends somebody else's work to review and is its reviewer.
+			n = p.build(k, doing, seats)
+			p.must(call{op: opAct, by: "pm", ticket: n, action: "submit", set: map[tracker.Field]string{tracker.Reviewer: "pm"}, note: "代為送驗"})
+			p.look()
+		})
+	}
 }
 
 func lists(t *testing.T, open Open) {
@@ -1101,15 +1143,17 @@ func notices(t *testing.T, open Open) {
 		p.must(call{op: opComment, by: []string{"member", "rep", "dev"}[i%3], ticket: n, note: fmt.Sprint("第 ", i, " 則")})
 	}
 	p.look()
+	p.markRead("dev", 3, true)
+	p.look()
 	for _, i := range []int{45, 49, 10, 30, 0} {
-		p.markRead("dev", i)
+		p.markRead("dev", i, false)
 		p.look()
 	}
 	p.must(call{op: opAct, by: "qa1", ticket: n, action: "pass"})
 	p.must(call{op: opComment, by: "member", ticket: n, note: "結案後還能留言"})
 	p.must(call{op: opAct, by: "pm", ticket: n, action: "reopen", note: "又壞了"})
 	p.look()
-	if err := p.svc.ReadNotices(t.Context(), p.visitor("rep"), 0); err != nil {
+	if err := p.svc.ReadNotices(t.Context(), p.visitor("rep"), 0, 0); err != nil {
 		p.fail("ReadNotices up to 0: %v", err)
 	}
 	p.look()
@@ -1252,7 +1296,7 @@ func walk(t *testing.T, open Open, seed uint64) {
 			}
 		default:
 			if p.now.active(c.by) {
-				p.markRead(c.by, r.IntN(50))
+				p.markRead(c.by, r.IntN(50), r.IntN(2) == 0)
 			}
 			p.names[c.by] = one([]string{c.by + "-account", c.by + "-renamed"})
 			p.look()

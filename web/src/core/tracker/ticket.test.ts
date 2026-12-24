@@ -3,7 +3,8 @@ import {describe, expect, it} from 'vitest'
 import type {components} from '../../api/tracker/schema.gen.ts'
 import {emptyDraft, readDraft, writeDraft, type Draft} from './ticketDraft.ts'
 import {differenceSince, fieldsToSend, lockedFields, mustShowFirst, setField, startPending, stillMissing, valuesOf} from './ticketMerge.ts'
-import {eventSentence, filesByEvent, isOverdue, splitLinks, turnSentence} from './ticketText.ts'
+import {isOverdue} from './due.ts'
+import {eventSentence, filesByEvent, splitLinks, turnSentence} from './ticketText.ts'
 
 type S = components['schemas']
 const amy = {subject: 'amy', name: '甲'}

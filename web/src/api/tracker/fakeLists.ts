@@ -169,9 +169,9 @@ export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow'
       await wait(delayMs, signal)
       return {notices, unread: unread()}
     },
-    async readNotices(upTo, signal) {
+    async readNotices({from = 0, upTo}, signal) {
       await wait(delayMs, signal)
-      notices = notices.map((n) => (n.id <= upTo ? {...n, read: true} : n))
+      notices = notices.map((n) => (from <= n.id && n.id <= upTo ? {...n, read: true} : n))
     },
   }
 }

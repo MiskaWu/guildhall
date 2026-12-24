@@ -30,7 +30,7 @@ function Notices({subject}: {subject: string}) {
   const mine = useQuery({queryKey: trackerKey(subject, 'me'), queryFn: ({signal}) => tracker.me(signal), refetchInterval: 60_000})
   const list = useQuery({queryKey: trackerKey(subject, 'notices'), queryFn: ({signal}) => tracker.notices(signal), enabled: open, staleTime: 0})
   const read = useMutation({
-    mutationFn: (upTo: number) => tracker.readNotices(upTo),
+    mutationFn: (ids: {from?: number; upTo: number}) => tracker.readNotices(ids),
     onSettled: () =>
       Promise.all([qc.invalidateQueries({queryKey: trackerKey(subject, 'me')}), qc.invalidateQueries({queryKey: trackerKey(subject, 'notices')})]),
   })
@@ -62,7 +62,7 @@ function Notices({subject}: {subject: string}) {
     await navigate(to)
     if (router.state.location.pathname !== `/tracker/${n.ticket}`) return
     setOpen(false)
-    if (!n.read) read.mutate(n.id)
+    if (!n.read) read.mutate({from: n.id, upTo: n.id}) // 只有這一則：更早的還沒看過
   }
 
   const notices = list.data?.notices ?? []
@@ -92,7 +92,7 @@ function Notices({subject}: {subject: string}) {
             notices.length ? (
               <>
                 {notices.some((n) => !n.read) ? (
-                  <Button onClick={() => read.mutate(Math.max(...notices.map((n) => n.id)))} disabled={read.isPending}>
+                  <Button onClick={() => read.mutate({upTo: Math.max(...notices.map((n) => n.id))})} disabled={read.isPending}>
                     全部標成已讀
                   </Button>
                 ) : null}
@@ -104,7 +104,7 @@ function Notices({subject}: {subject: string}) {
                           {n.read ? null : <span className={styles.dot}>未讀</span>} #{n.ticket} {n.title}
                         </span>
                         <span className={styles.what}>{noticeText(n)}</span>
-                        <span className={styles.what}>{formatCapturedAt(n.event.at)}</span>
+                        <span className={styles.what}>{formatCapturedAt(n.event.at, 'Asia/Taipei')}</span>
                       </a>
                     </li>
                   ))}

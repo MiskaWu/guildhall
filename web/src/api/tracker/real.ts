@@ -44,8 +44,8 @@ export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
     },
     fileUrl: (file) => `/api/tracker/files/${encodeURIComponent(file)}/raw`,
     notices: (signal) => call(() => http.GET('/api/tracker/notices', {signal})),
-    readNotices: async (upTo, signal) => {
-      await call(() => http.POST('/api/tracker/notices/read', {body: {upTo}, signal}))
+    readNotices: async (ids, signal) => {
+      await call(() => http.POST('/api/tracker/notices/read', {body: ids, signal}))
     },
   }
 }

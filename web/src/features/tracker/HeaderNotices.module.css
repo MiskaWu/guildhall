@@ -14,10 +14,3 @@
 @media (max-width: 520px) {
   .panel { position: fixed; left: var(--space-2); right: var(--space-2); top: 64px; width: auto; }
 }
-/*
- * 有通知鈕的手機頁首：文件搜尋列排到最後、自己一行，收錄、通知與帳號才能和功能選單同一行。
- * 這段伸手調到 Layout 的結構，之後應該搬進 features.module.css（.barWithAreas .headerSearch）。
- */
-@media (max-width: 520px) {
-  :global(header):has(.notices) div:has(> form[role='search']) { order: 1; flex-basis: 100%; }
-}

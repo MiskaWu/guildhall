@@ -872,8 +872,8 @@ func (s *repoSuite) notices() {
 			s.Errorf("notice %d comes after %d; the highest is first", n.ID, all[i-1].ID)
 		}
 		s.equal("the notice's event", n.Event, events[4-i])
-		if n.Title != "renamed" || n.Read {
-			s.Errorf("notice %d: title %q read %v; want the title now, unread", n.ID, n.Title, n.Read)
+		if n.Title != "renamed" || n.Kind != t.Kind || n.Read {
+			s.Errorf("notice %d: %s %q read %v; want the title now, unread", n.ID, n.Kind, n.Title, n.Read)
 		}
 	}
 	if all[4].Reason != tracker.ReasonTurn || all[0].Reason != tracker.ReasonComment {
@@ -882,18 +882,24 @@ func (s *repoSuite) notices() {
 	s.equal("the latest two", s.noticesOf("bob", 2), all[:2])
 	s.equal("a stranger's notices", len(s.noticesOf("nobody", 10))+s.unread("nobody"), 0)
 
+	// Only the second newest, and nothing when the range is empty.
+	s.ok("ReadNotices of one", s.r.ReadNotices(s.ctx, "bob", all[1].ID, all[1].ID, repoAt(19)))
+	s.ok("ReadNotices of an empty range", s.r.ReadNotices(s.ctx, "bob", all[1].ID, all[2].ID, repoAt(19)))
+	all[1].Read = true
+	s.equal("after reading one", s.noticesOf("bob", 10), all)
+	s.equal("bob's unread", s.unread("bob"), 4)
 	// Up to and including the third newest; only bob's.
-	s.ok("ReadNotices", s.r.ReadNotices(s.ctx, "bob", all[2].ID, repoAt(20)))
+	s.ok("ReadNotices", s.r.ReadNotices(s.ctx, "bob", 0, all[2].ID, repoAt(20)))
 	for i := range all {
-		all[i].Read = i >= 2
+		all[i].Read = i >= 1
 	}
-	s.equal("after reading three", s.noticesOf("bob", 10), all)
-	s.equal("bob's unread", s.unread("bob"), 2)
+	s.equal("after reading three more", s.noticesOf("bob", 10), all)
+	s.equal("bob's unread", s.unread("bob"), 1)
 	s.equal("carol's unread", s.unread("carol"), 4)
-	s.ok("ReadNotices again", s.r.ReadNotices(s.ctx, "bob", all[2].ID, repoAt(21)))
-	s.ok("ReadNotices of nothing", s.r.ReadNotices(s.ctx, "bob", 0, repoAt(21)))
+	s.ok("ReadNotices again", s.r.ReadNotices(s.ctx, "bob", 0, all[2].ID, repoAt(21)))
+	s.ok("ReadNotices of nothing", s.r.ReadNotices(s.ctx, "bob", 0, 0, repoAt(21)))
 	s.equal("nothing more is read", s.noticesOf("bob", 10), all)
-	s.ok("ReadNotices beyond the last", s.r.ReadNotices(s.ctx, "bob", math.MaxInt64, repoAt(22)))
+	s.ok("ReadNotices beyond the last", s.r.ReadNotices(s.ctx, "bob", 0, math.MaxInt64, repoAt(22)))
 	s.equal("bob's unread in the end", s.unread("bob"), 0)
 }
 

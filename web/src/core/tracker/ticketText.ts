@@ -63,8 +63,3 @@ export function splitLinks(text: string): {text: string; link: boolean}[] {
     .map((part, i) => ({text: part, link: i % 2 === 1}))
     .filter((p) => p.text !== '')
 }
-
-/** 期限過了沒：台北時區的今天比期限晚。 */
-export function isOverdue(due: string | null, now: Date): boolean {
-  return due !== null && new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Taipei'}).format(now) > due
-}

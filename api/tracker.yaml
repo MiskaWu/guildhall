@@ -302,7 +302,7 @@ paths:
   /api/tracker/notices/read:
     post:
       operationId: trackerReadNotices
-      summary: Mark my notices read, up to and including one
+      summary: Mark my notices read, from one (without from, the oldest) up to and including another
       requestBody:
         required: true
         content:
@@ -312,6 +312,7 @@ paths:
               additionalProperties: false
               required: [upTo]
               properties:
+                from: { type: integer, minimum: 1 }
                 upTo: { type: integer, minimum: 1 }
       responses:
         "204": { description: Marked }
@@ -412,7 +413,7 @@ components:
         needs: { type: array, items: { $ref: "#/components/schemas/Need" }, description: Still missing on the ticket; note is listed whenever one is required }
     Fields:
       type: object
-      description: Only the fields sent change. An empty string or null clears one.
+      description: Only the fields sent change. An empty string clears one; due is cleared with null, which assignee and reviewer take as well.
       additionalProperties: false
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }

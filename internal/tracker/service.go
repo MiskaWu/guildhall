@@ -318,7 +318,7 @@ func (s *service) Create(ctx context.Context, v Visitor, k Kind, c Changes) (Det
 	}
 	start := s.flow.opening(k, sc.me.Role)
 	t := Ticket{Rev: 1, Kind: k, State: start.State, Reporter: v.Subject, Created: sc.now, Updated: sc.now}
-	if _, err := sc.apply(&t, c, "", start.Needs); err != nil {
+	if _, err := sc.apply(&t, c, "", start.Needs, ""); err != nil {
 		return Detail{}, err
 	}
 	id, err := s.repo.Create(ctx, t, Event{At: sc.now, Actor: v.Subject, Kind: Created, To: t.State}, sc.recipients(t, true))
@@ -352,7 +352,7 @@ func (s *service) Edit(ctx context.Context, v Visitor, id, rev int64, c Changes,
 	if err := permit(c, s.flow.editable(t, sc.me), nil); err != nil {
 		return Detail{}, err
 	}
-	changes, err := sc.apply(&t, c, note, []Need{Note})
+	changes, err := sc.apply(&t, c, note, []Need{Note}, "")
 	if err != nil {
 		return Detail{}, err
 	}
@@ -381,7 +381,11 @@ func (s *service) Act(ctx context.Context, v Visitor, id, rev int64, action stri
 	if err := permit(c, s.flow.editable(t, sc.me), a.Needs); err != nil {
 		return Detail{}, err
 	}
-	changes, err := sc.apply(&t, c, note, a.Needs)
+	worker := "" // whose work goes to review with this action (rule 14)
+	if s.flow.view(t.Kind, a.To).Category == Review {
+		worker = t.Assignee
+	}
+	changes, err := sc.apply(&t, c, note, a.Needs, worker)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -553,25 +557,17 @@ func (s *service) Notices(ctx context.Context, v Visitor) (NoticeList, error) {
 	if err != nil {
 		return NoticeList{}, err
 	}
-	out, kinds := NoticeList{Unread: unread}, map[int64]Kind{}
+	out := NoticeList{Unread: unread}
 	for _, n := range list {
-		// The names of states and actions depend on the kind, which a notice does not carry.
-		if _, ok := kinds[n.Event.Ticket]; !ok && n.Event.To != "" {
-			t, err := s.repo.Ticket(ctx, n.Event.Ticket)
-			if err != nil {
-				return NoticeList{}, err
-			}
-			kinds[n.Event.Ticket] = t.Kind
-		}
-		out.Notices = append(out.Notices, Notice{ID: n.ID, Reason: n.Reason, Read: n.Read, Title: n.Title, Event: sc.event(kinds[n.Event.Ticket], n.Event)})
+		out.Notices = append(out.Notices, Notice{ID: n.ID, Reason: n.Reason, Read: n.Read, Title: n.Title, Event: sc.event(n.Kind, n.Event)})
 	}
 	return out, nil
 }
 
-func (s *service) ReadNotices(ctx context.Context, v Visitor, upTo int64) error {
+func (s *service) ReadNotices(ctx context.Context, v Visitor, from, upTo int64) error {
 	sc, err := s.enter(ctx, v)
 	if err != nil {
 		return err
 	}
-	return s.repo.ReadNotices(ctx, v.Subject, upTo, sc.now)
+	return s.repo.ReadNotices(ctx, v.Subject, from, upTo, sc.now)
 }

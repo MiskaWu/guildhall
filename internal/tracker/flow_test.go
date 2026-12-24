@@ -21,7 +21,7 @@ func changed(t *testing.T, oldnew ...string) []byte {
 const (
 	needInfo = `{"key": "need_info", "name": "待補充", "category": "todo", "turn": "reporter"},`
 	ask      = `{"key": "ask", "name": "請回報者補充", "from": ["triage"], "to": "need_info", "who": ["qa", "pm", "admin"], "needs": ["note"]},`
-	supply   = `{"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["reporter"], "needs": ["note"]},`
+	supply   = `{"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["reporter", "manager"], "needs": ["note"]},`
 	fixing   = `{"key": "fixing", "name": "修正中", "category": "doing", "turn": "assignee"},`
 	passBug  = `{"key": "pass", "name": "通過", "from": ["verify"], "to": "done", "who": ["reviewer"], "needs": []},`
 	reopen   = `"from": ["done", "dropped"], "to": "returned"`
@@ -65,7 +65,8 @@ func TestFlowFileRefused(t *testing.T) {
 			 {"key": "wait", "name": "等", "from": ["need_info"], "to": "waiting", "who": ["reporter"]},
 			 {"key": "on", "name": "再等", "from": ["waiting"], "to": "need_info", "who": ["reporter"]},`,
 			supply, "", needInfo, needInfo + `{"key": "waiting", "name": "等待", "category": "todo", "turn": "reporter"},`}, []string{`"need_info"`, "dead end"}},
-		"nothing to do on one's turn": {[]string{`"to": "triage", "who": ["reporter"]`, `"to": "triage", "who": ["manager"]`}, []string{`"need_info"`, "reporter", "no action", "rule 18"}},
+		"nobody for a reporter who left": {[]string{`"who": ["reporter", "manager"]`, `"who": ["reporter"]`}, []string{`"need_info"`, "no reporter", "rule 18"}},
+		"nothing to do on one's turn":    {[]string{`"to": "triage", "who": ["reporter", "manager"]`, `"to": "triage", "who": ["manager"]`}, []string{`"need_info"`, "reporter", "no action", "rule 18"}},
 		"QA has nothing to do": {[]string{
 			`"to": "ready", "who": ["qa", "pm", "admin"]`, `"to": "ready", "who": ["pm"]`, `"to": "need_info", "who": ["qa", "pm", "admin"]`, `"to": "need_info", "who": ["pm"]`,
 			`"to": "invalid", "who": ["qa", "pm", "admin"]`, `"to": "invalid", "who": ["pm"]`}, []string{`"triage"`, "qa", "no action"}},
@@ -92,8 +93,8 @@ func TestFlowFileRefused(t *testing.T) {
 		"to nowhere":                    {[]string{`"from": ["need_info"], "to": "triage"`, `"from": ["need_info"], "to": "triaje"`}, []string{"supply", `"triaje"`}},
 		"from nowhere":                  {[]string{`"from": ["need_info"]`, `"from": ["needinfo"]`}, []string{"supply", `"needinfo"`}},
 		"from no state":                 {[]string{`"from": ["need_info"]`, `"from": []`}, []string{"supply", "from"}},
-		"for nobody":                    {[]string{`"to": "triage", "who": ["reporter"]`, `"to": "triage", "who": []`}, []string{"supply", "who"}},
-		"for somebody unknown":          {[]string{`"to": "triage", "who": ["reporter"]`, `"to": "triage", "who": ["reporter", "boss"]`}, []string{"supply", `"boss"`}},
+		"for nobody":                    {[]string{`"to": "triage", "who": ["reporter", "manager"]`, `"to": "triage", "who": []`}, []string{"supply", "who"}},
+		"for somebody unknown":          {[]string{`"to": "triage", "who": ["reporter", "manager"]`, `"to": "triage", "who": ["reporter", "boss"]`}, []string{"supply", `"boss"`}},
 		"a need nobody knows":           {[]string{`"needs": ["assignee", "reviewer", "acceptance", "note"]`, `"needs": ["due"]`}, []string{"submit", `"due"`}},
 		"a need of another kind":        {[]string{`"needs": ["reviewer", "fixedVersion", "note"]`, `"needs": ["acceptance"]`}, []string{"bug", "submit", "acceptance"}},
 		"a kind nobody knows":           {[]string{`"improvement": {`, `"story": {"name": "x", "sameAs": "task"}, "improvement": {`}, []string{`"story"`}},

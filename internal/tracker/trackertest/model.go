@@ -58,7 +58,7 @@ var bugStages = []stage{
 		{"dismiss", "無效或重複", "invalid", "qa pm admin", needs(note)},
 	}},
 	{"need_info", "待補充", tracker.Todo, tracker.SeatReporter, []move{
-		{"supply", "補充完成", "triage", "reporter", needs(note)},
+		{"supply", "補充完成", "triage", "reporter pm producer admin", needs(note)},
 	}},
 	{"ready", "待修正", tracker.Todo, tracker.SeatAssignee, []move{
 		{"start", "開始修正", "fixing", "assignee pm producer admin", nil},
@@ -165,7 +165,7 @@ func opens(k tracker.Kind, by tracker.Role) (string, []tracker.Need) {
 const (
 	seen    tracker.EventKind = "seen"    // subject made a request as account
 	settled tracker.EventKind = "settled" // subject was given a role, name and active flag
-	read    tracker.EventKind = "read"    // subject read the notices of facts up to upTo
+	read    tracker.EventKind = "read"    // subject read the notices of facts from from up to upTo
 )
 
 // fact is one thing that happened.
@@ -177,7 +177,7 @@ type fact struct {
 	subject, account, display string
 	role                      tracker.Role
 	active                    bool
-	upTo                      int
+	from, upTo                int
 
 	ticket     int // 1, 2, ... in the order they were opened
 	kind       tracker.Kind
@@ -238,7 +238,7 @@ func (w *world) happen(f fact) int {
 		return i
 	case read:
 		for j := range w.notices[f.subject] {
-			if n := &w.notices[f.subject][j]; n.fact <= f.upTo {
+			if n := &w.notices[f.subject][j]; n.fact >= f.from && n.fact <= f.upTo {
 				n.read = true
 			}
 		}
@@ -517,8 +517,9 @@ func (w *world) valid(k tracker.Kind, f tracker.Field, v string) bool {
 }
 
 // settle judges new values for t, which this person may set, together with
-// what has to be there afterwards. It returns the values that change.
-func (w *world) settle(t *history, set map[tracker.Field]string, required []tracker.Need, why string) (map[tracker.Field]string, verdict) {
+// what has to be there afterwards. toReview says that t goes to review with
+// them. It returns the values that change.
+func (w *world) settle(t *history, set map[tracker.Field]string, required []tracker.Need, why string, toReview bool) (map[tracker.Field]string, verdict) {
 	after, changed := t.Values, map[tracker.Field]string{}
 	var bad []tracker.Field
 	for _, f := range tableOf(t.Kind).fields {
@@ -538,7 +539,9 @@ func (w *world) settle(t *history, set map[tracker.Field]string, required []trac
 	if len(bad) > 0 || !storable(why) || len([]rune(why)) > 5000 {
 		return nil, verdict{err: tracker.ErrInvalid, fields: bad}
 	}
-	if after.Assignee != "" && after.Assignee == after.Reviewer {
+	// Rule 14, seen from the reviewer: it is neither who has the ticket now
+	// nor, when it goes to review, who had it until now.
+	if by := after.Reviewer; by != "" && (by == after.Assignee || toReview && by == t.Assignee) {
 		return nil, refuse(tracker.ErrSelfReview)
 	}
 	if lacks := lacking(after, required, why); len(lacks) > 0 {
@@ -605,7 +608,7 @@ func (w *world) judge(c call) (verdict, *fact) {
 		t := &history{}
 		t.Kind = c.kind
 		to, required := opens(c.kind, w.role(c.by))
-		set, v := w.settle(t, c.set, required, "")
+		set, v := w.settle(t, c.set, required, "", false)
 		if v.err != nil {
 			return v, nil
 		}
@@ -626,7 +629,7 @@ func (w *world) judge(c call) (verdict, *fact) {
 		case s.category == tracker.Closed || !w.mayAll(c.by, t, c.set, nil):
 			return refuse(tracker.ErrForbidden), nil
 		}
-		set, v := w.settle(t, c.set, needs(note), c.note)
+		set, v := w.settle(t, c.set, needs(note), c.note, false)
 		if f.set = set; len(set) == 0 {
 			f = nil
 		}
@@ -644,7 +647,7 @@ func (w *world) judge(c call) (verdict, *fact) {
 		if !w.canPress(c.by, t, m) || !w.mayAll(c.by, t, c.set, m.needs) {
 			return refuse(tracker.ErrForbidden), nil
 		}
-		set, v := w.settle(t, c.set, m.needs, c.note)
+		set, v := w.settle(t, c.set, m.needs, c.note, stageOf(t.Kind, m.to).category == tracker.Review)
 		if v.err != nil {
 			return v, nil
 		}

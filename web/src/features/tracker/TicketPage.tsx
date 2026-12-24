@@ -4,7 +4,7 @@ import {useRef, useState, type FormEvent, type KeyboardEvent} from 'react'
 import {ApiError, type TrackerAction, type TrackerNeed, type TrackerTicket} from '../../api/index.ts'
 import {shouldSubmitOnEnter} from '../../core/ime.ts'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
-import {fieldLabels} from '../../core/tracker/labels.ts'
+import {fieldLabels, needLabels} from '../../core/tracker/labels.ts'
 import {hasDraft, type Draft} from '../../core/tracker/ticketDraft.ts'
 import {parseTicketId} from '../../core/tracker/ticketId.ts'
 import {differenceSince, hasContent, snapshotOf, startPending, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
@@ -189,7 +189,7 @@ function TicketView({ticket, reload}: ViewProps) {
             hint={`送出後狀態會變成「${acting.to.name}」。`}
             fields={[]}
             needs={needsOf(acting)}
-            noteLabel="說明"
+            noteLabel={needLabels.note}
             submitLabel={`確認${acting.name}`}
             reviewerRoles={kind?.reviewerRoles}
             autoFocus={opened}

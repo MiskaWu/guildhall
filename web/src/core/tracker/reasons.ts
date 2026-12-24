@@ -9,7 +9,7 @@ export const trackerReasons: Record<TrackerReason, string> = {
   unavailable_action: '這張單的狀態已經變了，現在不能這樣做。',
   missing: '還有必填的欄位沒填。',
   invalid: '有欄位的內容不合規定，請檢查後再送一次。',
-  self_review: '驗收人不能和負責人是同一個人。',
+  self_review: '驗收人不能是負責人；送驗的時候，也不能把原本的負責人改成驗收人。',
   forbidden: '你沒有權限做這件事。',
   inactive: '你的帳號在 Team Tracker 已經停用，請找管理者。',
 }

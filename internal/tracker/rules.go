@@ -69,6 +69,11 @@ func (a actionFlow) may(t Ticket, p Person) bool {
 	})
 }
 
+// forManagers reports whether some managing role can do a on every ticket.
+func (a actionFlow) forManagers() bool {
+	return slices.ContainsFunc(a.Who, func(who string) bool { return Seat(who) == SeatManager || Role(who).Manager() })
+}
+
 // holder is who sits in one of the three seats of a ticket.
 func (t Ticket) holder(s Seat) string {
 	switch s {
@@ -225,9 +230,10 @@ func permit(c Changes, can []Field, needs []Need) error {
 }
 
 // apply puts c, which is permitted, into t and then checks what came out:
-// values, the reviewer, and what is needed (rules 14, 16 and 23). It returns
-// each changed field before and after; nil if there is none.
-func (sc *scene) apply(t *Ticket, c Changes, note string, needs []Need) (map[Field][2]string, error) {
+// values, the reviewer, and what is needed (rules 14, 16 and 23). worker, if
+// any, is who else cannot be the reviewer. It returns each changed field
+// before and after; nil if there is none.
+func (sc *scene) apply(t *Ticket, c Changes, note string, needs []Need, worker string) (map[Field][2]string, error) {
 	var changed map[Field][2]string
 	var bad []Field
 	for _, f := range FieldsOf(t.Kind) {
@@ -252,7 +258,7 @@ func (sc *scene) apply(t *Ticket, c Changes, note string, needs []Need) (map[Fie
 	if len(bad) > 0 || !plain(note, MaxNote) {
 		return nil, &InvalidError{bad}
 	}
-	if t.Assignee != "" && t.Assignee == t.Reviewer {
+	if t.Assignee != "" && t.Assignee == t.Reviewer || worker != "" && worker == t.Reviewer {
 		return nil, ErrSelfReview
 	}
 	if missing := t.missing(needs, note); len(missing) > 0 {

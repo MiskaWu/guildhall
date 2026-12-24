@@ -242,7 +242,8 @@ func TestTrackerArguments(t *testing.T) {
 		{"移除附件", member, trackerRequest{"DELETE", "/api/tracker/files/" + fakeFileID, "", ""}, 204, trackerCall{"RemoveFile", []any{m, fakeFileID}}},
 		{"下載附件", member, trackerRequest{"GET", "/api/tracker/files/" + fakeFileID + "/raw", "", ""}, 200, trackerCall{"OpenFile", []any{m, fakeFileID}}},
 		{"通知", member, trackerRequest{"GET", "/api/tracker/notices", "", ""}, 200, trackerCall{"Notices", []any{m}}},
-		{"讀通知", member, trackerRequest{"POST", "/api/tracker/notices/read", js, `{"upTo":21}`}, 204, trackerCall{"ReadNotices", []any{m, int64(21)}}},
+		{"讀到某一則為止", member, trackerRequest{"POST", "/api/tracker/notices/read", js, `{"upTo":21}`}, 204, trackerCall{"ReadNotices", []any{m, int64(1), int64(21)}}},
+		{"只讀一則", member, trackerRequest{"POST", "/api/tracker/notices/read", js, `{"from":21,"upTo":21}`}, 204, trackerCall{"ReadNotices", []any{m, int64(21), int64(21)}}},
 	} {
 		fake.take()
 		resp, body := f.do(t, tc.who, tc.req)
@@ -357,6 +358,7 @@ func TestTrackerRefusesBadBodies(t *testing.T) {
 		{act, `{"rev":1,"to":"done"}`, nil},
 		{comments, `{}`, nil}, {comments, `{"text":null}`, nil}, {comments, `{"text":["a"]}`, nil}, {comments, `{"text":"a","actor":"u-x"}`, nil},
 		{read, `{}`, nil}, {read, `{"upTo":0}`, nil}, {read, `{"upTo":"9"}`, nil}, {read, `{"upTo":1,"all":true}`, nil},
+		{read, `{"from":0,"upTo":1}`, nil}, {read, `{"from":null,"upTo":1}`, nil}, {read, `{"from":1}`, nil},
 	} {
 		r := requests[tc.route]
 		r.body = tc.body

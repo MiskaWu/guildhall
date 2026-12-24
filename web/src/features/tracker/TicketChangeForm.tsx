@@ -39,7 +39,7 @@ type Props = {
 type Errors = Partial<Record<TrackerField | 'note', string>>
 
 const chosen: readonly string[] = ['assignee', 'reviewer', 'rank', 'priority', 'due']
-const emptyMessage = (n: TrackerNeed | 'title') => (n === 'note' ? '請寫說明' : `請${chosen.includes(n) ? '選' : '填'}${fieldLabels[n]}`)
+const emptyMessage = (n: TrackerNeed | 'title', noteLabel = '') => (n === 'note' ? `請寫${noteLabel}` : `請${chosen.includes(n) ? '選' : '填'}${fieldLabels[n]}`)
 
 export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, submitLabel, reviewerRoles, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
   const form = useRef<HTMLDivElement>(null)
@@ -53,7 +53,7 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
   const noteRequired = needs.includes('note')
 
   const errors: Errors = {...refused.fields}
-  if (showMissing) for (const n of stillMissing(pending, needs, now)) errors[n] = emptyMessage(n)
+  if (showMissing) for (const n of stillMissing(pending, needs, now)) errors[n] = emptyMessage(n, noteLabel)
   const titleGone = pending.mine.title !== undefined && !pending.mine.title.trim()
   if (showMissing && titleGone) errors.title = emptyMessage('title')
 

@@ -322,6 +322,11 @@ func (flow kindFlow) checkPaths() error {
 		}) {
 			return fmt.Errorf("in state %q it is the turn of %s, who has no action there (rule 18)", s.Key, s.Turn)
 		}
+		if (s.Turn == SeatReporter || s.Turn == SeatQA) && !slices.ContainsFunc(flow.Actions, func(a actionFlow) bool {
+			return slices.Contains(a.From, s.Key) && a.forManagers()
+		}) {
+			return fmt.Errorf("in state %q nobody can act once there is no %s: add an action for the managers or a managing role (rule 18)", s.Key, s.Turn)
+		}
 	}
 	return nil
 }

@@ -32,7 +32,7 @@ test('開單：選類型、填欄位、貼截圖，開完到那張單', async ({
   await expect(page.getByRole('list', {name: '附件'}).getByRole('listitem')).toHaveCount(2)
   await page.getByRole('button', {name: '移除 貼上.png'}).click()
   await page.getByRole('button', {name: '開單'}).click()
-  await expect(page).toHaveURL(/\/tracker\/104$/)
+  await expect(page).toHaveURL(/\/tracker\/\d+$/)
   expect(violations).toEqual([])
 })
 
@@ -52,7 +52,7 @@ test('開單：中文輸入法組字中按 Enter 不送出；沒存就離開會�
   await expect(title).toHaveValue('整理')
 
   await title.press('Enter')
-  await expect(page).toHaveURL(/\/tracker\/104$/)
+  await expect(page).toHaveURL(/\/tracker\/\d+$/)
 })
 
 test('清單：條件寫在網址上、重新整理還在、可以載入更多', async ({page}) => {
@@ -88,16 +88,18 @@ test('清單：條件寫在網址上、重新整理還在、可以載入更多',
   await expect(q).toHaveValue('')
 })
 
-test('通知：未讀數、點了到那張單並標成已讀', async ({page}) => {
+test('通知：未讀數、點了到那張單，只有那一則變成已讀', async ({page}) => {
   await page.goto('/tracker')
   await page.getByRole('button', {name: '通知，2 則未讀'}).click()
   const panel = page.getByRole('region', {name: '通知清單'})
   await expect(panel.getByRole('link')).toHaveCount(2)
-  await panel.getByRole('link', {name: /#101/}).click()
-  await expect(page).toHaveURL(/\/tracker\/101$/)
+  // 點比較新的那一則；比它舊的還沒看過，不能跟著變成已讀。
+  await panel.getByRole('link', {name: /#102/}).click()
+  await expect(page).toHaveURL(/\/tracker\/102$/)
   await expect(panel).toHaveCount(0)
-  // 接口只能「到某一則為止」標已讀，比它新的那則還是未讀。
   await page.getByRole('button', {name: '通知，1 則未讀'}).click()
+  await expect(panel.getByRole('link', {name: /未讀 #101/})).toBeVisible()
+  await expect(panel.getByRole('link', {name: /未讀 #102/})).toHaveCount(0)
   await panel.getByRole('button', {name: '全部標成已讀'}).click()
   await expect(page.getByRole('button', {name: '通知', exact: true})).toBeVisible()
   await page.keyboard.press('Escape')

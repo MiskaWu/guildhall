@@ -55,6 +55,6 @@ export interface TrackerApi {
   /** 圖片與影片的 src。 */
   fileUrl(file: string): string
   notices(signal?: AbortSignal): Promise<TrackerNotices>
-  /** 把編號到 upTo 為止的通知標成已讀。 */
-  readNotices(upTo: number, signal?: AbortSignal): Promise<void>
+  /** 把編號從 from（不給就是最早的）到 upTo 的通知標成已讀。 */
+  readNotices(ids: {from?: number; upTo: number}, signal?: AbortSignal): Promise<void>
 }

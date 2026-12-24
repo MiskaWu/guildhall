@@ -206,6 +206,6 @@ func (f *fakeTracker) Notices(_ context.Context, v tracker.Visitor) (tracker.Not
 		f.called("Notices", v)
 }
 
-func (f *fakeTracker) ReadNotices(_ context.Context, v tracker.Visitor, upTo int64) error {
-	return f.called("ReadNotices", v, upTo)
+func (f *fakeTracker) ReadNotices(_ context.Context, v tracker.Visitor, from, upTo int64) error {
+	return f.called("ReadNotices", v, from, upTo)
 }

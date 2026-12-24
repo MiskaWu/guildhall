@@ -66,10 +66,12 @@ import (
 //     editing it, adding files to it and removing files from it are
 //     ErrForbidden.
 //  14. The reviewer is never the assignee. This is checked on the outcome of
-//     every opening, edit and action (ErrSelfReview). A person must exist and
-//     be active when they are put on a ticket, and a reviewer must have one of
-//     the kind's reviewerRoles, else the field is invalid; people already on
-//     the ticket are not checked again.
+//     every opening, edit and action (ErrSelfReview). Nor is it whoever was
+//     the assignee right before the action that takes the ticket to a state of
+//     category review: nobody hands on their work and becomes its reviewer in
+//     one step. A person must exist and be active when they are put on a
+//     ticket, and a reviewer must have one of the kind's reviewerRoles, else
+//     the field is invalid; people already on the ticket are not checked again.
 //
 // Moving tickets
 //
@@ -86,8 +88,11 @@ import (
 //     so changing the flow is no way around it.
 //  18. The flow file is checked at startup: names are unique, every state can
 //     be reached and can reach a closed one, and whoever's turn it is has an
-//     action to take. A state some ticket is in cannot be removed from the
-//     file, only marked retired: no longer entered, but still left.
+//     action to take. Managers can put somebody else in the place of an
+//     assignee or a reviewer who left, but not of the reporter or of QA; where
+//     it is the turn of those, a managing role has an action, too (rule 20).
+//     A state some ticket is in cannot be removed from the file, only marked
+//     retired: no longer entered, but still left.
 //  19. Entering a closed state records when; reopening clears it.
 //
 // Whose turn it is
@@ -118,7 +123,9 @@ import (
 //  25. History is only ever added to. Comments, edits, moves and files are all
 //     in the one timeline; an edit, and a move that brought fields, records
 //     each changed field before and after.
-//  26. Text is plain text and keeps its line breaks.
+//  26. Text is plain text and keeps its line breaks. Every string given to a
+//     Service has to be valid UTF-8 without NUL, which the database cannot
+//     keep; a field that is not is invalid, and any other string is ErrInvalid.
 //  27. A file's type is what its content says, never its name. Accepted are
 //     FileTypes, up to MaxFileBytes each and MaxFiles on a ticket, removed
 //     ones not counted. Whoever added a file and managers can remove it; then
@@ -654,8 +661,9 @@ type Service interface {
 	OpenFile(ctx context.Context, v Visitor, file string) (File, []byte, error)
 
 	Notices(ctx context.Context, v Visitor) (NoticeList, error)
-	// ReadNotices marks v's notices up to and including ID upTo as read.
-	ReadNotices(ctx context.Context, v Visitor, upTo int64) error
+	// ReadNotices marks v's notices with an ID of from up to and including upTo
+	// as read: a single one when the two are equal, all up to upTo when from is 0.
+	ReadNotices(ctx context.Context, v Visitor, from, upTo int64) error
 }
 
 // StateRef names a state of the flow: keys are unique only within a kind.
@@ -722,6 +730,7 @@ type StoredNotice struct {
 	ID     int64
 	Reason Reason
 	Read   bool
+	Kind   Kind   // of the ticket
 	Title  string // of the ticket, now
 	Event  Event
 }
@@ -784,6 +793,7 @@ type Repository interface {
 	Notices(ctx context.Context, person string, limit int) ([]StoredNotice, error)
 	// Unread counts person's unread notices.
 	Unread(ctx context.Context, person string) (int, error)
-	// ReadNotices marks person's unread notices with an ID up to upTo as read at at.
-	ReadNotices(ctx context.Context, person string, upTo int64, at time.Time) error
+	// ReadNotices marks person's unread notices with an ID of from up to and
+	// including upTo as read at at.
+	ReadNotices(ctx context.Context, person string, from, upTo int64, at time.Time) error
 }

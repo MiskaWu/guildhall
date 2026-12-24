@@ -20,7 +20,7 @@
         {"key": "accept", "name": "確認有效", "from": ["triage"], "to": "ready", "who": ["qa", "pm", "admin"], "needs": ["assignee", "rank"]},
         {"key": "ask", "name": "請回報者補充", "from": ["triage"], "to": "need_info", "who": ["qa", "pm", "admin"], "needs": ["note"]},
         {"key": "dismiss", "name": "無效或重複", "from": ["triage"], "to": "invalid", "who": ["qa", "pm", "admin"], "needs": ["note"]},
-        {"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["reporter"], "needs": ["note"]},
+        {"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["reporter", "manager"], "needs": ["note"]},
         {"key": "start", "name": "開始修正", "from": ["ready", "failed"], "to": "fixing", "who": ["assignee", "manager"], "needs": []},
         {"key": "submit", "name": "送驗", "from": ["ready", "fixing", "failed"], "to": "verify", "who": ["assignee", "manager"], "needs": ["reviewer", "fixedVersion", "note"]},
         {"key": "pass", "name": "通過", "from": ["verify"], "to": "done", "who": ["reviewer"], "needs": []},

@@ -1,16 +1,16 @@
 // 首頁與清單共用的工單列。整列是一個連結。
 import {Link} from '@tanstack/react-router'
 import type {TrackerRow} from '../../api/index.ts'
-import {dueText, localDate} from '../../core/tracker/lists.ts'
+import {dueText} from '../../core/tracker/lists.ts'
 import {RankBadge, StateBadge, TurnText} from './parts.tsx'
 import styles from './TicketRows.module.css'
 
 export function TicketRows({rows, label}: {rows: readonly TrackerRow[]; label: string}) {
-  const today = localDate(new Date())
+  const now = new Date()
   return (
     <ul className={styles.rows} aria-label={label}>
       {rows.map((t) => {
-        const due = dueText(t.due, t.state.category, today)
+        const due = dueText(t.due, t.state.category, now)
         return (
           <li key={t.id}>
             <Link to="/tracker/$id" params={{id: String(t.id)}} className={styles.row}>

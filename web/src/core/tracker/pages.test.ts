@@ -5,10 +5,12 @@ import {personChanged, personDraft} from './people.ts'
 
 describe('清單', () => {
   it('期限：過期只算沒結束、早於今天的', () => {
-    expect(dueText(null, 'todo', '2026-12-24')).toEqual({text: '沒有期限', overdue: false})
-    expect(dueText('2026-12-24', 'todo', '2026-12-24').overdue).toBe(false)
-    expect(dueText('2026-12-23', 'doing', '2026-12-24')).toEqual({text: '期限 2026-12-23（已過期）', overdue: true})
-    expect(dueText('2026-12-23', 'closed', '2026-12-24').overdue).toBe(false)
+    const now = new Date('2026-12-23T16:00:00Z') // 台北剛到 24 日
+    expect(dueText(null, 'todo', now)).toEqual({text: '沒有期限', overdue: false})
+    expect(dueText('2026-12-24', 'todo', now).overdue).toBe(false)
+    expect(dueText('2026-12-23', 'doing', now)).toEqual({text: '期限 2026-12-23（已過期）', overdue: true})
+    expect(dueText('2026-12-23', 'doing', new Date('2026-12-23T15:59:00Z')).overdue).toBe(false)
+    expect(dueText('2026-12-23', 'closed', now).overdue).toBe(false)
   })
   it('翻頁重複的單只留一次', () => {
     expect(mergePages([{tickets: [{id: 1}, {id: 2}]}, {tickets: [{id: 2}, {id: 3}]}]).map((t) => t.id)).toEqual([1, 2, 3])

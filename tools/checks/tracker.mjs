@@ -26,6 +26,8 @@ const MODEL='^TestRules$', FLOW='^TestFlow'
 const mutations=[
   // [what goes wrong, file, original, mistake, who has to notice]
   ['the reviewer can be the assignee','rules','t.Assignee != "" && t.Assignee == t.Reviewer','false'],
+  ['the assignee hands on the work and reviews it','rules','worker != "" && worker == t.Reviewer','false'],
+  ['reading one notice reads the older ones','service','s.repo.ReadNotices(ctx, v.Subject, from, upTo, sc.now)','s.repo.ReadNotices(ctx, v.Subject, 0, upTo, sc.now)'],
   ['the assignee can press the reviewer\'s buttons','rules','return t.holder(Seat(who)) == p.Subject','return t.holder(Seat(who)) == p.Subject || t.Assignee == p.Subject'],
   ['an old rev is good enough','service','err == nil && t.Rev != rev','false'],
   ['whoever did it gets a notice, too','rules','subject == sc.me.Subject || !p.Active','!p.Active'],
@@ -49,6 +51,7 @@ const mutations=[
   ['a flow file lets a ticket be done without a review','flow','to.Outcome == outcomeDone && s.Category != Review','s.Category == ""',FLOW],
   ['a flow file lets others than the reviewer pass','flow','to.Outcome == outcomeDone && !slices.Equal(a.Who, []string{string(SeatReviewer)})','false',FLOW],
   ['a flow file has a state nobody can reach','flow','!reached[s.Key] && !s.Retired','false',FLOW],
+  ['a flow file leaves nobody when the reporter is gone','flow','return slices.Contains(a.From, s.Key) && a.forManagers()','return true',FLOW],
   ['a flow file has a dead end','flow','!ends[s.Key]','false',FLOW],
   ['a flow file drops a state tickets are in','service','len(gone) > 0','false',FLOW],
 ]

@@ -339,7 +339,8 @@ func (m *Memory) Notices(_ context.Context, person string, limit int) ([]StoredN
 		}
 		if n.person == person {
 			e := m.events[n.event-1]
-			out = append(out, StoredNotice{ID: int64(i + 1), Reason: n.reason, Read: !n.read.IsZero(), Title: m.tickets[e.Ticket-1].Title, Event: e.clone()})
+			t := m.tickets[e.Ticket-1]
+			out = append(out, StoredNotice{ID: int64(i + 1), Reason: n.reason, Read: !n.read.IsZero(), Kind: t.Kind, Title: t.Title, Event: e.clone()})
 		}
 	}
 	return out, nil
@@ -357,11 +358,11 @@ func (m *Memory) Unread(_ context.Context, person string) (int, error) {
 	return unread, nil
 }
 
-func (m *Memory) ReadNotices(_ context.Context, person string, upTo int64, at time.Time) error {
+func (m *Memory) ReadNotices(_ context.Context, person string, from, upTo int64, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.notices {
-		if n := &m.notices[i]; n.person == person && int64(i+1) <= upTo && n.read.IsZero() {
+		if n, id := &m.notices[i], int64(i+1); n.person == person && from <= id && id <= upTo && n.read.IsZero() {
 			n.read = at
 		}
 	}

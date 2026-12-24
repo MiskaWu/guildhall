@@ -216,7 +216,7 @@ func TestTrackerTimeoutsAndCancellation(t *testing.T) {
 		"FileBytes":   func(ctx context.Context) error { _, err := s.FileBytes(ctx, "f"); return err },
 		"Notices":     func(ctx context.Context) error { _, err := s.Notices(ctx, "bob", 5); return err },
 		"Unread":      func(ctx context.Context) error { _, err := s.Unread(ctx, "bob"); return err },
-		"ReadNotices": func(ctx context.Context) error { return s.ReadNotices(ctx, "bob", 5, t0) },
+		"ReadNotices": func(ctx context.Context) error { return s.ReadNotices(ctx, "bob", 0, 5, t0) },
 	}
 	for name, write := range trackerWrites(s, k) {
 		calls[name] = func(ctx context.Context) error { return write(ctx, trackerEvent(k), nil) }
