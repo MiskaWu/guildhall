@@ -2,18 +2,28 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"guildhall/internal/knowledge"
 	"guildhall/internal/tracker"
 )
 
 // TrackerStore keeps Team Tracker in PostgreSQL (the tables whose names start
 // with tracker_). Like Repository it holds no rules.
 //
-// TODO(task 2): every method.
+// Concurrency: every write to a ticket first updates the ticket's own row and
+// so waits for any other write to it. What follows in the transaction (count
+// the files, add the event) sees everything written before, and the events of
+// a ticket get their IDs in the order they are committed.
 type TrackerStore struct{ pool *pgxpool.Pool }
 
 var _ tracker.Repository = (*TrackerStore)(nil)
@@ -21,62 +31,512 @@ var _ tracker.Repository = (*TrackerStore)(nil)
 // Tracker is the TrackerStore on the Repository's pool.
 func (r *Repository) Tracker() *TrackerStore { return &TrackerStore{pool: r.pool} }
 
-var errUnbuilt = errors.New("store: tracker: not built yet")
+// trackerFail is fail for this module: a missing row is tracker.ErrNotFound,
+// the module's own errors stay as they are, and text the database cannot hold
+// is tracker.ErrInvalid.
+func trackerFail(ctx context.Context, op string, err error) error {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return tracker.ErrNotFound
+	case errors.Is(err, tracker.ErrNotFound), errors.Is(err, tracker.ErrConflict), errors.Is(err, tracker.ErrTooManyFiles):
+		return err
+	}
+	err = fail(ctx, "tracker: "+op, err)
+	var c *classified
+	if errors.As(err, &c) && c.kind == knowledge.ErrInvalid {
+		c.kind = tracker.ErrInvalid
+	}
+	return err
+}
 
-func (*TrackerStore) Person(ctx context.Context, subject string) (tracker.Person, error) {
-	return tracker.Person{}, errUnbuilt
+// storable reports whether PostgreSQL can hold s as text. Nothing is stored
+// under a name it cannot hold, so looking for one is ErrNotFound.
+func storable(s string) bool { return utf8.ValidString(s) && !strings.Contains(s, "\x00") }
+
+// inTx runs f in a transaction that is committed only if f succeeds.
+func (s *TrackerStore) inTx(ctx context.Context, op string, opts pgx.TxOptions, f func(pgx.Tx) error) error {
+	tx, err := s.pool.BeginTx(ctx, opts)
+	if err != nil {
+		return trackerFail(ctx, op, err)
+	}
+	defer tx.Rollback(ctx)
+	if err := f(tx); err != nil {
+		return trackerFail(ctx, op, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return trackerFail(ctx, op, err)
+	}
+	return nil
 }
-func (*TrackerStore) People(ctx context.Context) ([]tracker.Person, error) {
-	return nil, errUnbuilt
+
+func orNull(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
-func (*TrackerStore) SeePerson(ctx context.Context, p tracker.Person) (tracker.Person, error) {
-	return tracker.Person{}, errUnbuilt
+
+// People
+
+const personColumns = `subject, name, display_name, role, active, first_seen, last_seen`
+
+func scanPerson(row pgx.CollectableRow) (p tracker.Person, err error) {
+	err = row.Scan(&p.Subject, &p.Account, &p.DisplayName, &p.Role, &p.Active, &p.FirstSeen, &p.LastSeen)
+	p.FirstSeen, p.LastSeen = p.FirstSeen.UTC(), p.LastSeen.UTC()
+	return p, err
 }
-func (*TrackerStore) SetPerson(ctx context.Context, c tracker.PersonChange) (tracker.Person, error) {
-	return tracker.Person{}, errUnbuilt
+
+// one runs a query that returns a row at most; none is tracker.ErrNotFound.
+func one[T any](ctx context.Context, s *TrackerStore, op string, scan pgx.RowToFunc[T], sql string, args ...any) (T, error) {
+	rows, _ := s.pool.Query(ctx, sql, args...) // CollectOneRow returns its error
+	v, err := pgx.CollectOneRow(rows, scan)
+	if err != nil {
+		var zero T
+		return zero, trackerFail(ctx, op, err)
+	}
+	return v, nil
 }
-func (*TrackerStore) StatesInUse(ctx context.Context) ([]tracker.StateRef, error) {
-	return nil, errUnbuilt
+
+// all runs a query and returns every row.
+func all[T any](ctx context.Context, s *TrackerStore, op string, scan pgx.RowToFunc[T], sql string, args ...any) ([]T, error) {
+	rows, _ := s.pool.Query(ctx, sql, args...) // CollectRows returns its error
+	list, err := pgx.CollectRows(rows, scan)
+	if err != nil {
+		return nil, trackerFail(ctx, op, err)
+	}
+	return list, nil
 }
-func (*TrackerStore) Ticket(ctx context.Context, id int64) (tracker.Ticket, error) {
-	return tracker.Ticket{}, errUnbuilt
+
+// Person implements tracker.Repository.
+func (s *TrackerStore) Person(ctx context.Context, subject string) (tracker.Person, error) {
+	if !storable(subject) {
+		return tracker.Person{}, tracker.ErrNotFound
+	}
+	return one(ctx, s, "read person", scanPerson, `SELECT `+personColumns+` FROM tracker_people WHERE subject = $1`, subject)
 }
-func (*TrackerStore) Load(ctx context.Context, id int64) (tracker.Record, error) {
-	return tracker.Record{}, errUnbuilt
+
+// People implements tracker.Repository.
+func (s *TrackerStore) People(ctx context.Context) ([]tracker.Person, error) {
+	return all(ctx, s, "list people", scanPerson, `SELECT `+personColumns+` FROM tracker_people ORDER BY subject COLLATE "C"`)
 }
-func (*TrackerStore) List(ctx context.Context, f tracker.Filter) ([]tracker.Ticket, error) {
-	return nil, errUnbuilt
+
+// SeePerson implements tracker.Repository.
+func (s *TrackerStore) SeePerson(ctx context.Context, p tracker.Person) (tracker.Person, error) {
+	return one(ctx, s, "record visit", scanPerson, `INSERT INTO tracker_people (`+personColumns+`)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (subject) DO UPDATE SET name = EXCLUDED.name, last_seen = EXCLUDED.last_seen
+		RETURNING `+personColumns, p.Subject, p.Account, p.DisplayName, p.Role, p.Active, p.FirstSeen, p.LastSeen)
 }
-func (*TrackerStore) Inbox(ctx context.Context, q tracker.Inbox) ([]tracker.Ticket, error) {
-	return nil, errUnbuilt
+
+// SetPerson implements tracker.Repository.
+func (s *TrackerStore) SetPerson(ctx context.Context, c tracker.PersonChange) (tracker.Person, error) {
+	return one(ctx, s, "change person", scanPerson, `UPDATE tracker_people SET role = $2, display_name = $3, active = $4
+		WHERE subject = $1 RETURNING `+personColumns, c.Subject, c.Role, c.DisplayName, c.Active)
 }
-func (*TrackerStore) Create(ctx context.Context, t tracker.Ticket, e tracker.Event, to []tracker.Recipient) (int64, error) {
-	return 0, errUnbuilt
+
+// Reading tickets
+
+// The columns scanTicket reads, with the long texts and without.
+const (
+	ticketStart  = `id, rev, kind, state, title, `
+	ticketLong   = `body, steps, actual, expected, acceptance`
+	ticketNoLong = `'', '', '', '', ''`
+	ticketEnd    = `, rank, priority, project, milestone, found_version, fixed_version, coalesce(to_char(due, 'YYYY-MM-DD'), ''),
+		coalesce(assignee, ''), coalesce(reviewer, ''), reporter, source, source_ref, created, updated, closed`
+	ticketColumns = ticketStart + ticketLong + ticketEnd
+	ticketBrief   = ticketStart + ticketNoLong + ticketEnd
+)
+
+func scanTicket(row pgx.CollectableRow) (t tracker.Ticket, err error) {
+	var closed *time.Time
+	err = row.Scan(&t.ID, &t.Rev, &t.Kind, &t.State, &t.Title, &t.Body, &t.Steps, &t.Actual, &t.Expected, &t.Acceptance,
+		&t.Rank, &t.Priority, &t.Project, &t.Milestone, &t.FoundVersion, &t.FixedVersion, &t.Due,
+		&t.Assignee, &t.Reviewer, &t.Reporter, &t.Source, &t.SourceRef, &t.Created, &t.Updated, &closed)
+	t.Created, t.Updated, t.Closed = t.Created.UTC(), t.Updated.UTC(), utc(closed)
+	return t, err
 }
-func (*TrackerStore) Update(ctx context.Context, t tracker.Ticket, e tracker.Event, to []tracker.Recipient) error {
-	return errUnbuilt
+
+const eventColumns = `e.id, e.ticket, e.at, e.actor, e.kind, e.action, e.from_state, e.to_state, e.note, e.changes`
+
+// eventInto is where to scan eventColumns; done finishes the event after it.
+func eventInto(e *tracker.Event) (into []any, done func()) {
+	return []any{&e.ID, &e.Ticket, &e.At, &e.Actor, &e.Kind, &e.Action, &e.From, &e.To, &e.Note, &e.Changes}, func() {
+		e.At = e.At.UTC()
+		if len(e.Changes) == 0 {
+			e.Changes = nil
+		}
+	}
 }
-func (*TrackerStore) Comment(ctx context.Context, e tracker.Event, to []tracker.Recipient) (tracker.Event, error) {
-	return tracker.Event{}, errUnbuilt
+
+const fileColumns = `id, ticket, name, type, size, added_by, added, removed`
+
+func scanFile(row pgx.CollectableRow) (f tracker.File, err error) {
+	var removed *time.Time
+	err = row.Scan(&f.ID, &f.Ticket, &f.Name, &f.Type, &f.Size, &f.AddedBy, &f.Added, &removed)
+	f.Added, f.Removed = f.Added.UTC(), utc(removed)
+	return f, err
 }
-func (*TrackerStore) AddFile(ctx context.Context, f tracker.File, raw []byte, max int, e tracker.Event) error {
-	return errUnbuilt
+
+// StatesInUse implements tracker.Repository.
+func (s *TrackerStore) StatesInUse(ctx context.Context) ([]tracker.StateRef, error) {
+	return all(ctx, s, "list states", pgx.RowToStructByPos[tracker.StateRef], `SELECT DISTINCT kind, state FROM tracker_tickets`)
 }
-func (*TrackerStore) RemoveFile(ctx context.Context, id string, e tracker.Event) error {
-	return errUnbuilt
+
+// Ticket implements tracker.Repository.
+func (s *TrackerStore) Ticket(ctx context.Context, id int64) (tracker.Ticket, error) {
+	return one(ctx, s, "read ticket", scanTicket, `SELECT `+ticketColumns+` FROM tracker_tickets WHERE id = $1`, id)
 }
-func (*TrackerStore) File(ctx context.Context, id string) (tracker.File, error) {
-	return tracker.File{}, errUnbuilt
+
+// Load implements tracker.Repository. Its three statements see one snapshot.
+func (s *TrackerStore) Load(ctx context.Context, id int64) (tracker.Record, error) {
+	var rec tracker.Record
+	err := s.inTx(ctx, "load ticket", pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		b := &pgx.Batch{}
+		b.Queue(`SELECT `+ticketColumns+` FROM tracker_tickets WHERE id = $1`, id).Query(func(rows pgx.Rows) (err error) {
+			rec.Ticket, err = pgx.CollectOneRow(rows, scanTicket)
+			return err
+		})
+		b.Queue(`SELECT `+eventColumns+` FROM tracker_events e WHERE e.ticket = $1 ORDER BY e.id`, id).Query(func(rows pgx.Rows) (err error) {
+			rec.Events, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (e tracker.Event, err error) {
+				into, done := eventInto(&e)
+				err = row.Scan(into...)
+				done()
+				return e, err
+			})
+			return err
+		})
+		b.Queue(`SELECT `+fileColumns+` FROM tracker_files WHERE ticket = $1 AND removed IS NULL
+			ORDER BY added, id COLLATE "C"`, id).Query(func(rows pgx.Rows) (err error) {
+			rec.Files, err = pgx.CollectRows(rows, scanFile)
+			return err
+		})
+		return tx.SendBatch(ctx, b).Close()
+	})
+	if err != nil {
+		return tracker.Record{}, err
+	}
+	return rec, nil
 }
-func (*TrackerStore) FileBytes(ctx context.Context, id string) ([]byte, error) {
-	return nil, errUnbuilt
+
+// trackerArgs collects the arguments of a statement put together in pieces.
+type trackerArgs []any
+
+// add returns the placeholder for v.
+func (a *trackerArgs) add(v any) string {
+	*a = append(*a, v)
+	return "$" + strconv.Itoa(len(*a))
 }
-func (*TrackerStore) Notices(ctx context.Context, person string, limit int) ([]tracker.StoredNotice, error) {
-	return nil, errUnbuilt
+
+// states is the condition that a ticket is in one of refs. It is one
+// comparison per kind, which the indexes ending in state can answer.
+func (a *trackerArgs) states(refs []tracker.StateRef) string {
+	var or []string
+	for _, k := range tracker.Kinds() {
+		var keys []string
+		for _, r := range refs {
+			if r.Kind == k {
+				keys = append(keys, r.State)
+			}
+		}
+		if keys != nil {
+			or = append(or, fmt.Sprintf(`kind = %s AND state = ANY(%s)`, a.add(k), a.add(keys)))
+		}
+	}
+	if or == nil {
+		return `false`
+	}
+	return `(` + strings.Join(or, ` OR `) + `)`
 }
-func (*TrackerStore) Unread(ctx context.Context, person string) (int, error) {
-	return 0, errUnbuilt
+
+// planned has PostgreSQL plan the statement for these arguments every time. As
+// a named statement it could settle for one plan for all arguments, and for a
+// manager's inbox that plan reads the whole table.
+func planned(args []any) []any { return append([]any{pgx.QueryExecModeCacheDescribe}, args...) }
+
+// likeLiteral escapes what LIKE gives a meaning.
+var likeLiteral = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// List implements tracker.Repository.
+func (s *TrackerStore) List(ctx context.Context, f tracker.Filter) ([]tracker.Ticket, error) {
+	if f.Limit <= 0 {
+		return nil, nil
+	}
+	sql, args := listSQL(f)
+	return all(ctx, s, "list tickets", scanTicket, sql, planned(args)...)
 }
-func (*TrackerStore) ReadNotices(ctx context.Context, person string, upTo int64, at time.Time) error {
-	return errUnbuilt
+
+func listSQL(f tracker.Filter) (string, []any) {
+	var a trackerArgs
+	var found []string // what Number is an exception to
+	for _, w := range f.Words {
+		// COLLATE "C": only ASCII letters match in either case, whatever the
+		// locale of the database.
+		p := a.add(`%` + likeLiteral.Replace(w) + `%`)
+		found = append(found, fmt.Sprintf(`(title COLLATE "C" ILIKE %s OR body COLLATE "C" ILIKE %[1]s)`, p))
+	}
+	if f.States != nil {
+		found = append(found, a.states(f.States))
+	}
+	where := []string{`true`}
+	if len(found) > 0 {
+		cond := strings.Join(found, ` AND `)
+		if f.Number != 0 {
+			cond = fmt.Sprintf(`(%s OR id = %s)`, cond, a.add(f.Number))
+		}
+		where = append(where, cond)
+	}
+	for _, eq := range []struct{ column, value string }{
+		{"kind", string(f.Kind)}, {"rank", f.Rank}, {"assignee", f.Assignee}, {"reporter", f.Reporter}, {"milestone", f.Milestone},
+	} {
+		if eq.value != "" {
+			where = append(where, eq.column+` = `+a.add(eq.value))
+		}
+	}
+	if f.After != nil {
+		where = append(where, fmt.Sprintf(`(updated, id) < (%s, %s)`, a.add(f.After.Updated), a.add(f.After.ID)))
+	}
+	return `SELECT ` + ticketBrief + ` FROM tracker_tickets WHERE ` + strings.Join(where, ` AND `) +
+		` ORDER BY updated DESC, id DESC LIMIT ` + a.add(f.Limit), a
+}
+
+// Inbox implements tracker.Repository.
+func (s *TrackerStore) Inbox(ctx context.Context, q tracker.Inbox) ([]tracker.Ticket, error) {
+	sql, args, err := inboxSQL(q)
+	if err != nil || sql == "" {
+		return nil, err
+	}
+	return all(ctx, s, "read inbox", scanTicket, sql, planned(args)...)
+}
+
+// inboxSQL returns no statement when q can hold nothing. Every alternative
+// names its states, so that each is a lookup in an index.
+func inboxSQL(q tracker.Inbox) (string, []any, error) {
+	var a trackerArgs
+	var or []string
+	if q.Person != "" && len(q.States) > 0 {
+		person, states := a.add(q.Person), a.states(q.States)
+		for _, seat := range []string{"reporter", "assignee", "reviewer"} {
+			or = append(or, fmt.Sprintf(`%s = %s AND %s`, seat, person, states))
+		}
+	}
+	if len(q.All) > 0 {
+		or = append(or, a.states(q.All))
+	}
+	vacant := map[tracker.Seat][]tracker.StateRef{}
+	for _, v := range q.Vacant {
+		vacant[v.Seat] = append(vacant[v.Seat], v.StateRef)
+	}
+	for _, seat := range tracker.Seats() {
+		if vacant[seat] == nil {
+			continue
+		}
+		if seat != tracker.SeatReporter && seat != tracker.SeatAssignee && seat != tracker.SeatReviewer {
+			return "", nil, fmt.Errorf("store: tracker: read inbox: %q is not a seat of a ticket", seat)
+		}
+		or = append(or, fmt.Sprintf(`%s AND (%s IS NULL OR %[2]s IN (SELECT subject FROM tracker_people WHERE NOT active))`,
+			a.states(vacant[seat]), seat))
+	}
+	if or == nil {
+		return "", nil, nil
+	}
+	return `SELECT ` + ticketBrief + ` FROM tracker_tickets WHERE ` + strings.Join(or, ` OR `), a, nil
+}
+
+// Writing tickets
+
+// record adds e to the ticket's history and notifies to. It returns the
+// event's ID.
+func record(ctx context.Context, tx pgx.Tx, ticket int64, e tracker.Event, to []tracker.Recipient) (id int64, err error) {
+	changes := []byte(`{}`)
+	if len(e.Changes) > 0 {
+		if changes, err = json.Marshal(e.Changes); err != nil {
+			return 0, err
+		}
+	}
+	people, reasons := make([]string, len(to)), make([]string, len(to))
+	for i, r := range to {
+		people[i], reasons[i] = r.Person, string(r.Reason)
+	}
+	err = tx.QueryRow(ctx, `WITH e AS (
+			INSERT INTO tracker_events (ticket, at, actor, kind, action, from_state, to_state, note, changes)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id
+		), n AS (
+			INSERT INTO tracker_notices (person, event, reason)
+			SELECT r.person, e.id, r.reason FROM e, unnest($10::text[], $11::text[]) AS r (person, reason)
+		)
+		SELECT id FROM e`,
+		ticket, e.At, e.Actor, e.Kind, e.Action, e.From, e.To, e.Note, changes, people, reasons).Scan(&id)
+	return id, err
+}
+
+// touch moves the ticket's Updated up to at, never back, and locks its row.
+func touch(ctx context.Context, tx pgx.Tx, ticket int64, at time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE tracker_tickets SET updated = greatest(updated, $2) WHERE id = $1`, ticket, at)
+	if err == nil && tag.RowsAffected() == 0 {
+		return tracker.ErrNotFound
+	}
+	return err
+}
+
+// Create implements tracker.Repository.
+func (s *TrackerStore) Create(ctx context.Context, t tracker.Ticket, e tracker.Event, to []tracker.Recipient) (id int64, err error) {
+	err = s.inTx(ctx, "open ticket", pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO tracker_tickets (rev, kind, state, title, body, steps, actual, expected, acceptance,
+				rank, priority, project, milestone, found_version, fixed_version, due, assignee, reviewer,
+				reporter, source, source_ref, created, updated, closed)
+			VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, nullif($15, '')::date, nullif($16, ''), nullif($17, ''),
+				$18, $19, $20, $21, $22, $23) RETURNING id`,
+			t.Kind, t.State, t.Title, t.Body, t.Steps, t.Actual, t.Expected, t.Acceptance,
+			t.Rank, t.Priority, t.Project, t.Milestone, t.FoundVersion, t.FixedVersion, t.Due, t.Assignee, t.Reviewer,
+			t.Reporter, t.Source, t.SourceRef, t.Created, t.Updated, orNull(t.Closed)).Scan(&id); err != nil {
+			return err
+		}
+		_, err := record(ctx, tx, id, e, to)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// Update implements tracker.Repository. Of several writers holding the same
+// Rev one updates the row; the others wait for it, look at the condition
+// again and match nothing.
+func (s *TrackerStore) Update(ctx context.Context, t tracker.Ticket, e tracker.Event, to []tracker.Recipient) error {
+	return s.inTx(ctx, "change ticket", pgx.TxOptions{}, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE tracker_tickets SET rev = rev + 1, state = $3, title = $4, body = $5, steps = $6, actual = $7,
+				expected = $8, acceptance = $9, rank = $10, priority = $11, project = $12, milestone = $13, found_version = $14,
+				fixed_version = $15, due = nullif($16, '')::date, assignee = nullif($17, ''), reviewer = nullif($18, ''),
+				updated = greatest(updated, $19), closed = $20
+			WHERE id = $1 AND rev = $2`,
+			t.ID, t.Rev, t.State, t.Title, t.Body, t.Steps, t.Actual, t.Expected, t.Acceptance, t.Rank, t.Priority, t.Project,
+			t.Milestone, t.FoundVersion, t.FixedVersion, t.Due, t.Assignee, t.Reviewer, t.Updated, orNull(t.Closed))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			// Only to name the reason: tickets are never deleted.
+			var there bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tracker_tickets WHERE id = $1)`, t.ID).Scan(&there); err != nil {
+				return err
+			}
+			if !there {
+				return tracker.ErrNotFound
+			}
+			return tracker.ErrConflict
+		}
+		_, err = record(ctx, tx, t.ID, e, to)
+		return err
+	})
+}
+
+// Comment implements tracker.Repository.
+func (s *TrackerStore) Comment(ctx context.Context, e tracker.Event, to []tracker.Recipient) (tracker.Event, error) {
+	err := s.inTx(ctx, "comment", pgx.TxOptions{}, func(tx pgx.Tx) (err error) {
+		if err = touch(ctx, tx, e.Ticket, e.At); err == nil {
+			e.ID, err = record(ctx, tx, e.Ticket, e, to)
+		}
+		return err
+	})
+	if err != nil {
+		return tracker.Event{}, err
+	}
+	return e, nil
+}
+
+// Files
+
+// AddFile implements tracker.Repository. The ticket's row is locked before
+// the files are counted, so nobody else can add one in between.
+func (s *TrackerStore) AddFile(ctx context.Context, f tracker.File, raw []byte, max int, e tracker.Event) error {
+	return s.inTx(ctx, "add file", pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := touch(ctx, tx, f.Ticket, e.At); err != nil {
+			return err
+		}
+		var there int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM tracker_files WHERE ticket = $1 AND removed IS NULL`, f.Ticket).Scan(&there); err != nil {
+			return err
+		}
+		if there >= max {
+			return tracker.ErrTooManyFiles
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO tracker_files (id, ticket, name, type, size, raw, added_by, added, removed)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			f.ID, f.Ticket, f.Name, f.Type, f.Size, raw, f.AddedBy, f.Added, orNull(f.Removed)); err != nil {
+			return err
+		}
+		_, err := record(ctx, tx, f.Ticket, e, nil)
+		return err
+	})
+}
+
+// RemoveFile implements tracker.Repository.
+func (s *TrackerStore) RemoveFile(ctx context.Context, id string, e tracker.Event) error {
+	if !storable(id) {
+		return tracker.ErrNotFound
+	}
+	return s.inTx(ctx, "remove file", pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var ticket int64
+		if err := tx.QueryRow(ctx, `SELECT ticket FROM tracker_files WHERE id = $1`, id).Scan(&ticket); err != nil {
+			return err
+		}
+		if err := touch(ctx, tx, ticket, e.At); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE tracker_files SET removed = $2 WHERE id = $1 AND removed IS NULL`, id, e.At)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return tracker.ErrNotFound
+		}
+		_, err = record(ctx, tx, ticket, e, nil)
+		return err
+	})
+}
+
+// File implements tracker.Repository.
+func (s *TrackerStore) File(ctx context.Context, id string) (tracker.File, error) {
+	if !storable(id) {
+		return tracker.File{}, tracker.ErrNotFound
+	}
+	return one(ctx, s, "read file", scanFile, `SELECT `+fileColumns+` FROM tracker_files WHERE id = $1`, id)
+}
+
+// FileBytes implements tracker.Repository.
+func (s *TrackerStore) FileBytes(ctx context.Context, id string) ([]byte, error) {
+	if !storable(id) {
+		return nil, tracker.ErrNotFound
+	}
+	return one(ctx, s, "read file bytes", pgx.RowTo[[]byte], `SELECT raw FROM tracker_files WHERE id = $1`, id)
+}
+
+// Notices
+
+// Notices implements tracker.Repository.
+func (s *TrackerStore) Notices(ctx context.Context, person string, limit int) ([]tracker.StoredNotice, error) {
+	return all(ctx, s, "list notices", func(row pgx.CollectableRow) (n tracker.StoredNotice, err error) {
+		into, done := eventInto(&n.Event)
+		err = row.Scan(append([]any{&n.ID, &n.Reason, &n.Read, &n.Title}, into...)...)
+		done()
+		return n, err
+	}, `SELECT n.id, n.reason, n.read IS NOT NULL, t.title, `+eventColumns+`
+		FROM (SELECT * FROM tracker_notices WHERE person = $1 ORDER BY id DESC LIMIT $2) n
+		JOIN tracker_events e ON e.id = n.event JOIN tracker_tickets t ON t.id = e.ticket
+		ORDER BY n.id DESC`, person, max(limit, 0))
+}
+
+// Unread implements tracker.Repository.
+func (s *TrackerStore) Unread(ctx context.Context, person string) (int, error) {
+	return one(ctx, s, "count notices", pgx.RowTo[int], `SELECT count(*) FROM tracker_notices WHERE person = $1 AND read IS NULL`, person)
+}
+
+// ReadNotices implements tracker.Repository.
+func (s *TrackerStore) ReadNotices(ctx context.Context, person string, upTo int64, at time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE tracker_notices SET read = $3
+		WHERE person = $1 AND id <= $2 AND read IS NULL`, person, upTo, at); err != nil {
+		return trackerFail(ctx, "mark notices", err)
+	}
+	return nil
 }

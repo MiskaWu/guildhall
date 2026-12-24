@@ -91,7 +91,9 @@ for (const name of ['TestLibraryMatchesModel', 'TestTextPostgreSQLRejectsIsInval
   'TestSaveTimeoutGrowsWithTheText', 'TestSessionStoreConformance', 'TestSessionsAtRest', 'TestSessionsNeedTheKeyTheyWereWrittenWith',
   'TestSessionKeyMustBeLongEnough', 'TestExpiredSessionsAreDeleted', 'TestCreateNeverReplacesAnotherSession', 'TestSessionQueriesClassifyTimeouts',
   'TestClaimIsHeldUntilItsTimeUpdateOrDelete', 'TestClaimGoesToExactlyOneOfManyServers',
-  'TestSearchNeverReadsWhatTheViewerCannotSee', 'TestSearchTextAndSignatureMatchTheDatabase', 'TestSearchNeverMissesAPieceOfTheText']) {
+  'TestSearchNeverReadsWhatTheViewerCannotSee', 'TestSearchTextAndSignatureMatchTheDatabase', 'TestSearchNeverMissesAPieceOfTheText',
+  'TestTrackerRepositoryConformance', 'TestTrackerWritesAreWholeOrNotAtAll', 'TestTrackerTextPostgreSQLRejectsIsInvalid',
+  'TestTrackerTimeoutsAndCancellation', 'TestTrackerListsUseIndexes']) {
   assert.ok(declared.includes(name), `${name} is no longer declared`)
 }
 // The model must really have enumerated every history of the configured
