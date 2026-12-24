@@ -25,11 +25,17 @@ const run=(test,overlay)=>new Promise((done,fail)=>{
 const MODEL='^TestRules$', FLOW='^TestFlow'
 const mutations=[
   // [what goes wrong, file, original, mistake, who has to notice]
-  ['the reviewer can be the assignee','rules','t.Assignee != "" && t.Assignee == t.Reviewer','false'],
-  ['the assignee hands on the work and reviews it','rules','worker != "" && worker == t.Reviewer','false'],
+  ['the reviewer can be the assignee','rules','t.Reviewer == t.Assignee || slices.Contains(barred, t.Reviewer)','slices.Contains(barred, t.Reviewer)'],
+  ['the assignee hands on the work and reviews it','service','sender, worker = v.Subject, t.Assignee','sender = v.Subject'],
+  ['whoever sends the work reviews it','service','sender, worker = v.Subject, t.Assignee','worker = t.Assignee'],
+  ['once the review has begun anybody can become the reviewer','service','sender, worker := s.flow.sending(r)','sender, worker := "", ""'],
+  ['the page does not say who sent the work','rules','return e.Actor, e.Changes[Assignee][0]','return "", e.Changes[Assignee][0]'],
   ['reading one notice reads the older ones','service','s.repo.ReadNotices(ctx, v.Subject, from, upTo, sc.now)','s.repo.ReadNotices(ctx, v.Subject, 0, upTo, sc.now)'],
   ['the assignee can press the reviewer\'s buttons','rules','return t.holder(Seat(who)) == p.Subject','return t.holder(Seat(who)) == p.Subject || t.Assignee == p.Subject'],
-  ['an old rev is good enough','service','err == nil && t.Rev != rev','false'],
+  ['an old rev is good enough','service','err == nil && r.Ticket.Rev != rev','false'],
+  ['a person is set without looking at what changed since','service','old.Rev != c.Rev','old.Rev < 0'],
+  ['the same request opens a second ticket','service','s.repo.Create(ctx, t, key, Event{','s.repo.Create(ctx, t, "", Event{'],
+  ['a file name turns the text around','service','unicode.Is(unicode.Bidi_Control, r)','false'],
   ['whoever did it gets a notice, too','rules','subject == sc.me.Subject || !p.Active','!p.Active'],
   ['deactivated people get notices','rules','subject == sc.me.Subject || !p.Active','subject == sc.me.Subject'],
   ['a ticket can be given to somebody deactivated','rules','case Assignee:\n\t\treturn sc.people[value].Active','case Assignee:\n\t\treturn sc.people[value].Subject != ""'],
@@ -51,7 +57,9 @@ const mutations=[
   ['a flow file lets a ticket be done without a review','flow','to.Outcome == outcomeDone && s.Category != Review','s.Category == ""',FLOW],
   ['a flow file lets others than the reviewer pass','flow','to.Outcome == outcomeDone && !slices.Equal(a.Who, []string{string(SeatReviewer)})','false',FLOW],
   ['a flow file has a state nobody can reach','flow','!reached[s.Key] && !s.Retired','false',FLOW],
-  ['a flow file leaves nobody when the reporter is gone','flow','return slices.Contains(a.From, s.Key) && a.forManagers()','return true',FLOW],
+  ['a flow file leaves nobody when the reporter is gone','flow','!a.withManagers(flow.category(from))','false',FLOW],
+  ['a flow file gives the managers a button that leads nowhere','flow','!left[s.Key]','!slices.ContainsFunc(flow.Actions, func(a actionFlow) bool { return slices.Contains(a.From, s.Key) && a.withManagers(s.Category) }) && s.Category != Closed',FLOW],
+  ['a flow file finishes work nobody has reviewed','service','u.Closed != (st.Category == Closed)','st.Key == ""',FLOW],
   ['a flow file has a dead end','flow','!ends[s.Key]','false',FLOW],
   ['a flow file drops a state tickets are in','service','len(gone) > 0','false',FLOW],
 ]

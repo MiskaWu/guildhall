@@ -2,9 +2,8 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {useEffect, useEffectEvent, useRef, useState} from 'react'
 import {ApiError, type TrackerFile, type TrackerTicket} from '../../api/index.ts'
-import {fileError} from '../../api/tracker/errors.ts'
-import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {readDraft, writeDraft, type Draft} from '../../core/tracker/ticketDraft.ts'
+import {fileProblem} from '../../core/tracker/whyNot.ts'
 import {useApi} from '../apiContext.tsx'
 import {useSession} from '../session.tsx'
 import {trackerKey, useTrackerPeople} from './queries.ts'
@@ -39,13 +38,15 @@ export function useTicketCache(id: number) {
       qc.setQueryData<TrackerTicket>(queryKey, (t) => t && change(t))
       void stale(false)
     },
+    /** 被拒絕而且原因是單子變了：重新讀，畫面才對得上。 */
+    reread: () => void stale(false),
   }
 }
 
 /** 人員代號換成名字；名單還沒讀到時，先用工單上看得到的。 */
 export function useNameOf(ticket: TrackerTicket): (subject: string) => string {
   const people = useTrackerPeople()
-  return (subject) => people.data?.find((p) => p.subject === subject)?.name ?? [ticket.reporter, ticket.assignee, ticket.reviewer].find((w) => w?.subject === subject)?.name ?? '另一位'
+  return (subject) => people.data?.find((p) => p.subject === subject)?.name ?? [ticket.reporter, ticket.assignee, ticket.reviewer, ticket.sender].find((w) => w?.subject === subject)?.name ?? '另一位'
 }
 
 const storage = () => window.localStorage
@@ -73,11 +74,7 @@ export function useUploads(id: number, onAdded: (file: TrackerFile) => void) {
   const nextKey = useRef(0)
   const send = useMutation({
     scope: {id: `ticket-files-${id}`}, // 同一個 scope 會排隊
-    mutationFn: async (file: File) => {
-      // 太大的先擋：傳到一半被切斷時，看到的會是「連不上」而不是真正的原因。
-      if (file.size > trackerContract.fileMaxBytes) throw fileError(413)
-      return tracker.addFile(id, file)
-    },
+    mutationFn: (file: File) => tracker.addFile(id, file),
   })
   const drop = (key: number) => setUploads((all) => all.filter((u) => u.key !== key))
   const start = async ({key, file}: Pick<Upload, 'key' | 'file'>) => {
@@ -89,15 +86,20 @@ export function useUploads(id: number, onAdded: (file: TrackerFile) => void) {
     } catch (e) {
       const error = {message: e instanceof Error ? e.message : '沒有傳成功', retry: !(e instanceof ApiError) || e.status === 0 || e.status >= 500}
       setUploads((all) => all.map((u) => (u.key === key ? {...u, error} : u)))
+      if (e instanceof ApiError && e.status === 403) cache.reread()
     }
   }
   return {
     uploads,
     drop,
     add(files: File[]) {
-      const items = files.map((file): Upload => ({key: nextKey.current++, file, error: null}))
+      // 看得出來不收的先擋：傳到一半被切斷時，看到的會是「連不上」而不是真正的原因。
+      const items = files.map((file): Upload => {
+        const why = fileProblem(file)
+        return {key: nextKey.current++, file, error: why ? {message: why, retry: false} : null}
+      })
       setUploads((all) => [...all, ...items])
-      for (const item of items) void start(item)
+      for (const item of items) if (!item.error) void start(item)
     },
     retry(u: Upload) {
       setUploads((all) => all.map((x) => (x.key === u.key ? {...x, error: null} : x)))

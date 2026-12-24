@@ -4,7 +4,8 @@ import {useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type F
 import {flushSync} from 'react-dom'
 import {ApiError, isUnauthenticated, type TrackerField, type TrackerFlowKind} from '../../api/index.ts'
 import {fieldLabels} from '../../core/tracker/labels.ts'
-import {createBody, createErrors, fileProblem, hasContent, missingFields, requiredFields, type Draft} from '../../core/tracker/newTicket.ts'
+import {createBody, createErrors, hasContent, missingFields, requestNamer, requiredFields, type Draft} from '../../core/tracker/newTicket.ts'
+import {createNote, createUnsure, fileProblem, seatClash, type ReviewCase} from '../../core/tracker/whyNot.ts'
 import {Button, Form} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {useSession} from '../session.tsx'
@@ -46,6 +47,7 @@ function NewTicket({kinds}: {kinds: TrackerFlowKind[]}) {
   /** 有值就是工單已經開好，剩下的是附件。 */
   const [created, setCreated] = useState<number | null>(null)
   const nextKey = useRef(1)
+  const [nameRequest] = useState(requestNamer)
   const sending = useRef(false)
   const here = useRef(true)
   useEffect(() => {
@@ -55,6 +57,8 @@ function NewTicket({kinds}: {kinds: TrackerFlowKind[]}) {
     }
   }, [])
   const unsent = files.some((f) => f.state !== 'done')
+  const canPick = (f: TrackerField) => !!kind?.createFields.includes(f)
+  const clash = canPick('assignee') && canPick('reviewer') ? seatClash({assignee: draft.assignee ?? '', reviewer: draft.reviewer ?? ''}, true) : null
   useUnsavedGuard(created === null ? hasContent(draft) || files.length > 0 : unsent)
 
   const open = (id: number) => navigate({to: '/tracker/$id', params: {id: String(id)}, ignoreBlocker: true})
@@ -121,17 +125,19 @@ function NewTicket({kinds}: {kinds: TrackerFlowKind[]}) {
     const form = e.currentTarget
     setProblem(null)
     const missing = missingFields(draft, kind.createNeeds)
-    if (missing.length) return showErrors(form, createErrors(missing))
+    if (missing.length || clash) return showErrors(form, createErrors(missing))
     setErrors({})
     void run(async () => {
       let id: number
       try {
-        id = (await tracker.create({kind: kind.kind, fields: createBody(draft, kind.createFields)})).id
+        const body = {kind: kind.kind, fields: createBody(draft, kind.createFields)}
+        id = (await tracker.create({...body, key: nameRequest(body)})).id
       } catch (err) {
         if (!here.current) return
-        setProblem(err instanceof Error ? err.message : '未知的錯誤')
+        const unsure = !(err instanceof ApiError) || err.status === 0 || err.status >= 500
+        setProblem(unsure ? createUnsure : `開單失敗：${err.message}`)
         if (err instanceof ApiError) {
-          const bad = createErrors(err.missing, err.invalid)
+          const bad = {...createErrors(err.missing, err.invalid), ...(err.code === 'self_review' ? {reviewer: err.message} : {})}
           if (Object.keys(bad).length) showErrors(form, bad)
         }
         return
@@ -181,6 +187,8 @@ function NewTicket({kinds}: {kinds: TrackerFlowKind[]}) {
     )
 
   const required = kind ? requiredFields(kind.createNeeds) : []
+  const review: ReviewCase = {me: subject, assignee: draft.assignee ?? '', sender: '', roles: kind?.reviewerRoles ?? []}
+  const note = kind && createNote(kind)
   return (
     <div className={styles.form} onPaste={kind ? paste : undefined} onDragOver={kind ? drag : undefined} onDrop={kind ? drag : undefined}>
       <div className={pages.actions} role="group" aria-label="類型">
@@ -202,23 +210,24 @@ function NewTicket({kinds}: {kinds: TrackerFlowKind[]}) {
       </div>
       {kind ? (
         <Form className={styles.fields} onSubmit={submit} noValidate>
+          {note ? <p className={`${styles.wide} ${pages.muted}`}>{note}</p> : null}
           {kind.createFields.map((field) => (
             <div key={field} className={wide.includes(field) ? styles.wide : styles.narrow}>
               <FieldInput
                 field={field}
                 label={required.includes(field) ? `${fieldLabels[field]}（必填）` : fieldLabels[field]}
-                reviewerRoles={kind.reviewerRoles}
+                review={review}
                 required={required.includes(field)}
                 value={draft[field] ?? ''}
                 onChange={(value) => setDraft((d) => ({...d, [field]: value}))}
-                error={errors[field] ?? null}
+                error={(clash?.field === field ? clash.why : errors[field]) ?? null}
               />
             </div>
           ))}
           <div className={styles.wide}>{attachments}</div>
           {problem ? (
             <p className={`${styles.wide} ${pages.alert}`} role="alert">
-              開單失敗：{problem}
+              {problem}
             </p>
           ) : null}
           <div className={`${styles.wide} ${pages.actions}`}>

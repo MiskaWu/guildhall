@@ -165,7 +165,8 @@ export interface paths {
          * Attach an image or a short video; does not change rev
          * @description A refused file has no reason in its Problem, the status says why: 413
          *     larger than x-max-bytes, 415 the content is not one of File.type, 409
-         *     the ticket has 20 files already.
+         *     the ticket has 20 files already. On a closed ticket it is 403 with
+         *     reason forbidden, as for removing one.
          */
         post: operations["trackerAddFile"];
         delete?: never;
@@ -271,11 +272,13 @@ export interface components {
             status: number;
             detail?: string;
             /**
-             * @description conflict (409): somebody changed the ticket first; load it again.
+             * @description conflict (409): somebody changed the ticket or person first; load it again.
              *     unavailable_action (409): the ticket's state has no such action now.
              *     missing (422): the fields in missing have to be filled in.
              *     invalid (422): the fields in invalid have a value that is not allowed.
-             *     self_review (422): the reviewer cannot be the assignee.
+             *     self_review (422): the reviewer would be the assignee, or, from the
+             *     action that sends the ticket to review until the review is over,
+             *     whoever did that or was the assignee right before it.
              *     forbidden (403): this person may not do this.
              *     inactive (403): this person has been deactivated.
              * @enum {string}
@@ -289,12 +292,18 @@ export interface components {
             name: string;
         };
         Person: {
+            rev: number;
             subject: string;
             /** @description What to show */
             name: string;
             account: string;
             role: components["schemas"]["Role"];
             active: boolean;
+            /**
+             * Format: date-time
+             * @description Last request, accurate to the hour
+             */
+            lastSeen: string;
         };
         FlowKind: {
             kind: components["schemas"]["Kind"];
@@ -330,7 +339,7 @@ export interface components {
             /** @description Button label */
             name: string;
             to: components["schemas"]["State"];
-            /** @description Still missing on the ticket; note is listed whenever one is required */
+            /** @description Still missing on the ticket; note is listed whenever one is required, and reviewer when it is me and doing this makes me the one who sends the ticket to review */
             needs: components["schemas"]["Need"][];
         };
         /** @description Only the fields sent change. An empty string clears one; due is cleared with null, which assignee and reviewer take as well. */
@@ -386,6 +395,8 @@ export interface components {
             created: string;
             /** Format: date-time */
             closed: string | null;
+            /** @description Who sent the ticket to the review it is in, and so cannot be its reviewer; null outside a review */
+            sender: components["schemas"]["Who"] | null;
             /** @description Fields I can change now */
             editable: components["schemas"]["Field"][];
             actions: components["schemas"]["Action"][];
@@ -538,6 +549,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    rev: number;
                     subject: string;
                     role: components["schemas"]["Role"];
                     /** @description Empty shows the account name */
@@ -636,11 +648,17 @@ export interface operations {
                 "application/json": {
                     kind: components["schemas"]["Kind"];
                     fields: components["schemas"]["Fields"];
+                    /**
+                     * @description Names this request. Sent again with the same key it opens
+                     *     nothing and answers with the ticket the first one opened,
+                     *     as it is now, whatever kind and fields say this time.
+                     */
+                    key?: string;
                 };
             };
         };
         responses: {
-            /** @description The new ticket */
+            /** @description The new ticket, or the one an earlier request with this key opened */
             201: {
                 headers: {
                     Location?: string;

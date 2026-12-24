@@ -74,20 +74,43 @@ test('dave 把 carol 設成 QA；一般成員沒有人員頁', async ({as}) => {
     await expect(page.getByRole('heading', {level: 1})).toHaveText('首頁')
     await expect(page.getByRole('link', {name: '人員'})).toHaveCount(0)
   }
-  const dave = await as('dave')
+  const [dave, late] = [await as('dave'), await as('dave')]
   await dave.goto('/tracker/people')
+  await late.goto('/tracker/people')
+  const stale = late.getByRole('listitem', {name: 'carol'})
+  await expect(stale).toBeVisible()
+  await expect(dave.getByRole('listitem', {name: 'dave'})).toContainText('不能停用自己')
   const carol = dave.getByRole('listitem', {name: 'carol'})
   await choose(dave, carol, '角色', 'QA')
   await carol.getByRole('button', {name: '儲存'}).click()
   await expect(carol.getByRole('status')).toHaveText('已儲存。')
   await dave.reload()
   await expect(carol.getByRole('combobox', {name: '角色'})).toContainText('QA')
+
+  // 早就開著的另一個分頁只改名稱：先說別人改了什麼，再存一次，角色還是 QA。
+  await stale.getByLabel('顯示名稱').fill('卡蘿')
+  await stale.getByRole('button', {name: '儲存'}).click()
+  await expect(stale.getByRole('alert')).toContainText('角色從「成員」改成「QA」')
+  await stale.getByRole('button', {name: '儲存'}).click()
+  await expect(stale.getByRole('status')).toHaveText('已儲存。')
+  await expect(stale.getByRole('combobox', {name: '角色'})).toContainText('QA')
+  await stale.getByLabel('顯示名稱').fill('')
+  await stale.getByRole('button', {name: '儲存'}).click()
+  await expect(stale.getByRole('status')).toHaveText('已儲存。')
+  await expect(stale.locator('strong')).toHaveText('carol')
+})
+
+test('一般成員打開人員頁的網址：說要找誰', async ({as}) => {
+  const bob = await as('bob')
+  await bob.goto('/tracker/people')
+  await expect(bob.getByText(/只有管理者能設定人員。.*請找：dave。/)).toBeVisible()
 })
 
 test('alice 回報 Bug：截圖和影片傳得上去，假冒副檔名的檔案被拒絕', async ({as}) => {
   const alice = await as('alice')
   await alice.goto('/tracker/new')
   await alice.getByRole('button', {name: 'Bug'}).click()
+  await expect(alice.getByText('不用填等級、負責人和驗收人')).toBeVisible()
   await alice.getByRole('textbox', {name: '標題（必填）'}).fill(bug)
   await alice.getByRole('textbox', {name: '重現步驟'}).fill('進設定頁\n按返回')
   await alice.locator('input[type=file]').setInputFiles([
@@ -109,6 +132,7 @@ test('alice 回報 Bug：截圖和影片傳得上去，假冒副檔名的檔案�
   id = Number(new URL(alice.url()).pathname.split('/').pop())
   expect(id).toBeGreaterThan(0)
   await expect(turn(alice)).toContainText('現在輪到全體 QA：確認這個問題')
+  await expect(turn(alice)).toContainText('這一步要由 QA 處理。QA 不在的話，請找 PM、製作人或管理者。')
   const shot = timeline(alice).getByRole('img', {name: '全黑.png'})
   await shot.scrollIntoViewIfNeeded()
   await expect.poll(() => shot.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1)
@@ -136,17 +160,33 @@ test('carol 認證並指派 bob', async ({as}) => {
   await expect(facts(carol)).toContainText('bob')
 })
 
-test('bob 不能驗收自己的單：選不到自己，直接打接口也被拒絕', async ({as}) => {
+test('bob 不能驗收自己的單：不能選自己、看得到原因，直接打接口也被拒絕', async ({as}) => {
   const bob = await as('bob')
   await bob.goto('/tracker')
   await section(bob, '輪到我處理').getByRole('link', {name: new RegExp(bug)}).click()
   await turn(bob).getByRole('button', {name: '開始修正'}).click()
   await expect(turn(bob)).toContainText('繼續處理')
+
+  // dave 是管理者，可以替 bob 送驗，但誰送驗誰就不能驗收：畫面不給選，接口也拒絕。
+  const dave = await as('dave')
+  await open(dave)
+  await turn(dave).getByRole('button', {name: '送驗'}).click()
+  const instead = dave.getByRole('form', {name: '送驗'})
+  await expect(instead).toContainText('這次由你送驗，驗收人要選別人。')
+  await instead.getByRole('combobox', {name: '驗收人'}).click()
+  await expect(dave.getByRole('option', {name: 'dave（這次由你送驗，要由別人驗收）'})).toBeDisabled()
+  const {person: other} = await (await dave.request.get('/api/tracker/me')).json()
+  const {rev: seen} = await (await dave.request.get(`/api/tracker/tickets/${id}`)).json()
+  const byDave = await post(dave, `/tickets/${id}/actions/submit`, {rev: seen, fields: {reviewer: other.subject, fixedVersion: 'v1.2'}, note: '代送'})
+  expect([byDave.status(), (await byDave.json()).reason]).toEqual([422, 'self_review'])
+  await dave.close()
+
   await turn(bob).getByRole('button', {name: '送驗'}).click()
   const form = bob.getByRole('form', {name: '送驗'})
   await form.getByRole('combobox', {name: '驗收人'}).click()
   await expect(bob.getByRole('option', {name: 'carol'})).toBeVisible()
-  await expect(bob.getByRole('option', {name: 'bob'})).toHaveCount(0)
+  await expect(bob.getByRole('option', {name: 'bob'})).toHaveCount(0) // bob 是成員，本來就不能驗收 Bug
+  await expect(form).toContainText('能驗收的角色是')
 
   const {person} = await (await bob.request.get('/api/tracker/me')).json()
   const {rev} = await (await bob.request.get(`/api/tracker/tickets/${id}`)).json()
@@ -161,6 +201,7 @@ test('bob 不能驗收自己的單：選不到自己，直接打接口也被拒�
 
   // 送驗之後：沒有「通過」按鈕，直接打接口也不行，單沒有被動到。
   await expect(turn(bob).getByRole('button')).toHaveText(['回覆'])
+  await expect(turn(bob)).toContainText('你是負責人，不能驗收自己的單。驗收人不在的話，請找 PM、製作人或管理者換一位。')
   const sent = await (await bob.request.get(`/api/tracker/tickets/${id}`)).json()
   const pass = await post(bob, `/tickets/${id}/actions/pass`, {rev: sent.rev})
   expect(pass.status()).toBe(403)
@@ -188,6 +229,8 @@ test('carol 退回一次，bob 重修，再通過', async ({as}) => {
   await open(carol)
   await turn(carol).getByRole('button', {name: '通過'}).click()
   await expect(turn(carol)).toContainText('這張單已經結束')
+  await expect(turn(carol)).toContainText('已經結束的單不能再改，只能回覆。')
+  await expect(section(carol, '附件')).toContainText('不能再加或移除')
   await carol.goto('/tracker/list')
   await expect(carol.getByText('沒有符合條件的工單。')).toBeVisible() // 清單預設只列還沒結束的
   await carol.goto(`/tracker/list?q=${id}`)
@@ -214,7 +257,17 @@ test('兩個分頁同時改同一張單：後送的看到別人改了什麼，�
   const [first, second] = [await as('alice'), await as('alice')]
   await first.goto('/tracker/new?kind=task')
   await first.getByRole('textbox', {name: '標題（必填）'}).fill('整理關卡表')
+  // 伺服器開好了，回應在路上斷掉：畫面說不確定，再按一次到同一張，不會多一張。
+  let opened = 0
+  await first.route('**/api/tracker/tickets', async (route) => {
+    if (route.request().method() !== 'POST' || opened) return route.fallback()
+    opened = (await (await route.fetch()).json()).id
+    await route.abort()
+  })
   await first.getByRole('button', {name: '開單'}).click()
+  await expect(first.getByRole('alert')).toContainText('再按一次「開單」就好')
+  await first.getByRole('button', {name: '開單'}).click()
+  await expect(first).toHaveURL(new RegExp(`/tracker/${opened}$`))
   await expect(turn(first)).toBeVisible()
   const task = Number(new URL(first.url()).pathname.split('/').pop())
   await open(second, task)

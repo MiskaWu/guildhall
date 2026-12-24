@@ -69,9 +69,34 @@ func (a actionFlow) may(t Ticket, p Person) bool {
 	})
 }
 
-// forManagers reports whether some managing role can do a on every ticket.
-func (a actionFlow) forManagers() bool {
-	return slices.ContainsFunc(a.Who, func(who string) bool { return Seat(who) == SeatManager || Role(who).Manager() })
+// withManagers reports whether every managing role can get a done in a state
+// of category c when nobody else is left: by themselves, or by putting
+// somebody in the seat it belongs to, which rule 12 limits.
+func (a actionFlow) withManagers(c Category) bool {
+	has := func(who string) bool { return slices.Contains(a.Who, who) }
+	return has(string(SeatManager)) || has(string(PM)) && has(string(Producer)) && has(string(Admin)) ||
+		has(string(SeatReviewer)) || has(string(SeatAssignee)) && c != Review
+}
+
+// sending is how the ticket of r got into the review it is in: who sent it
+// there, and who had been the assignee if that step replaced them (rule 14).
+// Both are empty outside a review.
+func (f *Flow) sending(r Record) (sender, worker string) {
+	k := r.Ticket.Kind
+	if f.view(k, r.Ticket.State).Category != Review {
+		return "", ""
+	}
+	for _, e := range slices.Backward(r.Events) {
+		if e.Kind == Created || e.Kind == Moved && f.view(k, e.From).Category != Review {
+			return e.Actor, e.Changes[Assignee][0]
+		}
+	}
+	return "", ""
+}
+
+// sends reports whether a takes t to a review it is not in yet.
+func (f *Flow) sends(t Ticket, a actionFlow) bool {
+	return f.view(t.Kind, a.To).Category == Review && f.view(t.Kind, t.State).Category != Review
 }
 
 // holder is who sits in one of the three seats of a ticket.
@@ -230,10 +255,10 @@ func permit(c Changes, can []Field, needs []Need) error {
 }
 
 // apply puts c, which is permitted, into t and then checks what came out:
-// values, the reviewer, and what is needed (rules 14, 16 and 23). worker, if
-// any, is who else cannot be the reviewer. It returns each changed field
-// before and after; nil if there is none.
-func (sc *scene) apply(t *Ticket, c Changes, note string, needs []Need, worker string) (map[Field][2]string, error) {
+// values, the reviewer, and what is needed (rules 14, 16 and 23). barred is
+// who cannot be the reviewer besides the assignee. It returns each changed
+// field before and after; nil if there is none.
+func (sc *scene) apply(t *Ticket, c Changes, note string, needs []Need, barred ...string) (map[Field][2]string, error) {
 	var changed map[Field][2]string
 	var bad []Field
 	for _, f := range FieldsOf(t.Kind) {
@@ -258,7 +283,7 @@ func (sc *scene) apply(t *Ticket, c Changes, note string, needs []Need, worker s
 	if len(bad) > 0 || !plain(note, MaxNote) {
 		return nil, &InvalidError{bad}
 	}
-	if t.Assignee != "" && t.Assignee == t.Reviewer || worker != "" && worker == t.Reviewer {
+	if t.Reviewer != "" && (t.Reviewer == t.Assignee || slices.Contains(barred, t.Reviewer)) {
 		return nil, ErrSelfReview
 	}
 	if missing := t.missing(needs, note); len(missing) > 0 {
@@ -310,10 +335,15 @@ func (sc *scene) rows(list []Ticket) []Row {
 
 func (sc *scene) detail(r Record) Detail {
 	t := r.Ticket
-	d := Detail{Row: sc.row(t), Editable: sc.flow.editable(t, sc.me)}
+	sender, _ := sc.flow.sending(r)
+	d := Detail{Row: sc.row(t), Sender: sc.who(sender), Editable: sc.flow.editable(t, sc.me)}
 	for _, a := range sc.flow.kinds[t.Kind].Actions {
 		if slices.Contains(a.From, t.State) && a.may(t, sc.me) {
-			d.Actions = append(d.Actions, Action{Key: a.Key, Name: a.Name, To: sc.flow.view(t.Kind, a.To), Needs: t.missing(a.Needs, "")})
+			then, needs := t, a.Needs
+			if t.Reviewer == sc.me.Subject && sc.flow.sends(t, a) {
+				then.Reviewer, needs = "", append(slices.Clone(needs), Need(Reviewer))
+			}
+			d.Actions = append(d.Actions, Action{Key: a.Key, Name: a.Name, To: sc.flow.view(t.Kind, a.To), Needs: then.missing(needs, "")})
 		}
 	}
 	for _, f := range r.Files {

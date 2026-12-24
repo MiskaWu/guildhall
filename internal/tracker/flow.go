@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -309,7 +310,14 @@ func (flow kindFlow) checkPaths() error {
 			ends[s.Key] = true
 		}
 	}
+	left := maps.Clone(ends) // the same with nobody but the managers
 	spread(ends, func(a actionFlow, from string) (string, string) { return a.To, from })
+	spread(left, func(a actionFlow, from string) (string, string) {
+		if !a.withManagers(flow.category(from)) {
+			return "", ""
+		}
+		return a.To, from
+	})
 	for _, s := range flow.States {
 		if !reached[s.Key] && !s.Retired {
 			return fmt.Errorf("state %q can never be reached (rule 18)", s.Key)
@@ -318,17 +326,24 @@ func (flow kindFlow) checkPaths() error {
 			return fmt.Errorf("state %q is a dead end: no closed state can be reached from it (rule 18)", s.Key)
 		}
 		if s.Category != Closed && !slices.ContainsFunc(flow.Actions, func(a actionFlow) bool {
-			return slices.Contains(a.From, s.Key) && slices.Contains(a.Who, string(s.Turn))
+			return slices.Contains(a.From, s.Key) && a.To != s.Key && slices.Contains(a.Who, string(s.Turn))
 		}) {
-			return fmt.Errorf("in state %q it is the turn of %s, who has no action there (rule 18)", s.Key, s.Turn)
+			return fmt.Errorf("in state %q it is the turn of %s, who has no action that leads out of it (rule 18)", s.Key, s.Turn)
 		}
-		if (s.Turn == SeatReporter || s.Turn == SeatQA) && !slices.ContainsFunc(flow.Actions, func(a actionFlow) bool {
-			return slices.Contains(a.From, s.Key) && a.forManagers()
-		}) {
-			return fmt.Errorf("in state %q nobody can act once there is no %s: add an action for the managers or a managing role (rule 18)", s.Key, s.Turn)
+		if !left[s.Key] {
+			return fmt.Errorf("in state %q a ticket is stuck once there is no %s and only managers are left: let who of an action that leads on have \"manager\" (rule 18)", s.Key, s.Turn)
 		}
 	}
 	return nil
+}
+
+func (flow kindFlow) category(state string) Category {
+	for _, s := range flow.States {
+		if s.Key == state {
+			return s.Category
+		}
+	}
+	return ""
 }
 
 func (f *Flow) state(k Kind, key string) (stateFlow, bool) {

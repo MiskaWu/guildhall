@@ -9,8 +9,10 @@ import {hasDraft, type Draft} from '../../core/tracker/ticketDraft.ts'
 import {parseTicketId} from '../../core/tracker/ticketId.ts'
 import {differenceSince, hasContent, snapshotOf, startPending, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
 import {turnSentence} from '../../core/tracker/ticketText.ts'
+import {lockedInEdit, whyNot} from '../../core/tracker/whyNot.ts'
 import {Button, Form, TextArea} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
+import {useSession} from '../session.tsx'
 import {useUnsavedGuard} from '../unsaved.tsx'
 import {RankBadge, StateBadge} from './parts.tsx'
 import {useTrackerFlow} from './queries.ts'
@@ -46,6 +48,7 @@ const discard = () => window.confirm('打好的內容會丟掉，確定嗎？')
 
 function TicketView({ticket, reload}: ViewProps) {
   const {tracker} = useApi()
+  const {subject} = useSession()
   const cache = useTicketCache(ticket.id)
   const flow = useTrackerFlow()
   const kind = flow.data?.find((k) => k.kind === ticket.kind)
@@ -170,6 +173,11 @@ function TicketView({ticket, reload}: ViewProps) {
             <Button onClick={() => focusOn('[data-reply] textarea')}>回覆</Button>
           </div>
         </div>
+        {whyNot(ticket, subject).map((line) => (
+          <p key={line} className={styles.muted}>
+            {line}
+          </p>
+        ))}
         <p role="status" className={said ? styles.said : 'sr-only'}>
           {said}
         </p>
@@ -186,12 +194,13 @@ function TicketView({ticket, reload}: ViewProps) {
             pending={act}
             onChange={setAct}
             title={acting.name}
-            hint={`送出後狀態會變成「${acting.to.name}」。`}
+            hint={[`送出後狀態會變成「${acting.to.name}」。`]}
             fields={[]}
             needs={needsOf(acting)}
             noteLabel={needLabels.note}
             submitLabel={acting.name.startsWith('確認') ? acting.name : `確認${acting.name}`}
             reviewerRoles={kind?.reviewerRoles}
+            sending={acting.to.category === 'review' && ticket.state.category !== 'review'}
             autoFocus={opened}
             send={({rev, fields, note}: ChangeInput) => tracker.act(ticket.id, acting.key, {rev, fields, note})}
             onDone={(t) => {
@@ -217,6 +226,7 @@ function TicketView({ticket, reload}: ViewProps) {
                 pending={draft.edit}
                 onChange={setEdit}
                 title="編輯工單"
+                hint={lockedInEdit(ticket)}
                 fields={ticket.editable}
                 needs={['note']}
                 noteLabel="為什麼改"

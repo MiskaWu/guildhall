@@ -1,6 +1,7 @@
 // 開單時要附的截圖與影片。工單建立之後才傳得上去，這裡只管挑檔、預覽與每個檔案目前怎樣。
 import {useEffect, useState} from 'react'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
+import {fileRules} from '../../core/tracker/whyNot.ts'
 import {Button} from '../../ui/index.ts'
 import styles from './NewPage.module.css'
 
@@ -14,7 +15,7 @@ export function Attachments({files, onAdd, onRemove, locked}: {files: readonly P
       {locked ? null : (
         <label className={styles.drop}>
           加截圖或影片
-          <span className={styles.hint}>可以拖進來、貼上，或點一下選檔。單檔 {trackerContract.fileMaxBytes / 1024 / 1024} MiB 以內，工單開好後上傳。</span>
+          <span className={styles.hint}>可以拖進來、貼上，或點一下選檔，工單開好後上傳。{fileRules}</span>
           <input
             className="sr-only"
             type="file"

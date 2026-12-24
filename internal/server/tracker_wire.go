@@ -6,11 +6,13 @@ import "guildhall/internal/tracker"
 // 清單一律送 []，不送 null；契約寫可以是 null 的，空值送 null。
 
 type trackerPersonJSON struct {
-	Subject string       `json:"subject"`
-	Name    string       `json:"name"`
-	Account string       `json:"account"`
-	Role    tracker.Role `json:"role"`
-	Active  bool         `json:"active"`
+	Rev      int64        `json:"rev"`
+	Subject  string       `json:"subject"`
+	Name     string       `json:"name"`
+	Account  string       `json:"account"`
+	Role     tracker.Role `json:"role"`
+	Active   bool         `json:"active"`
+	LastSeen string       `json:"lastSeen"`
 }
 
 type trackerMeJSON struct {
@@ -82,6 +84,7 @@ type ticketJSON struct {
 	FixedVersion string             `json:"fixedVersion"`
 	Created      string             `json:"created"`
 	Closed       *string            `json:"closed"`
+	Sender       *whoJSON           `json:"sender"`
 	Editable     []tracker.Field    `json:"editable"`
 	Actions      []actionJSON       `json:"actions"`
 	Files        []trackerFileJSON  `json:"files"`
@@ -145,7 +148,7 @@ func orNull(s string) *string {
 }
 
 func toTrackerPerson(p tracker.Person) trackerPersonJSON {
-	return trackerPersonJSON{p.Subject, p.Name(), p.Account, p.Role, p.Active}
+	return trackerPersonJSON{p.Rev, p.Subject, p.Name(), p.Account, p.Role, p.Active, timeJSON(p.LastSeen)}
 }
 
 func toTrackerState(s tracker.State) trackerStateJSON {
@@ -186,6 +189,7 @@ func toTicket(d tracker.Detail) ticketJSON {
 		ticketRowJSON: toTicketRow(d.Row),
 		Rev:           t.Rev, Body: t.Body, Steps: t.Steps, Actual: t.Actual, Expected: t.Expected, Acceptance: t.Acceptance,
 		FoundVersion: t.FoundVersion, FixedVersion: t.FixedVersion, Created: timeJSON(t.Created), Closed: checkedJSON(t.Closed),
+		Sender:   maybeWho(d.Sender),
 		Editable: list(d.Editable),
 		Actions: each(d.Actions, func(a tracker.Action) actionJSON {
 			return actionJSON{a.Key, a.Name, toTrackerState(a.To), list(a.Needs)}

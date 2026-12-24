@@ -40,11 +40,11 @@ func newTracker(t *testing.T, opts ...store.Option) (*store.TrackerStore, *pgxpo
 		}
 	}
 	k := tracker.Ticket{Kind: tracker.Task, State: "todo", Values: tracker.Values{Title: "a ticket"}, Reporter: "alice", Created: t0, Updated: t0}
-	var err error
-	if k.ID, err = s.Create(ctx, k, tracker.Event{At: t0, Actor: "alice", Kind: tracker.Created, To: "todo"}, nil); err != nil {
+	made, err := s.Create(ctx, k, "", tracker.Event{At: t0, Actor: "alice", Kind: tracker.Created, To: "todo"}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	k.Rev = 1
+	k.ID, k.Rev = made.Ticket.ID, 1
 	if err := s.AddFile(ctx, trackerFile("f", k.ID), []byte("x"), 5, tracker.Event{At: t0, Actor: "bob", Kind: tracker.FileAdded}); err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +60,12 @@ func trackerWrites(s *store.TrackerStore, k tracker.Ticket) map[string]func(cont
 	k.Title, k.Updated = "changed", t0.Add(time.Hour)
 	return map[string]func(context.Context, tracker.Event, []tracker.Recipient) error{
 		"Create": func(ctx context.Context, e tracker.Event, to []tracker.Recipient) error {
-			_, err := s.Create(ctx, k, e, to)
+			_, err := s.Create(ctx, k, "", e, to)
 			return err
 		},
 		"Update": func(ctx context.Context, e tracker.Event, to []tracker.Recipient) error {
-			return s.Update(ctx, k, e, to)
+			_, err := s.Update(ctx, k, e, to)
+			return err
 		},
 		"Comment": func(ctx context.Context, e tracker.Event, to []tracker.Recipient) error {
 			_, err := s.Comment(ctx, e, to)
@@ -201,7 +202,7 @@ func TestTrackerTimeoutsAndCancellation(t *testing.T) {
 			return err
 		},
 		"SetPerson": func(ctx context.Context) error {
-			_, err := s.SetPerson(ctx, tracker.PersonChange{Subject: "bob", Role: tracker.QA})
+			_, err := s.SetPerson(ctx, tracker.PersonChange{Rev: 1, Subject: "bob", Role: tracker.QA}, tracker.Person{Rev: 1, Subject: "alice"})
 			return err
 		},
 		"StatesInUse": func(ctx context.Context) error { _, err := s.StatesInUse(ctx); return err },
@@ -271,9 +272,75 @@ func TestTrackerTimeoutsAndCancellation(t *testing.T) {
 	if err := half.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// At the very end: everything is written, but the ticket cannot be read
+	// back. Whoever is told to try again must not find it stored.
+	last, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer last.Rollback(ctx)
+	if _, err := last.Exec(ctx, `LOCK TABLE tracker_files IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	atOnce([]string{"Create", "Update"})
+	if err := last.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if after := trackerDump(t, pool); after != before {
 		t.Errorf("a write that timed out left something behind:\n%s\nbefore:\n%s", after, before)
 	}
+}
+
+// However many requests for tickets hang, documents are found as fast as ever:
+// the module never holds more than half of the connections.
+func TestTrackerLeavesConnectionsToTheDocuments(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const conns, hanging = 6, 20
+	repo, pool := newRepoWith(t, func(c *pgxpool.Config) { c.MaxConns = conns })
+	s, library := repo.Tracker(), knowledge.NewLibrary(repo)
+	holder, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig) // not one of the pool's
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close(context.Background())
+	if _, err := holder.Exec(ctx, `BEGIN; LOCK TABLE tracker_people, tracker_tickets, tracker_events, tracker_files, tracker_notices IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range hanging {
+		wg.Go(func() {
+			for ctx.Err() == nil { // whoever is cut off comes back
+				switch i % 4 {
+				case 0:
+					s.List(ctx, tracker.Filter{Limit: 5})
+				case 1:
+					s.Load(ctx, 1)
+				case 2:
+					s.Unread(ctx, "bob")
+				case 3:
+					s.ReadNotices(ctx, "bob", 0, 5, t0)
+				}
+			}
+		})
+	}
+	for start := time.Now(); pool.Stat().AcquiredConns() < conns/2; time.Sleep(time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatalf("%d connections are in use: nothing hangs", pool.Stat().AcquiredConns())
+		}
+	}
+	for range 50 {
+		one, stop := context.WithTimeout(ctx, 2*time.Second)
+		if _, err := library.Search(one, knowledge.Viewer{Groups: []string{"g"}}, knowledge.Query{Terms: "企劃", Limit: 5}); err != nil {
+			t.Fatalf("a search while tickets hang: %v", err)
+		}
+		stop()
+		if n := pool.Stat().AcquiredConns(); n > conns/2 {
+			t.Fatalf("tickets hold %d of %d connections", n, conns)
+		}
+	}
+	cancel()
+	wg.Wait()
 }
 
 // With 20,000 tickets, a few years of a team, neither the lists nor home read

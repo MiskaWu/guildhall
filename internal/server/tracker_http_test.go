@@ -42,7 +42,7 @@ func trackerRequests(t *testing.T) map[string]trackerRequest {
 		"GET /api/tracker/me":           {"GET", "/api/tracker/me", "", ""},
 		"GET /api/tracker/flow":         {"GET", "/api/tracker/flow", "", ""},
 		"GET /api/tracker/people":       {"GET", "/api/tracker/people", "", ""},
-		"PUT /api/tracker/people":       {"PUT", "/api/tracker/people", js, `{"subject":"u-bob","role":"qa","displayName":"","active":false}`},
+		"PUT /api/tracker/people":       {"PUT", "/api/tracker/people", js, `{"rev":5,"subject":"u-bob","role":"qa","displayName":"","active":false}`},
 		"GET /api/tracker/home":         {"GET", "/api/tracker/home", "", ""},
 		"GET /api/tracker/tickets":      {"GET", "/api/tracker/tickets", "", ""},
 		"POST /api/tracker/tickets":     {"POST", "/api/tracker/tickets", js, `{"kind":"bug","fields":{"title":"t"}}`},
@@ -219,8 +219,8 @@ func TestTrackerArguments(t *testing.T) {
 		{"誰在問：管理者", boss, trackerRequest{"GET", "/api/tracker/me", "", ""}, 200, trackerCall{"Me", []any{a}}},
 		{"流程", member, trackerRequest{"GET", "/api/tracker/flow", "", ""}, 200, trackerCall{"Flow", []any{m}}},
 		{"人員", member, trackerRequest{"GET", "/api/tracker/people", "", ""}, 200, trackerCall{"People", []any{m}}},
-		{"改人員", member, trackerRequest{"PUT", "/api/tracker/people", js, `{"subject":"u-bob","role":"qa","displayName":"小波","active":false}`}, 200,
-			trackerCall{"SetPerson", []any{m, tracker.PersonChange{Subject: "u-bob", Role: tracker.QA, DisplayName: "小波"}}}},
+		{"改人員", member, trackerRequest{"PUT", "/api/tracker/people", js, `{"rev":5,"subject":"u-bob","role":"qa","displayName":"小波","active":false}`}, 200,
+			trackerCall{"SetPerson", []any{m, tracker.PersonChange{Rev: 5, Subject: "u-bob", Role: tracker.QA, DisplayName: "小波"}}}},
 		{"首頁", member, trackerRequest{"GET", "/api/tracker/home", "", ""}, 200, trackerCall{"Home", []any{m}}},
 		{"沒有篩選", member, trackerRequest{"GET", "/api/tracker/tickets", "", ""}, 200, trackerCall{"Tickets", []any{m, tracker.Query{}}}},
 		{"全部篩選", member, trackerRequest{"GET", "/api/tracker/tickets?q=%E5%8D%A1+%237&kind=bug&category=doing&state=fixing&rank=S&assignee=a1&reporter=r1&milestone=m1&after=c1", "", ""}, 200,
@@ -228,7 +228,9 @@ func TestTrackerArguments(t *testing.T) {
 				Rank: "S", Assignee: "a1", Reporter: "r1", Milestone: "m1", After: "c1"}}}},
 		{"看一張", member, trackerRequest{"GET", "/api/tracker/tickets/7", "", ""}, 200, trackerCall{"Ticket", []any{m, int64(7)}}},
 		{"開單", member, trackerRequest{"POST", "/api/tracker/tickets", js, `{"kind":"improvement","fields":{"title":"t","body":"b\n2","due":null,"assignee":null,"reviewer":"u-c","priority":""}}`}, 201,
-			trackerCall{"Create", []any{m, tracker.Improvement, tracker.Changes{"title": "t", "body": "b\n2", "due": "", "assignee": "", "reviewer": "u-c", "priority": ""}}}},
+			trackerCall{"Create", []any{m, tracker.Improvement, tracker.Changes{"title": "t", "body": "b\n2", "due": "", "assignee": "", "reviewer": "u-c", "priority": ""}, ""}}},
+		{"開單帶 key", member, trackerRequest{"POST", "/api/tracker/tickets", js, `{"kind":"bug","fields":{"title":"t"},"key":"a-_9"}`}, 201,
+			trackerCall{"Create", []any{m, tracker.Bug, tracker.Changes{"title": "t"}, "a-_9"}}},
 		{"修改", member, trackerRequest{"PATCH", "/api/tracker/tickets/7", js, `{"rev":3,"fields":{"due":"2026-05-06"},"note":"延期"}`}, 200,
 			trackerCall{"Edit", []any{m, int64(7), int64(3), tracker.Changes{"due": "2026-05-06"}, "延期"}}},
 		{"沒寫理由由 Service 說缺", member, trackerRequest{"PATCH", "/api/tracker/tickets/7", js, `{"rev":3,"fields":{},"note":""}`}, 200,
@@ -268,20 +270,21 @@ func TestTrackerResponses(t *testing.T) {
 		carol     = `{"subject":"u-carol","name":"Carol"}`
 		doing     = `{"key":"fixing","name":"修正中","category":"doing"}`
 		done      = `{"key":"done","name":"完成","category":"closed"}`
-		person    = `{"subject":"u-bob","name":"小波","account":"bob","role":"pm","active":true}`
+		erin      = `{"subject":"u-erin","name":"Erin"}`
+		person    = `{"rev":5,"subject":"u-bob","name":"小波","account":"bob","role":"pm","active":true,"lastSeen":` + later + `}`
 		rowFields = `"id":7,"kind":"bug","state":` + doing + `,"turn":{"seat":"assignee","who":` + bob + `,"mine":true},"title":"標題","rank":"S","priority":"high","project":"專案","milestone":"里程碑","due":"2026-04-05","reporter":` + alice + `,"assignee":` + bob + `,"reviewer":` + carol + `,"updated":` + later
 		row       = `{` + rowFields + `}`
 		bareRow   = `{"id":8,"kind":"task","state":` + done + `,"turn":null,"title":"空的","rank":"","priority":"","project":"","milestone":"","due":null,"reporter":` + alice + `,"assignee":null,"reviewer":null,"updated":` + at + `}`
 		event     = `{"id":11,"at":` + at + `,"actor":` + bob + `,"kind":"moved","note":"理由","action":"開始修正","from":"待修正","to":"修正中","changes":[{"field":"title","before":"舊","after":"新"},{"field":"rank","before":"A","after":"S"},{"field":"assignee","before":"","after":"Bob"}]}`
 		file      = `{"id":"` + fakeFileID + `","name":"a.png","type":"image/png","size":10,"addedBy":` + alice + `,"added":` + at + `,"removable":true}`
-		ticket    = `{` + rowFields + `,"rev":3,"body":"內文","steps":"步驟","actual":"實際","expected":"預期","acceptance":"條件","foundVersion":"1.0","fixedVersion":"1.1","created":` + at + `,"closed":null,"editable":["title","due"],"actions":[{"key":"submit","name":"送驗","to":{"key":"review","name":"待驗收","category":"review"},"needs":["fixedVersion","note"]},{"key":"stop","name":"暫停","to":{"key":"todo","name":"待處理","category":"todo"},"needs":[]}],"files":[` + file + `],"events":[` + event + `]}`
-		bare      = `{"id":8,"kind":"task","state":` + done + `,"turn":null,"title":"空的","rank":"","priority":"","project":"","milestone":"","due":null,"reporter":` + alice + `,"assignee":null,"reviewer":null,"updated":` + at + `,"rev":1,"body":"","steps":"","actual":"","expected":"","acceptance":"","foundVersion":"","fixedVersion":"","created":` + at + `,"closed":` + later + `,"editable":[],"actions":[],"files":[],"events":[]}`
+		ticket    = `{` + rowFields + `,"rev":3,"body":"內文","steps":"步驟","actual":"實際","expected":"預期","acceptance":"條件","foundVersion":"1.0","fixedVersion":"1.1","created":` + at + `,"closed":null,"sender":` + erin + `,"editable":["title","due"],"actions":[{"key":"submit","name":"送驗","to":{"key":"review","name":"待驗收","category":"review"},"needs":["fixedVersion","note"]},{"key":"stop","name":"暫停","to":{"key":"todo","name":"待處理","category":"todo"},"needs":[]}],"files":[` + file + `],"events":[` + event + `]}`
+		bare      = `{"id":8,"kind":"task","state":` + done + `,"turn":null,"title":"空的","rank":"","priority":"","project":"","milestone":"","due":null,"reporter":` + alice + `,"assignee":null,"reviewer":null,"updated":` + at + `,"rev":1,"body":"","steps":"","actual":"","expected":"","acceptance":"","foundVersion":"","fixedVersion":"","created":` + at + `,"closed":` + later + `,"sender":null,"editable":[],"actions":[],"files":[],"events":[]}`
 	)
 	requests := trackerRequests(t)
 	for pattern, want := range map[string]string{
 		"GET /api/tracker/me":                             `{"person":` + person + `,"manager":true,"canManagePeople":false,"unread":4}`,
 		"GET /api/tracker/flow":                           `{"kinds":[{"kind":"bug","name":"Bug","reviewerRoles":["qa"],"createFields":["title","steps"],"createNeeds":["rank"],"states":[` + doing + `,` + done + `]},{"kind":"task","name":"工作任務","reviewerRoles":[],"createFields":[],"createNeeds":[],"states":[]}]}`,
-		"GET /api/tracker/people":                         `{"people":[` + person + `,{"subject":"u-dan","name":"dan","account":"dan","role":"member","active":false}]}`,
+		"GET /api/tracker/people":                         `{"people":[` + person + `,{"rev":1,"subject":"u-dan","name":"dan","account":"dan","role":"member","active":false,"lastSeen":` + at + `}]}`,
 		"PUT /api/tracker/people":                         person,
 		"GET /api/tracker/home":                           `{"mine":[` + row + `],"review":[` + bareRow + `],"waiting":[]}`,
 		"GET /api/tracker/tickets":                        `{"tickets":[` + row + `,` + bareRow + `],"next":"游標"}`,
@@ -332,20 +335,24 @@ func TestTrackerRefusesBadBodies(t *testing.T) {
 		read     = "POST /api/tracker/notices/read"
 	)
 	requests := trackerRequests(t)
-	person := `{"subject":"u","role":"qa","displayName":"","active":true`
+	person := `{"rev":5,"subject":"u","role":"qa","displayName":"","active":true`
 	for _, tc := range []struct {
 		route, body string
 		invalid     []string // 指得出哪些欄位時
 	}{
 		{people, ``, nil}, {people, `null`, nil}, {people, `[]`, nil}, {people, `"x"`, nil}, {people, `{`, nil},
 		{people, person + `}}`, nil}, {people, person + `}{}`, nil}, {people, person + `,"admin":true}`, nil},
-		{people, `{"subject":"u","role":"qa","displayName":""}`, nil},
-		{people, `{"subject":"u","role":"qa","displayName":"","active":null}`, nil},
-		{people, `{"subject":"u","role":"qa","displayName":"","active":"yes"}`, nil},
-		{people, `{"Subject":"u","role":"qa","displayName":"","active":true}`, nil},
+		{people, `{"rev":5,"subject":"u","role":"qa","displayName":""}`, nil},
+		{people, `{"rev":5,"subject":"u","role":"qa","displayName":"","active":null}`, nil},
+		{people, `{"rev":5,"subject":"u","role":"qa","displayName":"","active":"yes"}`, nil},
+		{people, `{"rev":5,"Subject":"u","role":"qa","displayName":"","active":true}`, nil},
+		{people, `{"subject":"u","role":"qa","displayName":"","active":true}`, nil},
+		{people, `{"rev":0,"subject":"u","role":"qa","displayName":"","active":true}`, nil},
+		{people, `{"rev":null,"subject":"u","role":"qa","displayName":"","active":true}`, nil},
 		{create, `{"kind":"bug"}`, nil}, {create, `{"fields":{}}`, nil}, {create, `{"kind":1,"fields":{}}`, nil},
 		{create, `{"kind":"bug","fields":null}`, nil}, {create, `{"kind":"bug","fields":[]}`, nil},
 		{create, `{"kind":"bug","fields":{},"reporter":"u-x"}`, nil},
+		{create, `{"kind":"bug","fields":{},"key":7}`, nil}, {create, `{"kind":"bug","fields":{},"key":null}`, nil},
 		{create, `{"kind":"bug","fields":{"state":"done"}}`, nil},
 		{create, `{"kind":"bug","fields":{"Title":"t"}}`, nil},
 		{create, `{"kind":"bug","fields":{"title":null}}`, []string{"title"}},

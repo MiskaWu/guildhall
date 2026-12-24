@@ -107,11 +107,12 @@ export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow'
       await wait(delayMs, signal)
       return everyone
     },
-    async setPerson({subject, role, displayName, active}, signal) {
+    async setPerson({rev, subject, role, displayName, active}, signal) {
       await wait(delayMs, signal)
       const p = everyone.find((x) => x.subject === subject)
       if (!p) throw trackerError(404)
-      const saved = {...p, role, active, name: displayName || p.account}
+      if (p.rev !== rev) throw trackerError(409, {reason: 'conflict'})
+      const saved = {...p, rev: rev + 1, role, active, name: displayName || p.account}
       everyone = everyone.map((x) => (x.subject === subject ? saved : x))
       return saved
     },
@@ -157,6 +158,7 @@ export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow'
         created: now,
         updated: now,
         closed: null,
+        sender: null,
         editable: [],
         actions: [],
         files: [],

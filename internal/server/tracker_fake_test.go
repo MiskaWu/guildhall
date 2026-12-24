@@ -54,7 +54,7 @@ func (f *fakeTracker) called(method string, args ...any) error {
 func withFake(t *testing.T) (*fixture, *fakeTracker) {
 	t.Helper()
 	f := newFixtureWith(t, func(c *Config) {
-		c.Tracker = &Tracker{Groups: []string{"everyone"}, Flow: tracker.DefaultFlow()}
+		c.Tracker = &Tracker{Groups: []string{"everyone"}}
 	})
 	fake := newFakeTracker()
 	f.srv.UseTracker(fake)
@@ -67,6 +67,7 @@ var (
 	fakeAlice = tracker.Who{Subject: "u-alice", Name: "Alice"}
 	fakeBob   = tracker.Who{Subject: "u-bob", Name: "Bob"}
 	fakeCarol = tracker.Who{Subject: "u-carol", Name: "Carol"}
+	fakeErin  = tracker.Who{Subject: "u-erin", Name: "Erin"}
 	fakeDoing = tracker.State{Key: "fixing", Name: "修正中", Category: tracker.Doing}
 	fakeDone  = tracker.State{Key: "done", Name: "完成", Category: tracker.Closed}
 )
@@ -74,8 +75,8 @@ var (
 const fakeFileID = "AbCdEfGhIjKlMnOpQrStUv"
 
 func fakePerson() tracker.Person {
-	return tracker.Person{Subject: "u-bob", Account: "bob", DisplayName: "小波", Role: tracker.PM, Active: true,
-		FirstSeen: fakeAt, LastSeen: fakeAt}
+	return tracker.Person{Rev: 5, Subject: "u-bob", Account: "bob", DisplayName: "小波", Role: tracker.PM, Active: true,
+		FirstSeen: fakeAt, LastSeen: fakeLater}
 }
 
 // fakeRow 每個欄位的值都不一樣：寫出去時接錯欄位看得出來。
@@ -117,6 +118,7 @@ func fakeFile() tracker.FileView {
 func fakeDetail(row tracker.Row) tracker.Detail {
 	d := tracker.Detail{Row: row}
 	if row.Ticket.ID == 7 {
+		d.Sender = fakeErin
 		d.Editable = []tracker.Field{tracker.Title, tracker.Due}
 		d.Actions = []tracker.Action{
 			{Key: "submit", Name: "送驗", To: tracker.State{Key: "review", Name: "待驗收", Category: tracker.Review}, Needs: []tracker.Need{"fixedVersion", tracker.Note}},
@@ -142,7 +144,7 @@ func (f *fakeTracker) Flow(_ context.Context, v tracker.Visitor) ([]tracker.Kind
 
 func (f *fakeTracker) People(_ context.Context, v tracker.Visitor) ([]tracker.Person, error) {
 	p := fakePerson()
-	p.Subject, p.Account, p.DisplayName, p.Role, p.Active = "u-dan", "dan", "", tracker.Member, false
+	p.Rev, p.Subject, p.Account, p.DisplayName, p.Role, p.Active, p.LastSeen = 1, "u-dan", "dan", "", tracker.Member, false, fakeAt
 	return []tracker.Person{fakePerson(), p}, f.called("People", v)
 }
 
@@ -170,8 +172,8 @@ func (f *fakeTracker) Ticket(_ context.Context, v tracker.Visitor, id int64) (tr
 	return fakeDetail(row), f.called("Ticket", v, id)
 }
 
-func (f *fakeTracker) Create(_ context.Context, v tracker.Visitor, k tracker.Kind, c tracker.Changes) (tracker.Detail, error) {
-	return fakeDetail(fakeRow()), f.called("Create", v, k, c)
+func (f *fakeTracker) Create(_ context.Context, v tracker.Visitor, k tracker.Kind, c tracker.Changes, key string) (tracker.Detail, error) {
+	return fakeDetail(fakeRow()), f.called("Create", v, k, c, key)
 }
 
 func (f *fakeTracker) Edit(_ context.Context, v tracker.Visitor, id, rev int64, c tracker.Changes, note string) (tracker.Detail, error) {

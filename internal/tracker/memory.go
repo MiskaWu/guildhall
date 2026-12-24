@@ -20,7 +20,8 @@ type Memory struct {
 	events  []Event  // likewise
 	files   []File   // in the order they were added
 	raw     map[string][]byte
-	notices []memoryNotice // like tickets
+	notices []memoryNotice      // like tickets
+	opened  map[[2]string]int64 // the ticket a reporter opened with a key
 }
 
 type memoryNotice struct {
@@ -34,7 +35,7 @@ var _ Repository = (*Memory)(nil)
 
 // NewMemory returns an empty one.
 func NewMemory() *Memory {
-	return &Memory{raw: map[string][]byte{}}
+	return &Memory{raw: map[string][]byte{}, opened: map[[2]string]int64{}}
 }
 
 // person returns where subject is or belongs in m.people. m.mu is held.
@@ -68,30 +69,36 @@ func (m *Memory) SeePerson(_ context.Context, p Person) (Person, error) {
 	defer m.mu.Unlock()
 	i, ok := m.person(p.Subject)
 	if !ok {
+		p.Rev = 1
 		m.people = slices.Insert(m.people, i, p)
 	}
 	m.people[i].Account, m.people[i].LastSeen = p.Account, p.LastSeen
 	return m.people[i], nil
 }
 
-func (m *Memory) SetPerson(_ context.Context, c PersonChange) (Person, error) {
+func (m *Memory) SetPerson(_ context.Context, c PersonChange, by Person) (Person, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	i, ok := m.person(c.Subject)
-	if !ok {
+	j, there := m.person(by.Subject)
+	if !ok || !there {
 		return Person{}, ErrNotFound
 	}
 	p := &m.people[i]
+	if p.Rev != c.Rev || m.people[j].Rev != by.Rev {
+		return Person{}, ErrConflict
+	}
+	p.Rev++
 	p.Role, p.DisplayName, p.Active = c.Role, c.DisplayName, c.Active
 	return *p, nil
 }
 
-func (m *Memory) StatesInUse(context.Context) ([]StateRef, error) {
+func (m *Memory) StatesInUse(context.Context) ([]StateUse, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	used := map[StateRef]bool{}
+	used := map[StateUse]bool{}
 	for _, t := range m.tickets {
-		used[StateRef{t.Kind, t.State}] = true
+		used[StateUse{StateRef{t.Kind, t.State}, !t.Closed.IsZero()}] = true
 	}
 	return slices.Collect(maps.Keys(used)), nil
 }
@@ -117,6 +124,11 @@ func (m *Memory) Ticket(_ context.Context, id int64) (Ticket, error) {
 func (m *Memory) Load(_ context.Context, id int64) (Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.load(id)
+}
+
+// load is Load. m.mu is held.
+func (m *Memory) load(id int64) (Record, error) {
 	t, err := m.ticket(id)
 	if err != nil {
 		return Record{}, err
@@ -220,24 +232,32 @@ func (m *Memory) record(t *Ticket, e Event, to []Recipient) Event {
 	return e.clone()
 }
 
-func (m *Memory) Create(_ context.Context, t Ticket, e Event, to []Recipient) (int64, error) {
+func (m *Memory) Create(_ context.Context, t Ticket, key string, e Event, to []Recipient) (Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if key != "" {
+		if id, ok := m.opened[[2]string{t.Reporter, key}]; ok {
+			return m.load(id)
+		}
+	}
 	t.ID, t.Rev = int64(len(m.tickets)+1), 1
 	m.tickets = append(m.tickets, t)
+	if key != "" {
+		m.opened[[2]string{t.Reporter, key}] = t.ID
+	}
 	m.record(&m.tickets[t.ID-1], e, to)
-	return t.ID, nil
+	return m.load(t.ID)
 }
 
-func (m *Memory) Update(_ context.Context, t Ticket, e Event, to []Recipient) error {
+func (m *Memory) Update(_ context.Context, t Ticket, e Event, to []Recipient) (Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	old, err := m.ticket(t.ID)
 	if err != nil {
-		return err
+		return Record{}, err
 	}
 	if old.Rev != t.Rev {
-		return ErrConflict
+		return Record{}, ErrConflict
 	}
 	t.Rev++
 	t.Kind, t.Reporter, t.Source, t.SourceRef, t.Created = old.Kind, old.Reporter, old.Source, old.SourceRef, old.Created
@@ -246,7 +266,7 @@ func (m *Memory) Update(_ context.Context, t Ticket, e Event, to []Recipient) er
 	}
 	*old = t
 	m.record(old, e, to)
-	return nil
+	return m.load(t.ID)
 }
 
 func (m *Memory) Comment(_ context.Context, e Event, to []Recipient) (Event, error) {
@@ -265,6 +285,9 @@ func (m *Memory) AddFile(_ context.Context, f File, raw []byte, max int, e Event
 	t, err := m.ticket(f.Ticket)
 	if err != nil {
 		return err
+	}
+	if !t.Closed.IsZero() {
+		return ErrForbidden
 	}
 	there := 0
 	for _, old := range m.files {
@@ -303,6 +326,9 @@ func (m *Memory) RemoveFile(_ context.Context, id string, e Event) error {
 	t, err := m.ticket(f.Ticket)
 	if err != nil {
 		return err
+	}
+	if !t.Closed.IsZero() {
+		return ErrForbidden
 	}
 	f.Removed = e.At
 	m.record(t, e, nil)

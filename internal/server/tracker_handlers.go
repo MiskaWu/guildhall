@@ -170,9 +170,12 @@ func (s *Server) trackerPeople(w http.ResponseWriter, r *http.Request, v tracker
 
 func (s *Server) trackerSetPerson(w http.ResponseWriter, r *http.Request, v tracker.Visitor) error {
 	var c tracker.PersonChange
-	if err := readMembers(w, r, required("subject", &c.Subject), required("role", &c.Role),
+	if err := readMembers(w, r, required("rev", &c.Rev), required("subject", &c.Subject), required("role", &c.Role),
 		required("displayName", &c.DisplayName), required("active", &c.Active)); err != nil {
 		return err
+	}
+	if c.Rev < 1 {
+		return badRequest()
 	}
 	p, err := s.tracker.SetPerson(r.Context(), v, c)
 	if err != nil {
@@ -240,10 +243,11 @@ func (s *Server) trackerTicket(w http.ResponseWriter, r *http.Request, v tracker
 func (s *Server) trackerCreate(w http.ResponseWriter, r *http.Request, v tracker.Visitor) error {
 	var kind tracker.Kind
 	var fields wireChanges
-	if err := readMembers(w, r, required("kind", &kind), required("fields", &fields)); err != nil {
+	var key string
+	if err := readMembers(w, r, required("kind", &kind), required("fields", &fields), optional("key", &key)); err != nil {
 		return err
 	}
-	d, err := s.tracker.Create(r.Context(), v, kind, tracker.Changes(fields))
+	d, err := s.tracker.Create(r.Context(), v, kind, tracker.Changes(fields), key)
 	if err != nil {
 		return err
 	}

@@ -103,6 +103,7 @@ type call struct {
 	ticket int  // its number in the model
 	stale  bool // name another Rev than the current one
 	kind   tracker.Kind
+	key    string // of create
 	action string
 	set    map[tracker.Field]string
 	note   string
@@ -131,9 +132,9 @@ func (c call) String() string {
 	out := c.by + " " + c.op
 	switch c.op {
 	case opSetPerson:
-		return out + fmt.Sprintf(" %+v", c.person)
+		return out + fmt.Sprintf(" %+v stale=%v", c.person, c.stale)
 	case opCreate:
-		out += " " + string(c.kind)
+		out += " " + string(c.kind) + " " + c.key
 	default:
 		out += fmt.Sprint(" #", c.ticket)
 	}
@@ -354,11 +355,15 @@ func (p *play) do(c call) verdict {
 	if c.ticket > 0 && c.ticket <= len(p.ids.ticket) {
 		id, rev = p.ids.ticket[c.ticket-1], p.now.tickets[c.ticket-1].Rev
 	}
+	if who := p.now.people[c.person.Subject]; c.op == opSetPerson && who != nil {
+		rev = who.Rev
+	}
 	if c.stale && rev > 1 {
 		rev--
 	} else if c.stale {
 		rev++
 	}
+	c.person.Rev = rev
 	set := tracker.Changes(maps.Clone(c.set))
 	var (
 		d    tracker.Detail
@@ -371,7 +376,7 @@ func (p *play) do(c call) verdict {
 	case opSetPerson:
 		who, err = p.svc.SetPerson(ctx, v, c.person)
 	case opCreate:
-		d, err = p.svc.Create(ctx, v, c.kind, set)
+		d, err = p.svc.Create(ctx, v, c.kind, set, c.key)
 	case opEdit:
 		d, err = p.svc.Edit(ctx, v, id, rev, set, c.note)
 	case opAct:
@@ -387,6 +392,9 @@ func (p *play) do(c call) verdict {
 		p.fail("%s\nexpected %s\ngot      %s", c, want, got)
 	}
 	if f == nil {
+		if c.op == opCreate {
+			c.ticket = p.now.opened[[2]string{c.by, c.key}]
+		}
 		if want.err == nil {
 			p.same("the answer to "+c.String(), p.now.detail(c.by, p.now.tickets[c.ticket-1], &p.ids), d)
 		}
@@ -750,6 +758,18 @@ func openings(t *testing.T, open Open) {
 	p.do(call{op: opCreate, by: "rep", kind: "story", set: map[tracker.Field]string{tracker.Title: "沒有這種"}})
 	p.do(call{op: opCreate, by: "rep", kind: ""})
 	p.look()
+	// The same key is the same request, whatever it says now; the answer is
+	// the ticket as it is now, and nobody is told again (rule 24).
+	for _, by := range []string{"rep", "member", "rep"} {
+		for _, key := range []string{"k", "K", strings.Repeat("-_", 32), strings.Repeat("x", 65), "a b", "a\nb", "鍵", "a\x00b"} {
+			for _, title := range []string{"一次", "兩次"} {
+				p.do(call{op: opCreate, by: by, kind: tracker.Bug, key: key, set: map[tracker.Field]string{tracker.Title: title}})
+			}
+		}
+		p.must(call{op: opComment, by: "qa1", ticket: p.now.opened[[2]string{by, "k"}], note: "之後又發生的事"})
+		p.do(call{op: opCreate, by: by, kind: tracker.Task, key: "k"}) // it still has to be one that could be opened
+	}
+	p.look()
 }
 
 // tried lists values for each field, good and bad.
@@ -814,14 +834,18 @@ func notText(t *testing.T, open Open) {
 			"the note of an action":                    func() error { _, err := p.svc.Act(ctx, pm, id, rev, "start", nil, bad); return err },
 			"a comment":                                func() error { _, err := p.svc.Comment(ctx, pm, id, bad); return err },
 			"a display name": func() error {
-				_, err := p.svc.SetPerson(ctx, p.visitor("root"), tracker.PersonChange{Subject: "dev", Role: tracker.Member, DisplayName: bad, Active: true})
+				_, err := p.svc.SetPerson(ctx, p.visitor("root"), tracker.PersonChange{Rev: p.now.people["dev"].Rev, Subject: "dev", Role: tracker.Member, DisplayName: bad, Active: true})
 				return err
 			},
 			"a role": func() error {
-				_, err := p.svc.SetPerson(ctx, p.visitor("root"), tracker.PersonChange{Subject: "dev", Role: tracker.Role(bad), Active: true})
+				_, err := p.svc.SetPerson(ctx, p.visitor("root"), tracker.PersonChange{Rev: p.now.people["dev"].Rev, Subject: "dev", Role: tracker.Role(bad), Active: true})
 				return err
 			},
-			"a kind":                 func() error { _, err := p.svc.Create(ctx, pm, tracker.Kind(bad), nil); return err },
+			"a kind": func() error { _, err := p.svc.Create(ctx, pm, tracker.Kind(bad), nil, ""); return err },
+			"a key": func() error {
+				_, err := p.svc.Create(ctx, pm, tracker.Bug, tracker.Changes{tracker.Title: "x"}, bad)
+				return err
+			},
 			"the account of a login": func() error { _, err := p.svc.Me(ctx, tracker.Visitor{Subject: "pm", Account: bad}); return err },
 			"the subject of a login": func() error { _, err := p.svc.Me(ctx, tracker.Visitor{Subject: bad, Account: "x"}); return err },
 		}
@@ -845,7 +869,7 @@ func notText(t *testing.T, open Open) {
 			if f == tracker.FixedVersion { // nobody fills it in when opening
 				continue
 			}
-			if _, err := p.svc.Create(ctx, pm, tracker.Bug, set); tell(err) != named {
+			if _, err := p.svc.Create(ctx, pm, tracker.Bug, set, ""); tell(err) != named {
 				p.fail("a bug is opened with %s %q: %v", f, bad, err)
 			}
 		}
@@ -881,6 +905,9 @@ var samples = []sample{
 	{"../../etc/圖.png", "圖.png", "image/png", []byte(png)},
 	{"a\r\nb\x00\u007f.png", "ab.png", "image/png", []byte(png)},
 	{"a\xffb.png", "ab.png", "image/png", []byte(png)},
+	{"photo\u202egnp.exe", "photognp.exe", "image/png", []byte(png)},
+	{"\u061c\u200ea\u200f\u202a\u202b\u202c\u202db\u2066\u2067\u2068c\u2069.png", "abc.png", "image/png", []byte(png)},
+	{"家\u200d人.png", "家\u200d人.png", "image/png", []byte(png)}, // a joiner turns nothing
 	{strings.Repeat("長", 250) + ".png", strings.Repeat("長", 196) + ".png", "image/png", []byte(png)},
 	{"a." + strings.Repeat("x", 250), "a." + strings.Repeat("x", 198), "image/png", []byte(png)},
 	{"", "file", "image/png", []byte(png)},
@@ -980,6 +1007,17 @@ func people(t *testing.T, open Open) {
 	}
 	change("pm", "nobody", "boss", "", true)
 	change("pm", "member", "boss", "", true)
+	// Based on what somebody has changed since: refused, whatever else is wrong with it.
+	for _, by := range []string{"root", "admin", "pm"} {
+		for _, role := range []tracker.Role{tracker.PM, "boss"} {
+			for _, active := range []bool{true, false} {
+				for _, subject := range []string{"member", "nobody", by} {
+					p.do(call{op: opSetPerson, by: by, stale: true, person: tracker.PersonChange{Subject: subject, Role: role, Active: active}})
+				}
+			}
+		}
+	}
+	p.look()
 	// Names, roles and being active show at once on tickets that exist already.
 	p.must(call{op: opCreate, by: "rep", kind: tracker.Task, set: map[tracker.Field]string{tracker.Title: "改名", tracker.Assignee: "dev", tracker.Reviewer: "member"}})
 	change("root", "dev", tracker.Member, "新名字", true)
@@ -1018,7 +1056,7 @@ func inactive(t *testing.T, open Open) {
 		"Tickets":      func() error { _, err := p.svc.Tickets(ctx, v, tracker.Query{Kind: "x"}); return err },
 		"Ticket":       func() error { _, err := p.svc.Ticket(ctx, v, id); return err },
 		"Ticket 0":     func() error { _, err := p.svc.Ticket(ctx, v, 0); return err },
-		"Create":       func() error { _, err := p.svc.Create(ctx, v, "x", nil); return err },
+		"Create":       func() error { _, err := p.svc.Create(ctx, v, "x", nil, ""); return err },
 		"Edit":         func() error { _, err := p.svc.Edit(ctx, v, id, 0, nil, ""); return err },
 		"Act":          func() error { _, err := p.svc.Act(ctx, v, id, 0, "x", nil, ""); return err },
 		"Comment":      func() error { _, err := p.svc.Comment(ctx, v, id, ""); return err },
@@ -1054,8 +1092,8 @@ func nobodyLeft(t *testing.T, open Open) {
 	p.look()
 }
 
-// The assignee cannot become the reviewer of their own work by handing the
-// ticket on, whatever step they do it in (rule 14).
+// Whoever says that the work is done needs somebody else to agree, however the
+// seats are changed around it (rule 14).
 func handingOn(t *testing.T, open Open) {
 	for _, k := range []tracker.Kind{tracker.Bug, tracker.Task} {
 		t.Run(string(k), func(t *testing.T) {
@@ -1084,9 +1122,41 @@ func handingOn(t *testing.T, open Open) {
 			submit.by = "dev"
 			p.must(submit)
 			p.must(call{op: opAct, by: "qa2", ticket: n, action: "pass"})
-			// A manager sends somebody else's work to review and is its reviewer.
+
+			who := func(f tracker.Field, subject string) map[tracker.Field]string {
+				return map[tracker.Field]string{f: subject}
+			}
+			self := func(c call) {
+				t.Helper()
+				c.ticket, c.note = n, "我來驗"
+				if v := p.do(c); v.err != tracker.ErrSelfReview {
+					p.fail("%s: the model says %s", c, v)
+				}
+			}
+			// A manager who sends somebody else's work to review is not its
+			// reviewer: not when they send it, whether they name themselves or
+			// are on the ticket already, and not later in the review.
 			n = p.build(k, doing, seats)
-			p.must(call{op: opAct, by: "pm", ticket: n, action: "submit", set: map[tracker.Field]string{tracker.Reviewer: "pm"}, note: "代為送驗"})
+			self(call{op: opAct, by: "pm", action: "submit", set: who(tracker.Reviewer, "pm")})
+			p.must(call{op: opEdit, by: "pm", ticket: n, set: who(tracker.Reviewer, "pm"), note: "之後我驗"})
+			self(call{op: opAct, by: "pm", action: "submit"})
+			p.must(call{op: opAct, by: "pm", ticket: n, action: "submit", set: who(tracker.Reviewer, "qa1"), note: "代為送驗"})
+			self(call{op: opEdit, by: "pm", set: who(tracker.Reviewer, "pm")})
+			self(call{op: opEdit, by: "admin", set: who(tracker.Reviewer, "pm")}) // nor can anybody arrange it for them
+			p.look()
+			p.must(call{op: opEdit, by: "admin", ticket: n, set: who(tracker.Reviewer, "admin"), note: "換人驗"})
+			p.must(call{op: opAct, by: "admin", ticket: n, action: "fail", note: "還沒好"})
+			// The next review is another one: who sends it then counts.
+			p.must(call{op: opEdit, by: "pm", ticket: n, set: who(tracker.Reviewer, "pm"), note: "這次我驗"})
+			p.must(call{op: opAct, by: "qa2", ticket: n, action: "submit", note: "好了"})
+			p.must(call{op: opAct, by: "pm", ticket: n, action: "pass"})
+			// Whose work it was until somebody else sent it off under another
+			// name does not review it, either.
+			n = p.build(k, doing, seating{reporter: "rep", assignee: "admin", reviewer: "qa1"})
+			p.must(call{op: opAct, by: "pm", ticket: n, action: "submit", set: who(tracker.Assignee, "dev"), note: "代為送驗，掛別人的名字"})
+			self(call{op: opEdit, by: "admin", set: who(tracker.Reviewer, "admin")})
+			self(call{op: opEdit, by: "admin", set: who(tracker.Reviewer, "pm")})
+			p.must(call{op: opEdit, by: "admin", ticket: n, set: who(tracker.Reviewer, "qa2"), note: "請別人驗"})
 			p.look()
 		})
 	}
@@ -1121,7 +1191,7 @@ func lists(t *testing.T, open Open) {
 		case k == tracker.Bug:
 			p.must(call{op: opEdit, by: "qa1", ticket: n, set: map[tracker.Field]string{tracker.Rank: at([]string{"C", "V", "A", "S", "B"}, i), tracker.Assignee: "dev"}, note: "定級"})
 		default:
-			p.must(call{op: opAct, by: "pm", ticket: n, action: "submit", note: "好了", set: map[tracker.Field]string{tracker.Assignee: "dev", tracker.Acceptance: "正常"}})
+			p.must(call{op: opAct, by: "producer", ticket: n, action: "submit", note: "好了", set: map[tracker.Field]string{tracker.Assignee: "dev", tracker.Acceptance: "正常"}})
 		}
 	}
 	p.look()
@@ -1238,7 +1308,7 @@ func walk(t *testing.T, open Open, seed uint64) {
 				set[f] = value(f)
 			}
 		}
-		return call{op: opCreate, by: by, kind: k.kind, set: set}
+		return call{op: opCreate, by: by, kind: k.kind, set: set, key: one([]string{"", "", "", "k1", "k2"})}
 	}
 	p.do(open1())
 	for range 40 {

@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest'
 import {changeQuery, dueText, mergePages, noticeText, unreadBadge} from './lists.ts'
-import {createBody, fileProblem, hasContent, missingFields, requiredFields} from './newTicket.ts'
-import {personChanged, personDraft} from './people.ts'
+import {createBody, hasContent, missingFields, requestNamer, requiredFields} from './newTicket.ts'
+import {editPerson, personChanged, personDifference, personValues} from './people.ts'
 
 describe('清單', () => {
   it('期限：過期只算沒結束、早於今天的', () => {
@@ -35,19 +35,33 @@ describe('開單草稿', () => {
     expect(createBody({title: '單', steps: '一', acceptance: '二', body: '  '}, ['title', 'body', 'acceptance'])).toEqual({title: '單', acceptance: '二'})
     expect([hasContent({}), hasContent({title: ' '}), hasContent({rank: 'S'})]).toEqual([false, false, true])
   })
-  it('太大或類型不對的檔案', () => {
-    expect(fileProblem({size: 8 * 1024 * 1024, type: 'image/png'})).toBeNull()
-    expect(fileProblem({size: 8 * 1024 * 1024 + 1, type: 'image/png'})).toContain('檔案太大')
-    expect(fileProblem({size: 1, type: 'text/plain'})).toContain('只收圖片')
+  it('內容沒變就是同一個請求；改過、或另一次開單就不是', () => {
+    const name = requestNamer()
+    const first = name({kind: 'bug', fields: {title: '閃退'}})
+    expect(first).toMatch(/^[0-9a-f]{32}$/)
+    expect(name({kind: 'bug', fields: {title: '閃退'}})).toBe(first)
+    expect(name({kind: 'bug', fields: {title: '閃退了'}})).not.toBe(first)
+    expect(requestNamer()({kind: 'bug', fields: {title: '閃退'}})).not.toBe(first)
   })
 })
 
 describe('人員草稿', () => {
-  const p = {subject: 'a', name: 'amy', account: 'amy', role: 'qa' as const, active: true}
+  const p = {rev: 1, subject: 'a', name: 'amy', account: 'amy', role: 'qa' as const, active: true, lastSeen: '2026-12-23T03:00:00Z'}
   it('沒取名時顯示名稱是空的；改了才算改', () => {
-    expect(personDraft(p).displayName).toBe('')
-    expect(personChanged(p, personDraft(p))).toBe(false)
-    expect(personChanged(p, {...personDraft(p), role: 'pm'})).toBe(true)
-    expect(personChanged(p, {...personDraft(p), displayName: '小美'})).toBe(true)
+    expect(personValues(p).displayName).toBe('')
+    expect(personChanged(p, {})).toBe(false)
+    expect(personChanged(p, {displayName: ' '})).toBe(false)
+    expect(personChanged(p, {role: 'pm'})).toBe(true)
+    expect(personChanged(p, {displayName: '小美'})).toBe(true)
+  })
+  it('只記動過的，改回原樣就等於沒改', () => {
+    expect(editPerson(p, {}, {role: 'pm'})).toEqual({role: 'pm'})
+    expect(editPerson(p, {role: 'pm', displayName: '小美'}, {role: 'qa'})).toEqual({displayName: '小美'})
+    expect(editPerson(p, {active: false}, {active: true})).toEqual({})
+  })
+  it('別人剛改了什麼', () => {
+    expect(personDifference(p, {...p, rev: 2})).toBe('')
+    expect(personDifference(p, {...p, role: 'member', name: '小美', active: false})).toBe('角色從「QA」改成「成員」，名稱從「amy」改成「小美」，停用了這個人')
+    expect(personDifference({...p, active: false}, p)).toBe('取消停用')
   })
 })

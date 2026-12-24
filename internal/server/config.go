@@ -229,7 +229,7 @@ func ParseConfig(raw []byte) (Config, error) {
 		}
 	}
 	if c.Tracker != nil {
-		if err := c.Tracker.resolve(); err != nil {
+		if err := c.Tracker.validate(); err != nil {
 			return Config{}, err
 		}
 	}

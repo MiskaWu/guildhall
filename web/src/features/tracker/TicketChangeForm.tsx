@@ -6,7 +6,9 @@ import {ApiError, type TrackerField, type TrackerFields, type TrackerNeed, type 
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {askFor, fieldLabels, needLabels} from '../../core/tracker/labels.ts'
 import {differenceSince, fieldsToSend, lockedFields, mustShowFirst, setField, stillMissing, valuesOf, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
+import {seatClash, type ReviewCase} from '../../core/tracker/whyNot.ts'
 import {Button, Form, TextArea} from '../../ui/index.ts'
+import {useSession} from '../session.tsx'
 import {FieldInput} from './parts.tsx'
 import styles from './ticket.module.css'
 import {useNameOf} from './ticketHooks.ts'
@@ -19,12 +21,15 @@ type Props = {
   onChange: (change: (p: Pending) => Pending) => void
   /** 名稱，給輔助工具與標題。 */
   title: string
-  hint?: string
+  /** 標題下面的說明，一行一句。 */
+  hint?: readonly string[]
   fields: readonly TrackerField[]
   needs: readonly TrackerNeed[]
   noteLabel: string
   submitLabel: string
   reviewerRoles?: readonly TrackerRole[]
+  /** 這個動作會把單子送去驗收：按的人就是送驗的人，不能同時當驗收人。 */
+  sending?: boolean
   /** 剛按出來的才搶焦點；重新開頁時還原的草稿不搶。 */
   autoFocus: boolean
   send: (input: ChangeInput) => Promise<TrackerTicket>
@@ -40,11 +45,14 @@ type Errors = Partial<Record<TrackerField | 'note', string>>
 
 const emptyMessage = (n: TrackerNeed | 'title', noteLabel = '') => (n === 'note' ? `請寫${noteLabel}` : askFor(n))
 
-export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, submitLabel, reviewerRoles, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
+export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, submitLabel, reviewerRoles, sending, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
+  const {subject: me} = useSession()
   const form = useRef<HTMLDivElement>(null)
   const [showMissing, setShowMissing] = useState(false)
   const [refused, setRefused] = useState<{message: string | null; fields: Errors}>({message: null, fields: {}})
-  const now = valuesOf(ticket)
+  const stored = valuesOf(ticket)
+  // 驗收人原本是我、而我正要送驗：這一欄要另外選，畫面上就是還沒選。
+  const now = sending && stored.reviewer === me ? {...stored, reviewer: ''} : stored
   const needed = needs.filter((n) => n !== 'note')
   const allowed = [...new Set([...ticket.editable, ...needed])]
   const locked = lockedFields(pending, allowed)
@@ -55,6 +63,11 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
   if (showMissing) for (const n of stillMissing(pending, needs, now)) errors[n] = emptyMessage(n, noteLabel)
   const titleGone = pending.mine.title !== undefined && !pending.mine.title.trim()
   if (showMissing && titleGone) errors.title = emptyMessage('title')
+
+  const picked = {assignee: pending.mine.assignee ?? now.assignee, reviewer: pending.mine.reviewer ?? now.reviewer}
+  const review: ReviewCase = {me, assignee: picked.assignee, sender: sending ? me : (ticket.sender?.subject ?? ''), roles: reviewerRoles ?? trackerContract.roles}
+  const clash = seatClash(picked, shown.includes('reviewer'))
+  if (clash) errors[clash.field] = clash.why
 
   const [grabFocus] = useState(autoFocus) // 只在剛打開時搶一次
   useEffect(() => {
@@ -72,7 +85,7 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
       const details = e instanceof ApiError ? e : {missing: [], invalid: []}
       if (code === 'missing') onMissing?.(details.missing)
       const bad: Errors = Object.fromEntries(details.invalid.map((f) => [f, f === 'assignee' || f === 'reviewer' ? '不能選這個人，請換一位' : '這個內容不合規定']))
-      if (code === 'self_review') bad.reviewer = e.message
+      if (code === 'self_review') bad[shown.includes('reviewer') ? 'reviewer' : 'assignee'] = e.message
       flushSync(() => {
         setShowMissing(code === 'missing')
         setRefused({message: e.message, fields: bad})
@@ -93,7 +106,7 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
       setRefused({message: null, fields: {}})
       setShowMissing(true)
     })
-    if (titleGone || stillMissing(pending, needs, now).length) return focusError()
+    if (titleGone || clash || stillMissing(pending, needs, now).length) return focusError()
     const input = {rev: ticket.rev, fields: fieldsToSend(pending, ticket, allowed), note: pending.note.trim()}
     if (!needed.length && fields.length && !Object.keys(input.fields).length) return setRefused({message: '還沒有改任何欄位。', fields: {}})
     save.mutate(input)
@@ -105,7 +118,11 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
       <Form className={styles.changeForm} aria-label={title} onSubmit={submit} noValidate>
         <div>
           <h2>{title}</h2>
-          {hint ? <p className={styles.muted}>{hint}</p> : null}
+          {hint?.map((line) => (
+            <p key={line} className={styles.muted}>
+              {line}
+            </p>
+          ))}
         </div>
         {difference ? (
           <ChangeNotice base={pending.base} ticket={ticket} mine={pending.mine} seen={pending.seen === ticket.rev} onTake={(f) => onChange((p) => setField(p, now, f, now[f]))} />
@@ -128,7 +145,7 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
               <div key={f} className={f === 'title' || valueIsLong(f) ? styles.wide : undefined}>
                 <FieldInput
                   field={f}
-                  reviewerRoles={reviewerRoles}
+                  review={review}
                   required={f === 'title' || needed.some((n) => n === f)}
                   value={pending.mine[f] ?? now[f]}
                   onChange={(v) => onChange((p) => setField(p, now, f, v))}

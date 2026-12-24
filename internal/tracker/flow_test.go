@@ -20,7 +20,7 @@ func changed(t *testing.T, oldnew ...string) []byte {
 
 const (
 	needInfo = `{"key": "need_info", "name": "待補充", "category": "todo", "turn": "reporter"},`
-	ask      = `{"key": "ask", "name": "請回報者補充", "from": ["triage"], "to": "need_info", "who": ["qa", "pm", "admin"], "needs": ["note"]},`
+	ask      = `{"key": "ask", "name": "請回報者補充", "from": ["triage"], "to": "need_info", "who": ["qa", "manager"], "needs": ["note"]},`
 	supply   = `{"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["reporter", "manager"], "needs": ["note"]},`
 	fixing   = `{"key": "fixing", "name": "修正中", "category": "doing", "turn": "assignee"},`
 	passBug  = `{"key": "pass", "name": "通過", "from": ["verify"], "to": "done", "who": ["reviewer"], "needs": []},`
@@ -61,15 +61,34 @@ func TestFlowFileRefused(t *testing.T) {
 		"reached only from itself":  {[]string{ask, strings.Replace(ask, `["triage"]`, `["need_info"]`, 1)}, []string{`"need_info"`, "never be reached"}},
 		"a dead end":                {[]string{supply, ""}, []string{"bug", `"need_info"`, "dead end", "rule 18"}},
 		"a circle without an end": {[]string{
-			`"to": "need_info", "who": ["qa", "pm", "admin"], "needs": ["note"]},`, `"to": "need_info", "who": ["qa", "pm", "admin"], "needs": ["note"]},
+			`"to": "need_info", "who": ["qa", "manager"], "needs": ["note"]},`, `"to": "need_info", "who": ["qa", "manager"], "needs": ["note"]},
 			 {"key": "wait", "name": "等", "from": ["need_info"], "to": "waiting", "who": ["reporter"]},
 			 {"key": "on", "name": "再等", "from": ["waiting"], "to": "need_info", "who": ["reporter"]},`,
 			supply, "", needInfo, needInfo + `{"key": "waiting", "name": "等待", "category": "todo", "turn": "reporter"},`}, []string{`"need_info"`, "dead end"}},
 		"nobody for a reporter who left": {[]string{`"who": ["reporter", "manager"]`, `"who": ["reporter"]`}, []string{`"need_info"`, "no reporter", "rule 18"}},
-		"nothing to do on one's turn":    {[]string{`"to": "triage", "who": ["reporter", "manager"]`, `"to": "triage", "who": ["manager"]`}, []string{`"need_info"`, "reporter", "no action", "rule 18"}},
+		"no way on for the managers alone": {[]string{supply, `{"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["reporter"], "needs": ["note"]},
+			 {"key": "nudge", "name": "催一下", "from": ["need_info"], "to": "need_info", "who": ["manager"], "needs": ["note"]},`}, []string{`"need_info"`, "no reporter", "only managers", "rule 18"}},
+		"managers go round in circles": {[]string{supply, `{"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["reporter"], "needs": ["note"]},
+			 {"key": "wait", "name": "等", "from": ["need_info"], "to": "waiting", "who": ["reporter", "manager"]},
+			 {"key": "on", "name": "再等", "from": ["waiting"], "to": "need_info", "who": ["reporter", "manager"]},`,
+			needInfo, needInfo + `{"key": "waiting", "name": "等待", "category": "todo", "turn": "reporter"},`}, []string{"only managers", "rule 18"}},
+		"no manager for bugs without QA": {[]string{
+			`"to": "ready", "who": ["qa", "manager"]`, `"to": "ready", "who": ["qa", "pm"]`, `"to": "need_info", "who": ["qa", "manager"]`, `"to": "need_info", "who": ["qa", "pm"]`,
+			`"to": "invalid", "who": ["qa", "manager"]`, `"to": "invalid", "who": ["qa", "admin"]`}, []string{`"triage"`, "no qa", "only managers", "rule 18"}},
+		"the assignee's turn in a review": {[]string{
+			`{"key": "review", "name": "待驗收", "category": "review", "turn": "reviewer"},`,
+			`{"key": "review", "name": "待驗收", "category": "review", "turn": "reviewer"},
+			 {"key": "demo", "name": "待展示", "category": "review", "turn": "assignee"},`,
+			`{"key": "drop", "name": "不做了"`,
+			`{"key": "plan", "name": "約展示", "from": ["doing"], "to": "demo", "who": ["assignee"]},
+			 {"key": "shown", "name": "展示完", "from": ["demo"], "to": "review", "who": ["assignee"], "needs": ["reviewer"]},
+			 {"key": "drop", "name": "不做了"`}, []string{`"demo"`, "no assignee", "only managers", "rule 18"}},
+		"only a circle on one's turn": {[]string{supply, `{"key": "supply", "name": "補充完成", "from": ["need_info"], "to": "triage", "who": ["manager"], "needs": ["note"]},
+			 {"key": "nudge", "name": "催一下", "from": ["need_info"], "to": "need_info", "who": ["reporter"], "needs": ["note"]},`}, []string{`"need_info"`, "reporter", "no action that leads out", "rule 18"}},
+		"nothing to do on one's turn": {[]string{`"to": "triage", "who": ["reporter", "manager"]`, `"to": "triage", "who": ["manager"]`}, []string{`"need_info"`, "reporter", "no action", "rule 18"}},
 		"QA has nothing to do": {[]string{
-			`"to": "ready", "who": ["qa", "pm", "admin"]`, `"to": "ready", "who": ["pm"]`, `"to": "need_info", "who": ["qa", "pm", "admin"]`, `"to": "need_info", "who": ["pm"]`,
-			`"to": "invalid", "who": ["qa", "pm", "admin"]`, `"to": "invalid", "who": ["pm"]`}, []string{`"triage"`, "qa", "no action"}},
+			`"to": "ready", "who": ["qa", "manager"]`, `"to": "ready", "who": ["manager"]`, `"to": "need_info", "who": ["qa", "manager"]`, `"to": "need_info", "who": ["manager"]`,
+			`"to": "invalid", "who": ["qa", "manager"]`, `"to": "invalid", "who": ["manager"]`}, []string{`"triage"`, "qa", "no action"}},
 		"a retired state is entered":     {[]string{needInfo, retired}, []string{"ask", `"need_info"`, "retired", "rule 18"}},
 		"a retired state is a start":     {[]string{`"name": "待處理", "category": "todo"`, `"name": "待處理", "retired": true, "category": "todo"`}, []string{"initial", "retired"}},
 		"a retired state cannot be left": {[]string{needInfo, retired, ask, "", supply, ""}, []string{`"need_info"`, "dead end"}},

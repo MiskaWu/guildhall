@@ -8,6 +8,7 @@
 
 CREATE TABLE tracker_people (
     subject      text        PRIMARY KEY,           -- the identity provider's user ID
+    rev          bigint      NOT NULL DEFAULT 1 CHECK (rev >= 1), -- one more each time an administrator changes the row
     name         text        NOT NULL,              -- account name from the login, refreshed at each login
     display_name text        NOT NULL DEFAULT '',   -- set by an administrator; '' shows name
     role         text        NOT NULL DEFAULT 'member'
@@ -40,6 +41,7 @@ CREATE TABLE tracker_tickets (
     reviewer      text        REFERENCES tracker_people (subject),
     source        text        NOT NULL DEFAULT '',   -- '' made here; otherwise where it was imported from
     source_ref    text        NOT NULL DEFAULT '',
+    open_key      text        NOT NULL DEFAULT '',   -- what the reporter's program called the request that opened it
     created       timestamptz NOT NULL,
     updated       timestamptz NOT NULL,
     closed        timestamptz
@@ -51,6 +53,7 @@ CREATE INDEX tracker_tickets_reporter ON tracker_tickets (reporter, state);
 CREATE INDEX tracker_tickets_state ON tracker_tickets (kind, state); -- whole states at once: QA's and managers' turns
 CREATE INDEX tracker_tickets_updated ON tracker_tickets (updated DESC, id DESC);
 CREATE UNIQUE INDEX tracker_tickets_source ON tracker_tickets (source, source_ref) WHERE source <> '';
+CREATE UNIQUE INDEX tracker_tickets_open_key ON tracker_tickets (reporter, open_key) WHERE open_key <> ''; -- one ticket a request
 
 -- Append only: comments and every change, in one timeline.
 CREATE TABLE tracker_events (

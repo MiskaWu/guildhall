@@ -49,7 +49,7 @@ func TestTrackerContractConformance(t *testing.T) {
 	f.withHeader(t, client, "GET", "/api/tracker/files/"+fakeFileID+"/raw", map[string]string{"Range": "bytes=1-2"}) // 206
 	const js = "application/json"
 	for _, body := range []trackerRequest{
-		{"POST", "/api/tracker/tickets", js, `{"kind":"bug","fields":{"title":"t","body":"b","steps":"s","actual":"a","expected":"e","rank":"S","priority":"low","project":"p","milestone":"m","foundVersion":"1","due":"2026-01-02","assignee":"a","reviewer":null}}`},
+		{"POST", "/api/tracker/tickets", js, `{"kind":"bug","fields":{"title":"t","body":"b","steps":"s","actual":"a","expected":"e","rank":"S","priority":"low","project":"p","milestone":"m","foundVersion":"1","due":"2026-01-02","assignee":"a","reviewer":null},"key":"Kq3_-9"}`},
 		{"POST", "/api/tracker/tickets/7/actions/submit", js, `{"rev":3,"fields":{"fixedVersion":"1.1","due":null},"note":"ok"}`},
 	} {
 		f.do(t, client, body)

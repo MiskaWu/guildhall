@@ -44,7 +44,7 @@ describe('伺服器拒絕', () => {
       throw trackerError(403, {reason: 'forbidden'})
     }
     await press('通過')
-    expect((await screen.findByRole('alert')).textContent).toContain('你沒有權限做這件事')
+    expect((await screen.findByRole('alert')).textContent).toContain('你現在不能做這件事')
     await waitFor(() => expect(screen.queryByRole('button', {name: '通過'})).toBeNull())
   })
 

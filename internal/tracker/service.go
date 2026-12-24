@@ -35,7 +35,8 @@ func WithClock(now func() time.Time) Option { return func(s *service) { s.now = 
 
 // NewService returns the Service that keeps its tickets in repo and moves
 // them by flow. It refuses a flow that lacks a state some ticket is in (rule
-// 18), which is why it reads repo.
+// 18), or that would close or open tickets by calling their state something
+// else (rule 17), which is why it reads repo.
 func NewService(ctx context.Context, repo Repository, flow *Flow, opts ...Option) (Service, error) {
 	s := &service{repo: repo, flow: flow, now: time.Now}
 	for _, o := range opts {
@@ -45,15 +46,24 @@ func NewService(ctx context.Context, repo Repository, flow *Flow, opts ...Option
 	if err != nil {
 		return nil, err
 	}
-	var gone []string
+	var gone, turned []string
 	for _, u := range used {
-		if _, ok := flow.state(u.Kind, u.State); !ok {
-			gone = append(gone, string(u.Kind)+" "+strconv.Quote(u.State))
+		name := string(u.Kind) + " " + strconv.Quote(u.State)
+		switch st, ok := flow.state(u.Kind, u.State); {
+		case !ok:
+			gone = append(gone, name)
+		case u.Closed != (st.Category == Closed):
+			turned = append(turned, fmt.Sprintf("%s (%s)", name, map[bool]string{false: "open tickets", true: "closed tickets"}[u.Closed]))
 		}
 	}
-	if len(gone) > 0 {
-		slices.Sort(gone)
+	slices.Sort(gone)
+	slices.Sort(turned)
+	if gone = slices.Compact(gone); len(gone) > 0 {
 		return nil, fmt.Errorf("the flow file lacks states some tickets are in: %s; put them back and mark them retired (rule 18)", strings.Join(gone, ", "))
+	}
+	if len(turned) > 0 {
+		return nil, fmt.Errorf("the flow file closes states that open tickets are in, or opens those of closed ones: %s; "+
+			"give them back their category, mark them retired if they are no longer wanted, and add a state with another key for the new meaning (rule 17)", strings.Join(turned, ", "))
 	}
 	return s, nil
 }
@@ -159,8 +169,12 @@ func (s *service) SetPerson(ctx context.Context, v Visitor, c PersonChange) (Per
 	if err != nil {
 		return Person{}, err
 	}
-	if _, ok := sc.people[c.Subject]; !ok {
+	old, ok := sc.people[c.Subject]
+	if !ok {
 		return Person{}, ErrNotFound
+	}
+	if old.Rev != c.Rev {
+		return Person{}, ErrConflict
 	}
 	if !managesPeople(v, sc.me) || c.Subject == v.Subject && !c.Active {
 		return Person{}, ErrForbidden
@@ -169,7 +183,7 @@ func (s *service) SetPerson(ctx context.Context, v Visitor, c PersonChange) (Per
 	if !slices.Contains(Roles(), c.Role) || !plainLine(c.DisplayName, MaxDisplayName) {
 		return Person{}, &InvalidError{}
 	}
-	return s.repo.SetPerson(ctx, c)
+	return s.repo.SetPerson(ctx, c, sc.me)
 }
 
 func (s *service) Home(ctx context.Context, v Visitor) (Home, error) {
@@ -294,10 +308,6 @@ func (s *service) Ticket(ctx context.Context, v Visitor, id int64) (Detail, erro
 	if err != nil {
 		return Detail{}, err
 	}
-	return s.show(ctx, sc, id)
-}
-
-func (s *service) show(ctx context.Context, sc *scene, id int64) (Detail, error) {
 	r, err := s.repo.Load(ctx, id)
 	if err != nil {
 		return Detail{}, err
@@ -305,12 +315,14 @@ func (s *service) show(ctx context.Context, sc *scene, id int64) (Detail, error)
 	return sc.detail(r), nil
 }
 
-func (s *service) Create(ctx context.Context, v Visitor, k Kind, c Changes) (Detail, error) {
+var keyOfCreate = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
+
+func (s *service) Create(ctx context.Context, v Visitor, k Kind, c Changes, key string) (Detail, error) {
 	sc, err := s.enter(ctx, v)
 	if err != nil {
 		return Detail{}, err
 	}
-	if !slices.Contains(Kinds(), k) {
+	if !slices.Contains(Kinds(), k) || len(key) > MaxKey || !keyOfCreate.MatchString(key) {
 		return Detail{}, &InvalidError{}
 	}
 	if err := permit(c, s.flow.createFields(k, sc.me), nil); err != nil {
@@ -318,59 +330,66 @@ func (s *service) Create(ctx context.Context, v Visitor, k Kind, c Changes) (Det
 	}
 	start := s.flow.opening(k, sc.me.Role)
 	t := Ticket{Rev: 1, Kind: k, State: start.State, Reporter: v.Subject, Created: sc.now, Updated: sc.now}
-	if _, err := sc.apply(&t, c, "", start.Needs, ""); err != nil {
+	var barred []string
+	if s.flow.view(k, t.State).Category == Review {
+		barred = []string{v.Subject}
+	}
+	if _, err := sc.apply(&t, c, "", start.Needs, barred...); err != nil {
 		return Detail{}, err
 	}
-	id, err := s.repo.Create(ctx, t, Event{At: sc.now, Actor: v.Subject, Kind: Created, To: t.State}, sc.recipients(t, true))
+	r, err := s.repo.Create(ctx, t, key, Event{At: sc.now, Actor: v.Subject, Kind: Created, To: t.State}, sc.recipients(t, true))
 	if err != nil {
 		return Detail{}, err
 	}
-	return s.show(ctx, sc, id)
+	return sc.detail(r), nil
 }
 
 // current reads a ticket about to be changed.
-func (s *service) current(ctx context.Context, v Visitor, id, rev int64) (*scene, Ticket, error) {
+func (s *service) current(ctx context.Context, v Visitor, id, rev int64) (*scene, Record, error) {
 	sc, err := s.enter(ctx, v)
 	if err != nil {
-		return nil, Ticket{}, err
+		return nil, Record{}, err
 	}
-	t, err := s.repo.Ticket(ctx, id)
-	if err == nil && t.Rev != rev {
+	r, err := s.repo.Load(ctx, id)
+	if err == nil && r.Ticket.Rev != rev {
 		err = ErrConflict
 	}
-	return sc, t, err
+	return sc, r, err
 }
 
 func (s *service) Edit(ctx context.Context, v Visitor, id, rev int64, c Changes, note string) (Detail, error) {
-	sc, t, err := s.current(ctx, v, id, rev)
+	sc, r, err := s.current(ctx, v, id, rev)
 	if err != nil {
 		return Detail{}, err
 	}
+	t := r.Ticket
 	if s.flow.view(t.Kind, t.State).Category == Closed {
 		return Detail{}, ErrForbidden
 	}
 	if err := permit(c, s.flow.editable(t, sc.me), nil); err != nil {
 		return Detail{}, err
 	}
-	changes, err := sc.apply(&t, c, note, []Need{Note}, "")
+	sender, worker := s.flow.sending(r)
+	changes, err := sc.apply(&t, c, note, []Need{Note}, sender, worker)
 	if err != nil {
 		return Detail{}, err
 	}
 	if len(changes) > 0 {
 		t.Updated = sc.now
 		e := Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: Edited, Note: note, Changes: changes}
-		if err := s.repo.Update(ctx, t, e, nil); err != nil {
+		if r, err = s.repo.Update(ctx, t, e, nil); err != nil {
 			return Detail{}, err
 		}
 	}
-	return s.show(ctx, sc, id)
+	return sc.detail(r), nil
 }
 
 func (s *service) Act(ctx context.Context, v Visitor, id, rev int64, action string, c Changes, note string) (Detail, error) {
-	sc, t, err := s.current(ctx, v, id, rev)
+	sc, r, err := s.current(ctx, v, id, rev)
 	if err != nil {
 		return Detail{}, err
 	}
+	t := r.Ticket
 	a, ok := s.flow.action(t.Kind, t.State, action)
 	if !ok {
 		return Detail{}, ErrUnavailable
@@ -381,11 +400,14 @@ func (s *service) Act(ctx context.Context, v Visitor, id, rev int64, action stri
 	if err := permit(c, s.flow.editable(t, sc.me), a.Needs); err != nil {
 		return Detail{}, err
 	}
-	worker := "" // whose work goes to review with this action (rule 14)
-	if s.flow.view(t.Kind, a.To).Category == Review {
-		worker = t.Assignee
+	sender, worker := "", "" // of the review this leads to, or ends well (rules 14 and 17)
+	switch to, _ := s.flow.state(t.Kind, a.To); {
+	case s.flow.sends(t, a):
+		sender, worker = v.Subject, t.Assignee
+	case to.Category == Review || to.Outcome == outcomeDone:
+		sender, worker = s.flow.sending(r)
 	}
-	changes, err := sc.apply(&t, c, note, a.Needs, worker)
+	changes, err := sc.apply(&t, c, note, a.Needs, sender, worker)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -394,10 +416,10 @@ func (s *service) Act(ctx context.Context, v Visitor, id, rev int64, action stri
 	if s.flow.view(t.Kind, t.State).Category == Closed {
 		t.Closed = sc.now
 	}
-	if err := s.repo.Update(ctx, t, e, sc.recipients(t, true)); err != nil {
+	if r, err = s.repo.Update(ctx, t, e, sc.recipients(t, true)); err != nil {
 		return Detail{}, err
 	}
-	return s.show(ctx, sc, id)
+	return sc.detail(r), nil
 }
 
 func (s *service) Comment(ctx context.Context, v Visitor, id int64, text string) (EventView, error) {
@@ -520,13 +542,14 @@ func fileType(raw []byte) string {
 	return is
 }
 
-// fileName is the base name of an upload without control characters, cut to
-// MaxFileName. One of which nothing is left is called file.
+// fileName is the base name of an upload without control characters and those
+// that turn the direction of text, cut to MaxFileName (rule 27). One of which
+// nothing is left is called file.
 func fileName(name string) string {
 	name = strings.ToValidUTF8(name, "")
 	name = name[strings.LastIndexAny(name, `/\`)+1:]
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return -1
 		}
 		return r

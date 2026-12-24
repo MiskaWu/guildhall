@@ -84,6 +84,6 @@ describe('開單', () => {
     expect(screen.queryByRole('textbox', {name: '重現步驟'})).toBeNull()
     submit()
     await waitFor(() => expect(create).toHaveBeenCalled())
-    expect(create.mock.calls[0]![0]).toEqual({kind: 'task', fields: {title: '單'}})
+    expect(create.mock.calls[0]![0]).toEqual({kind: 'task', fields: {title: '單'}, key: expect.any(String)})
   })
 })

@@ -269,8 +269,8 @@ async function trackerStory(base){
   await noTracker(bob,'群組外的人')
   const aliceMe=(await send(alice,200,'GET','/me')).person,carolMe=(await send(carol,200,'GET','/me')).person
   assert.equal(carolMe.role,'member')
-  await send(alice,403,'PUT','/people',{subject:aliceMe.subject,role:'admin',displayName:'',active:true})
-  await send(dave,200,'PUT','/people',{subject:carolMe.subject,role:'qa',displayName:'',active:true})
+  await send(alice,403,'PUT','/people',{rev:aliceMe.rev,subject:aliceMe.subject,role:'admin',displayName:'',active:true})
+  await send(dave,200,'PUT','/people',{rev:carolMe.rev,subject:carolMe.subject,role:'qa',displayName:'',active:true})
   let t=await send(alice,201,'POST','/tickets',{kind:'bug',fields:{title:'返回鍵後畫面全黑',steps:'按返回'}})
   const file=(name,bytes)=>{const f=new FormData();f.append('file',new Blob([bytes]),name);return f}
   await send(alice,415,'POST',`/tickets/${t.id}/files`,file('假的.png','<script>alert(1)</script>'))

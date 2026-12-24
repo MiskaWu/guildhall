@@ -2,7 +2,7 @@
 // 和 ../fake.ts 一樣只放固定的回應，不實作規則。人和內容都是編的。
 import type {TrackerPerson, TrackerState, TrackerWho} from './types.ts'
 
-const person = (subject: string, name: string, role: TrackerPerson['role'], active = true): TrackerPerson => ({subject, name, account: subject, role, active})
+const person = (subject: string, name: string, role: TrackerPerson['role'], active = true): TrackerPerson => ({rev: 1, subject, name, account: subject, role, active, lastSeen: active ? '2026-12-23T03:00:00Z' : '2026-09-01T03:00:00Z'})
 
 /** demo 是假資料的登入者（見 ../fake.ts 的 me）。 */
 export const people: TrackerPerson[] = [person('demo', '示範使用者', 'pm'), person('amy', '示範QA', 'qa'), person('ben', '示範工程師', 'member'), person('old', '示範離職者', 'member', false)]

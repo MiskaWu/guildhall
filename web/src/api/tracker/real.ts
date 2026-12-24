@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch'
 import {call as request} from '../client.ts'
-import {fileError, trackerError} from './errors.ts'
+import {fileError, personError, removeFileError, trackerError} from './errors.ts'
 import type {paths} from './schema.gen.ts'
 import type {TrackerApi} from './types.ts'
 
@@ -15,7 +15,7 @@ export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
     me: (signal) => call(() => http.GET('/api/tracker/me', {signal})),
     flow: async (signal) => (await call(() => http.GET('/api/tracker/flow', {signal}))).kinds,
     people: async (signal) => (await call(() => http.GET('/api/tracker/people', {signal}))).people,
-    setPerson: (body, signal) => call(() => http.PUT('/api/tracker/people', {body, signal})),
+    setPerson: (body, signal) => request(() => http.PUT('/api/tracker/people', {body, signal}), personError),
     home: (signal) => call(() => http.GET('/api/tracker/home', {signal})),
     tickets: (query, after, signal) => call(() => http.GET('/api/tracker/tickets', {params: {query: {...query, ...(after ? {after} : {})}}, signal})),
     create: (body, signal) => call(() => http.POST('/api/tracker/tickets', {body, signal})),
@@ -40,7 +40,7 @@ export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
         fileError,
       ),
     removeFile: async (file, signal) => {
-      await call(() => http.DELETE('/api/tracker/files/{file}', {params: {path: {file}}, signal}))
+      await request(() => http.DELETE('/api/tracker/files/{file}', {params: {path: {file}}, signal}), removeFileError)
     },
     fileUrl: (file) => `/api/tracker/files/${encodeURIComponent(file)}/raw`,
     notices: (signal) => call(() => http.GET('/api/tracker/notices', {signal})),

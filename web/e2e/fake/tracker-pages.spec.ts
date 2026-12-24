@@ -119,7 +119,9 @@ test('人員：改角色與停用，沒存就離開會問', async ({page}) => {
   await expect(ben.getByRole('status')).toHaveText('已儲存。')
   await expect(ben).toContainText('阿工')
   await expect(ben).toContainText('已停用')
-  await expect(page.getByRole('listitem', {name: 'demo'}).getByRole('button', {name: '不能停用自己'})).toBeDisabled()
+  const me = page.getByRole('listitem', {name: 'demo'})
+  await expect(me).toContainText('不能停用自己')
+  await expect(me.getByRole('button', {name: '停用'})).toHaveCount(0)
 })
 
 test.describe('手機寬度', () => {

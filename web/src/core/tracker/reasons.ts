@@ -9,8 +9,8 @@ export const trackerReasons: Record<TrackerReason, string> = {
   unavailable_action: '這張單的狀態已經變了，現在不能這樣做。',
   missing: '還有必填的欄位沒填。',
   invalid: '有欄位的內容不合規定，請檢查後再送一次。',
-  self_review: '驗收人不能是負責人；送驗的時候，也不能把原本的負責人改成驗收人。',
-  forbidden: '你沒有權限做這件事。',
+  self_review: '誰做的、誰送驗的，都不能當這次的驗收人。請選另一位。',
+  forbidden: '你現在不能做這件事：可能是你的角色被改了，或這張單剛剛變了。',
   inactive: '你的帳號在 Team Tracker 已經停用，請找管理者。',
 }
 

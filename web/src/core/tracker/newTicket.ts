@@ -1,6 +1,5 @@
 // 開單表單的草稿。能填哪些、哪些必填，一律照後端給的 createFields 與 createNeeds。
 import type {components} from '../../api/tracker/schema.gen.ts'
-import {trackerContract} from './contract.gen.ts'
 import {askFor, fieldLabels} from './labels.ts'
 
 type S = components['schemas']
@@ -32,9 +31,12 @@ export function createBody(draft: Draft, createFields: readonly Field[]): S['Fie
 
 export const hasContent = (draft: Draft): boolean => Object.values(draft).some((v) => !!v?.trim())
 
-/** 選檔當下就看得出來的問題；類型認不出來的交給伺服器看內容判斷。 */
-export function fileProblem(file: {size: number; type: string}): string | null {
-  if (file.size > trackerContract.fileMaxBytes) return `檔案太大（上限 ${trackerContract.fileMaxBytes / 1024 / 1024} MiB）。大的影片請放在別處，貼上連結。`
-  if (file.type && !(trackerContract.fileTypes as readonly string[]).includes(file.type)) return '只收圖片（PNG、JPEG、GIF、WebP）與影片（MP4、WebM）。'
-  return null
+/** 替開單的請求取名：內容沒變就用同一個名字，伺服器收到第二次也只會有一張單。 */
+export function requestNamer(): (body: unknown) => string {
+  let last = {body: '', key: ''}
+  return (body) => {
+    const text = JSON.stringify(body)
+    if (text !== last.body) last = {body: text, key: Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')}
+    return last.key
+  }
 }

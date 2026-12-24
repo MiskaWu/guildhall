@@ -37,6 +37,11 @@ type Storage struct {
 // memory 用記憶體，並可用 seed 灌開發資料，工作階段也在記憶體裡（重啟後所有人要重新登入）。
 // 設定的組合是否合法由 ParseConfig 把關，這裡對沒經過它的 Config 再擋一次。
 func OpenStorage(ctx context.Context, cfg Config, logger *slog.Logger) (Storage, error) {
+	// 流程檔在連線與遷移之前檢查：寫錯了就什麼都還沒動。
+	flow, err := cfg.Tracker.flow()
+	if err != nil {
+		return Storage{}, err
+	}
 	switch cfg.Storage {
 	case StoragePostgres:
 		if cfg.Database.URL == "" || cfg.Seed != "" {
@@ -70,7 +75,7 @@ func OpenStorage(ctx context.Context, cfg Config, logger *slog.Logger) (Storage,
 			repo.Close()
 			return Storage{}, fmt.Errorf("帳號連結儲存: %w", err)
 		}
-		tickets, err := openTracker(ctx, cfg, repo.Tracker())
+		tickets, err := openTracker(ctx, flow, repo.Tracker())
 		if err != nil {
 			repo.Close()
 			return Storage{}, err
@@ -96,7 +101,7 @@ func OpenStorage(ctx context.Context, cfg Config, logger *slog.Logger) (Storage,
 		}
 		logger.Warn("已套用開發用 seed", "file", cfg.Seed, "events", n)
 	}
-	tickets, err := openTracker(ctx, cfg, tracker.NewMemory())
+	tickets, err := openTracker(ctx, flow, tracker.NewMemory())
 	if err != nil {
 		return Storage{}, err
 	}

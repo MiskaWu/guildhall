@@ -1,5 +1,5 @@
-import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {isTrackerReason, trackerReasons} from '../../core/tracker/reasons.ts'
+import {fileWhy, peopleWhy} from '../../core/tracker/whyNot.ts'
 import {ApiError, problemError} from '../client.ts'
 import type {components} from './schema.gen.ts'
 
@@ -12,14 +12,19 @@ export function trackerError(status: number, body?: unknown): ApiError {
   return problemError(status)
 }
 
-const refusedFile: Record<number, string> = {
-  409: '這張單的附件已經到上限，請先移除用不到的。',
-  413: `檔案太大（上限 ${trackerContract.fileMaxBytes / 1024 / 1024} MiB）。大的影片請放在別處，貼上連結。`,
-  415: '只收圖片（PNG、JPEG、GIF、WebP）與影片（MP4、WebM）。',
-}
+const refusedFile: Record<number, string> = {409: fileWhy.full, 413: fileWhy.tooLarge, 415: fileWhy.type}
 
-/** 附件被拒絕時契約只給狀態碼。 */
+/** 加附件被拒絕時契約只給狀態碼；沒有權限只有一種可能，就是單子已經結束。 */
 export function fileError(status: number, body?: unknown): ApiError {
   const e = trackerError(status, body)
+  if (e.code === 'forbidden') return new ApiError(status, e.code, fileWhy.closedAdd)
   return isTrackerReason(e.code) || !refusedFile[status] ? e : new ApiError(status, e.code, refusedFile[status])
 }
+
+/** 同一個原因在別的地方要說得更準。 */
+const saying = (forbidden: string) => (status: number, body?: unknown) => {
+  const e = trackerError(status, body)
+  return e.code === 'forbidden' ? new ApiError(status, e.code, forbidden) : e
+}
+export const removeFileError = saying(fileWhy.refusedRemove)
+export const personError = saying(peopleWhy.forbidden)

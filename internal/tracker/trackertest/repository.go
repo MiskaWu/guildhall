@@ -30,7 +30,9 @@ func RunRepository(t *testing.T, open func(t *testing.T) tracker.Repository) {
 	}{
 		{"people", (*repoSuite).people},
 		{"first requests at once", (*repoSuite).firstRequestsAtOnce},
+		{"people change each other at once", (*repoSuite).peopleAtOnce},
 		{"create and read back", (*repoSuite).create},
+		{"create with a key", (*repoSuite).createWithKey},
 		{"nothing there", (*repoSuite).nothingThere},
 		{"update", (*repoSuite).update},
 		{"update with a stale rev", (*repoSuite).staleRev},
@@ -39,6 +41,8 @@ func RunRepository(t *testing.T, open func(t *testing.T) tracker.Repository) {
 		{"comments and updates at once", (*repoSuite).commentsAtOnce},
 		{"load is one moment", (*repoSuite).loadIsOneMoment},
 		{"files", (*repoSuite).files},
+		{"files of a closed ticket", (*repoSuite).filesOfClosed},
+		{"files while the ticket closes", (*repoSuite).filesWhileClosing},
 		{"file limit at once", (*repoSuite).filesAtOnce},
 		{"removing a file at once", (*repoSuite).removalsAtOnce},
 		{"words", (*repoSuite).words},
@@ -116,14 +120,34 @@ func repoTicket(at time.Time) tracker.Ticket {
 
 func (s *repoSuite) open(t tracker.Ticket, to ...tracker.Recipient) int64 {
 	s.Helper()
-	return repoMust[int64](s, "Create")(s.r.Create(s.ctx, t,
-		tracker.Event{At: t.Updated, Actor: t.Reporter, Kind: tracker.Created, To: t.State}, to))
+	return repoMust[tracker.Record](s, "Create")(s.r.Create(s.ctx, t, "",
+		tracker.Event{At: t.Updated, Actor: t.Reporter, Kind: tracker.Created, To: t.State}, to)).Ticket.ID
 }
 
-// load is Load with an empty Changes as nil: the two mean the same.
+// store is Update without what it returns.
+func (s *repoSuite) store(t tracker.Ticket, e tracker.Event, to []tracker.Recipient) error {
+	_, err := s.r.Update(s.ctx, t, e, to)
+	return err
+}
+
+// set is SetPerson based on the records as they are now, made by alice.
+func (s *repoSuite) set(c tracker.PersonChange) tracker.Person {
+	s.Helper()
+	c.Rev = repoMust[tracker.Person](s, "Person")(s.r.Person(s.ctx, c.Subject)).Rev
+	return repoMust[tracker.Person](s, "SetPerson")(s.r.SetPerson(s.ctx, c, repoMust[tracker.Person](s, "Person")(s.r.Person(s.ctx, "alice"))))
+}
+
+// load is Load, tidied.
 func (s *repoSuite) load(id int64) tracker.Record {
 	s.Helper()
-	rec := repoMust[tracker.Record](s, "Load")(s.r.Load(s.ctx, id))
+	return tidied(repoMust[tracker.Record](s, "Load")(s.r.Load(s.ctx, id)))
+}
+
+// tidied is rec with an empty Changes, and no files, as nil: the two mean the same.
+func tidied(rec tracker.Record) tracker.Record {
+	if len(rec.Files) == 0 {
+		rec.Files = nil
+	}
 	for i := range rec.Events {
 		if len(rec.Events[i].Changes) == 0 {
 			rec.Events[i].Changes = nil
@@ -171,20 +195,41 @@ func repoAtOnce(n int, call func(i int) error) []error {
 func (s *repoSuite) people() {
 	_, err := s.r.Person(s.ctx, "nobody")
 	s.is("Person of a stranger", err, tracker.ErrNotFound)
-	_, err = s.r.SetPerson(s.ctx, tracker.PersonChange{Subject: "nobody", Role: tracker.QA})
+	alice := repoMust[tracker.Person](s, "Person")(s.r.Person(s.ctx, "alice"))
+	_, err = s.r.SetPerson(s.ctx, tracker.PersonChange{Rev: 1, Subject: "nobody", Role: tracker.QA}, alice)
 	s.is("SetPerson of a stranger", err, tracker.ErrNotFound)
+	_, err = s.r.SetPerson(s.ctx, tracker.PersonChange{Rev: 1, Subject: "bob", Role: tracker.QA}, tracker.Person{Rev: 1, Subject: "nobody"})
+	s.is("SetPerson by a stranger", err, tracker.ErrNotFound)
 	_, err = s.r.Person(s.ctx, "nobody")
 	s.is("Person after a failed SetPerson", err, tracker.ErrNotFound)
 
-	first := tracker.Person{Subject: "eve", Account: "eve1", DisplayName: "夏娃", Role: tracker.Admin, Active: true,
+	first := tracker.Person{Rev: 7, Subject: "eve", Account: "eve1", DisplayName: "夏娃", Role: tracker.Admin, Active: true,
 		FirstSeen: repoAt(1), LastSeen: repoAt(2)}
-	s.equal("first SeePerson", repoMust[tracker.Person](s, "SeePerson")(s.r.SeePerson(s.ctx, first)), first)
+	seen := repoMust[tracker.Person](s, "SeePerson")(s.r.SeePerson(s.ctx, first))
+	first.Rev = 1 // is the Repository's to assign
+	s.equal("first SeePerson", seen, first)
 	s.equal("Person", repoMust[tracker.Person](s, "Person")(s.r.Person(s.ctx, "eve")), first)
 
 	changed := first
-	changed.Role, changed.DisplayName, changed.Active = tracker.QA, "Eve \\ \"E\" 'e'", false
-	s.equal("SetPerson", repoMust[tracker.Person](s, "SetPerson")(s.r.SetPerson(s.ctx,
-		tracker.PersonChange{Subject: "eve", Role: changed.Role, DisplayName: changed.DisplayName, Active: changed.Active})), changed)
+	changed.Rev, changed.Role, changed.DisplayName, changed.Active = 2, tracker.QA, "Eve \\ \"E\" 'e'", false
+	change := tracker.PersonChange{Rev: 1, Subject: "eve", Role: changed.Role, DisplayName: changed.DisplayName, Active: changed.Active}
+	s.equal("SetPerson", repoMust[tracker.Person](s, "SetPerson")(s.r.SetPerson(s.ctx, change, alice)), changed)
+
+	// Neither the person nor whoever changes them may have changed since.
+	for _, c := range []struct {
+		name    string
+		rev, by int64
+	}{{"an old rev", 1, 1}, {"a rev that never was", 3, 1}, {"no rev", 0, 1}, {"an old rev of who does it", 2, 0}, {"a later rev of who does it", 2, 2}} {
+		change.Rev, change.Role, alice.Rev = c.rev, tracker.PM, c.by
+		_, err = s.r.SetPerson(s.ctx, change, alice)
+		s.is("SetPerson with "+c.name, err, tracker.ErrConflict)
+	}
+	s.equal("Person after refused changes", repoMust[tracker.Person](s, "Person")(s.r.Person(s.ctx, "eve")), changed)
+	self := repoMust[tracker.Person](s, "Person")(s.r.Person(s.ctx, "alice"))
+	self = repoMust[tracker.Person](s, "SetPerson")(s.r.SetPerson(s.ctx, tracker.PersonChange{Rev: 1, Subject: "alice", Role: tracker.PM, Active: true}, self))
+	if self.Rev != 2 || self.Role != tracker.PM {
+		s.Errorf("alice changed herself to %+v", self)
+	}
 
 	// Only the account and the last visit follow a later request.
 	again := tracker.Person{Subject: "eve", Account: "eve2", DisplayName: "x", Role: tracker.Member, Active: true,
@@ -214,6 +259,34 @@ func (s *repoSuite) firstRequestsAtOnce() {
 	s.equal("people", len(repoMust[[]tracker.Person](s, "People")(s.r.People(s.ctx))), 5)
 }
 
+// Of two people who deactivate each other at the same moment one comes first,
+// and the other one is no longer who they were.
+func (s *repoSuite) peopleAtOnce() {
+	pair := []string{"alice", "bob"}
+	for round := range 20 {
+		var now []tracker.Person
+		for _, p := range pair {
+			now = append(now, s.set(tracker.PersonChange{Subject: p, Role: tracker.Admin, Active: true}))
+		}
+		now[0] = repoMust[tracker.Person](s, "Person")(s.r.Person(s.ctx, pair[0]))
+		done := 0
+		for i, err := range repoAtOnce(2, func(i int) error {
+			other := now[1-i]
+			_, err := s.r.SetPerson(s.ctx, tracker.PersonChange{Rev: other.Rev, Subject: other.Subject, Role: other.Role}, now[i])
+			return err
+		}) {
+			if err == nil {
+				done++
+				continue
+			}
+			s.is(fmt.Sprintf("round %d: %s deactivates %s", round, pair[i], pair[1-i]), err, tracker.ErrConflict)
+		}
+		if done != 1 {
+			s.Fatalf("round %d: %d of the two were deactivated; want 1", round, done)
+		}
+	}
+}
+
 // repoFull is a ticket with every field set, to text that is easily mangled.
 func repoFull() tracker.Ticket {
 	return tracker.Ticket{Kind: tracker.Bug, State: "verify", Values: tracker.Values{
@@ -231,13 +304,15 @@ func (s *repoSuite) create() {
 	given.ID, given.Rev = 987654, 7 // both are the Repository's to assign
 	event := tracker.Event{ID: 55, Ticket: 66, At: repoAt(2), Actor: "alice", Kind: tracker.Created, To: "verify", Note: "n\no",
 		Changes: map[tracker.Field][2]string{tracker.Title: {"", `<&> \u0041 "q"`}, tracker.Due: {"2027-01-01", ""}}}
-	id := repoMust[int64](s, "Create")(s.r.Create(s.ctx, given, event, []tracker.Recipient{repoTurn("bob"), {Person: "carol", Reason: tracker.ReasonWatch}}))
+	made := repoMust[tracker.Record](s, "Create")(s.r.Create(s.ctx, given, "", event, []tracker.Recipient{repoTurn("bob"), {Person: "carol", Reason: tracker.ReasonWatch}}))
+	id := made.Ticket.ID
 	if id <= 0 || id == given.ID {
 		s.Errorf("the new ticket has ID %d", id)
 	}
 	want.ID, want.Rev = id, 1
 	s.equal("Ticket", repoMust[tracker.Ticket](s, "Ticket")(s.r.Ticket(s.ctx, id)), want)
 	rec := s.load(id)
+	s.equal("what Create returned", tidied(made), rec)
 	s.equal("Load: ticket", rec.Ticket, want)
 	if len(rec.Events) != 1 || len(rec.Files) != 0 {
 		s.Fatalf("Load: %d events and %d files; want 1 and 0", len(rec.Events), len(rec.Files))
@@ -263,6 +338,49 @@ func (s *repoSuite) create() {
 	s.equal("a bare ticket", s.load(bare.ID).Ticket, bare)
 }
 
+// The same key from the same reporter opens one ticket, also at once.
+func (s *repoSuite) createWithKey() {
+	open := func(reporter, key, title string, at int) (tracker.Record, error) {
+		t := repoTicket(repoAt(at))
+		t.Reporter, t.Title = reporter, title
+		rec, err := s.r.Create(s.ctx, t, key, tracker.Event{At: t.Updated, Actor: reporter, Kind: tracker.Created, To: t.State}, []tracker.Recipient{repoTurn("dave")})
+		return tidied(rec), err
+	}
+	must := func(reporter, key, title string, at int) tracker.Record {
+		s.Helper()
+		return repoMust[tracker.Record](s, "Create")(open(reporter, key, title, at))
+	}
+	first := must("alice", "k1", "first", 1)
+	s.equal("the same key again", must("alice", "k1", "second", 2), first)
+	s.equal("dave's unread", s.unread("dave"), 1)
+	// It is the ticket as it is now, whatever has happened to it.
+	t := first.Ticket
+	t.Title, t.Updated = "renamed", repoAt(3)
+	s.ok("Update", s.store(t, tracker.Event{Ticket: t.ID, At: repoAt(3), Actor: "bob", Kind: tracker.Edited, Note: "x"}, nil))
+	s.equal("the same key later", must("alice", "k1", "third", 4), s.load(t.ID))
+	ids := map[int64]bool{t.ID: true}
+	for _, other := range [][2]string{{"alice", "k2"}, {"bob", "k1"}, {"alice", "K1"}, {"alice", ""}, {"alice", ""}} {
+		if id := must(other[0], other[1], "another", 5).Ticket.ID; ids[id] {
+			s.Errorf("%q opened ticket %d again", other, id)
+		} else {
+			ids[id] = true
+		}
+	}
+	opened := make([]int64, 10)
+	for i, err := range repoAtOnce(len(opened), func(i int) error {
+		rec, err := open("carol", "at once", fmt.Sprint("by ", i), 6)
+		opened[i] = rec.Ticket.ID
+		return err
+	}) {
+		s.ok(fmt.Sprintf("Create %d", i), err)
+	}
+	if one := slices.Compact(opened); len(one) != 1 {
+		s.Errorf("ten at once with one key opened %v", one)
+	}
+	s.equal("dave's unread", s.unread("dave"), 1+5+1)
+	s.equal("tickets", len(s.list(tracker.Filter{Limit: 50})), 1+5+1)
+}
+
 func (s *repoSuite) nothingThere() {
 	s.open(repoTicket(repoT0))
 	event := tracker.Event{At: repoT0, Actor: "alice", Kind: tracker.Commented, Note: "x"}
@@ -274,7 +392,7 @@ func (s *repoSuite) nothingThere() {
 		t := repoTicket(repoT0)
 		t.ID, t.Rev = id, 1
 		event.Ticket = id
-		s.is(fmt.Sprintf("Update(%d)", id), s.r.Update(s.ctx, t, event, []tracker.Recipient{repoTurn("bob")}), tracker.ErrNotFound)
+		s.is(fmt.Sprintf("Update(%d)", id), s.store(t, event, []tracker.Recipient{repoTurn("bob")}), tracker.ErrNotFound)
 		_, err = s.r.Comment(s.ctx, event, []tracker.Recipient{repoTurn("bob")})
 		s.is(fmt.Sprintf("Comment(%d)", id), err, tracker.ErrNotFound)
 		f := repoFile("f", id, repoT0)
@@ -302,11 +420,12 @@ func (s *repoSuite) update() {
 		Reporter: "bob", Source: "", SourceRef: "other", Created: repoAt(90), Updated: repoAt(10), Closed: repoAt(10)}
 	event := tracker.Event{Ticket: id, At: repoAt(10), Actor: "carol", Kind: tracker.Moved, Action: "pass", From: "verify", To: "done",
 		Note: "好", Changes: map[tracker.Field][2]string{tracker.Title: {first.Title, "t2"}}}
-	s.ok("Update", s.r.Update(s.ctx, next, event, []tracker.Recipient{repoTurn("bob")}))
+	changed := repoMust[tracker.Record](s, "Update")(s.r.Update(s.ctx, next, event, []tracker.Recipient{repoTurn("bob")}))
 	want := next
 	want.Rev, want.Kind, want.Reporter, want.Source, want.SourceRef, want.Created =
 		2, first.Kind, first.Reporter, first.Source, first.SourceRef, first.Created
 	rec := s.load(id)
+	s.equal("what Update returned", tidied(changed), rec)
 	s.equal("after Update", rec.Ticket, want)
 	if len(rec.Events) != 2 {
 		s.Fatalf("%d events; want 2", len(rec.Events))
@@ -320,7 +439,7 @@ func (s *repoSuite) update() {
 
 	// Every field that can be empty is emptied, and the ticket is open again.
 	bare := tracker.Ticket{ID: id, Rev: 2, State: "failed", Values: tracker.Values{Title: "t3"}, Updated: repoAt(11)}
-	s.ok("Update to empty", s.r.Update(s.ctx, bare, tracker.Event{Ticket: id, At: repoAt(11), Actor: "bob", Kind: tracker.Edited, Note: "x"}, nil))
+	s.ok("Update to empty", s.store(bare, tracker.Event{Ticket: id, At: repoAt(11), Actor: "bob", Kind: tracker.Edited, Note: "x"}, nil))
 	bare.Rev, bare.Kind, bare.Reporter, bare.Source, bare.SourceRef, bare.Created =
 		3, first.Kind, first.Reporter, first.Source, first.SourceRef, first.Created
 	s.equal("after emptying", s.load(id).Ticket, bare)
@@ -329,7 +448,7 @@ func (s *repoSuite) update() {
 	repoMust[tracker.Event](s, "Comment")(s.r.Comment(s.ctx, tracker.Event{Ticket: id, At: repoAt(30), Actor: "bob", Kind: tracker.Commented, Note: "late"}, nil))
 	early := bare
 	early.Title, early.Updated = "t4", repoAt(20)
-	s.ok("Update after a later comment", s.r.Update(s.ctx, early, tracker.Event{Ticket: id, At: repoAt(20), Actor: "bob", Kind: tracker.Edited, Note: "x"}, nil))
+	s.ok("Update after a later comment", s.store(early, tracker.Event{Ticket: id, At: repoAt(20), Actor: "bob", Kind: tracker.Edited, Note: "x"}, nil))
 	early.Rev, early.Updated = 4, repoAt(30)
 	s.equal("Updated never goes back", s.load(id).Ticket, early)
 }
@@ -340,12 +459,12 @@ func (s *repoSuite) staleRev() {
 	other := s.open(repoTicket(repoAt(1)))
 	edit := tracker.Event{Ticket: t.ID, At: repoAt(5), Actor: "bob", Kind: tracker.Edited, Note: "x"}
 	t.Rev, t.Title, t.Updated = 1, "second", repoAt(5)
-	s.ok("Update", s.r.Update(s.ctx, t, edit, nil))
+	s.ok("Update", s.store(t, edit, nil))
 	before, otherBefore := s.load(t.ID), s.load(other)
 	for _, rev := range []int64{1, 0, 3, -1, math.MaxInt64} {
 		stale := t
 		stale.Rev, stale.Title, stale.Updated = rev, "stale", repoAt(9)
-		s.is(fmt.Sprintf("Update with rev %d", rev), s.r.Update(s.ctx, stale, edit, []tracker.Recipient{repoTurn("carol")}), tracker.ErrConflict)
+		s.is(fmt.Sprintf("Update with rev %d", rev), s.store(stale, edit, []tracker.Recipient{repoTurn("carol")}), tracker.ErrConflict)
 	}
 	s.equal("after refused updates", s.load(t.ID), before)
 	s.equal("the other ticket", s.load(other), otherBefore)
@@ -360,7 +479,7 @@ func (s *repoSuite) updatesAtOnce() {
 		errs := repoAtOnce(n, func(i int) error {
 			mine := t
 			mine.Title, mine.Updated = fmt.Sprintf("round %d by %d", round, i), repoAt(round+1)
-			return s.r.Update(s.ctx, mine, tracker.Event{Ticket: t.ID, At: mine.Updated, Actor: "bob", Kind: tracker.Edited, Note: mine.Title},
+			return s.store(mine, tracker.Event{Ticket: t.ID, At: mine.Updated, Actor: "bob", Kind: tracker.Edited, Note: mine.Title},
 				[]tracker.Recipient{{Person: "carol", Reason: tracker.ReasonWatch}})
 		})
 		winner := -1
@@ -417,7 +536,7 @@ func (s *repoSuite) commentsAtOnce() {
 		if i == n {
 			up := t
 			up.Title, up.Updated = "changed", repoAt(3)
-			return s.r.Update(s.ctx, up, tracker.Event{Ticket: t.ID, At: repoAt(3), Actor: "bob", Kind: tracker.Edited, Note: "edit"}, nil)
+			return s.store(up, tracker.Event{Ticket: t.ID, At: repoAt(3), Actor: "bob", Kind: tracker.Edited, Note: "edit"}, nil)
 		}
 		_, err := s.r.Comment(s.ctx, tracker.Event{Ticket: t.ID, At: repoAt(10 + i), Actor: "carol", Kind: tracker.Commented, Note: fmt.Sprint(i)},
 			[]tracker.Recipient{{Person: "alice", Reason: tracker.ReasonComment}})
@@ -442,7 +561,7 @@ func (s *repoSuite) loadIsOneMoment() {
 		for i := range updates {
 			mine := t
 			mine.Rev, mine.Updated = int64(i+1), repoAt(i+1)
-			if err := s.r.Update(s.ctx, mine, tracker.Event{Ticket: t.ID, At: mine.Updated, Actor: "bob", Kind: tracker.Edited, Note: "x"}, nil); err != nil {
+			if err := s.store(mine, tracker.Event{Ticket: t.ID, At: mine.Updated, Actor: "bob", Kind: tracker.Edited, Note: "x"}, nil); err != nil {
 				done <- err
 				return
 			}
@@ -519,6 +638,60 @@ func (s *repoSuite) files() {
 	s.ok("RemoveFile late", s.r.RemoveFile(s.ctx, "d", remove))
 	s.equal("the ticket in the end", s.load(t.ID).Ticket, t)
 	s.equal("the other ticket's files", len(s.load(other).Files), 1)
+}
+
+// A closed ticket takes no files and gives none up, until it is open again.
+func (s *repoSuite) filesOfClosed() {
+	t := repoTicket(repoT0)
+	t.ID, t.Rev = s.open(t), 1
+	s.ok("AddFile", s.addFile("a", t.ID, repoAt(1), 1))
+	remove := tracker.Event{Ticket: t.ID, At: repoAt(9), Actor: "bob", Kind: tracker.FileRemoved}
+	t.State, t.Updated, t.Closed = "done", repoAt(5), repoAt(5)
+	s.ok("Update", s.store(t, tracker.Event{Ticket: t.ID, At: repoAt(5), Actor: "bob", Kind: tracker.Moved}, nil))
+	before := s.load(t.ID)
+	s.is("AddFile", s.addFile("b", t.ID, repoAt(9), 5), tracker.ErrForbidden)
+	s.is("AddFile over the limit", s.addFile("b", t.ID, repoAt(9), 1), tracker.ErrForbidden)
+	s.is("RemoveFile", s.r.RemoveFile(s.ctx, "a", remove), tracker.ErrForbidden)
+	s.equal("the closed ticket", s.load(t.ID), before)
+	_, err := s.r.File(s.ctx, "b")
+	s.is("File that was refused", err, tracker.ErrNotFound)
+	t.Rev, t.State, t.Updated, t.Closed = 2, "todo", repoAt(10), time.Time{}
+	s.ok("Update", s.store(t, tracker.Event{Ticket: t.ID, At: repoAt(10), Actor: "bob", Kind: tracker.Moved}, nil))
+	s.ok("AddFile once it is open again", s.addFile("b", t.ID, repoAt(11), 5))
+	s.ok("RemoveFile once it is open again", s.r.RemoveFile(s.ctx, "a", remove))
+}
+
+// Whatever comes at the same moment as the closing is stored before it or not
+// at all.
+func (s *repoSuite) filesWhileClosing() {
+	for round := range 20 {
+		t := repoTicket(repoT0)
+		t.ID, t.Rev = s.open(t), 1
+		there, more := fmt.Sprint("there", round), fmt.Sprint("more", round)
+		s.ok("AddFile", s.addFile(there, t.ID, repoAt(1), 5))
+		t.State, t.Updated, t.Closed = "done", repoAt(5), repoAt(5)
+		errs := repoAtOnce(3, func(i int) error {
+			switch i {
+			case 0:
+				return s.store(t, tracker.Event{Ticket: t.ID, At: repoAt(5), Actor: "bob", Kind: tracker.Moved}, nil)
+			case 1:
+				return s.addFile(more, t.ID, repoAt(5), 5)
+			}
+			return s.r.RemoveFile(s.ctx, there, tracker.Event{Ticket: t.ID, At: repoAt(5), Actor: "bob", Kind: tracker.FileRemoved})
+		})
+		s.ok("Update", errs[0])
+		rec, stored := s.load(t.ID), 0
+		for _, err := range errs[1:] {
+			if err == nil {
+				stored++
+			} else {
+				s.is(fmt.Sprintf("round %d: a file while it closes", round), err, tracker.ErrForbidden)
+			}
+		}
+		if last := rec.Events[len(rec.Events)-1].Kind; last != tracker.Moved || len(rec.Events) != 3+stored {
+			s.Fatalf("round %d: %d changes of files were stored, the last of %d events is %s", round, stored, len(rec.Events), last)
+		}
+	}
 }
 
 func (s *repoSuite) filesAtOnce() {
@@ -787,7 +960,7 @@ func (s *repoSuite) inboxReference() {
 	all, _ := s.random(r, 80)
 	inactive := []string{"bob", "dave"}
 	for _, p := range inactive {
-		repoMust[tracker.Person](s, "SetPerson")(s.r.SetPerson(s.ctx, tracker.PersonChange{Subject: p, Role: tracker.Member}))
+		s.set(tracker.PersonChange{Subject: p, Role: tracker.Member})
 	}
 	seats := []tracker.SeatRef{}
 	for _, st := range repoStates {
@@ -837,17 +1010,20 @@ func (s *repoSuite) inboxReference() {
 }
 
 func (s *repoSuite) statesInUse() {
-	s.equal("no tickets", len(repoMust[[]tracker.StateRef](s, "StatesInUse")(s.r.StatesInUse(s.ctx))), 0)
-	for _, st := range []tracker.StateRef{repoStates[0], repoStates[2], repoStates[0], repoStates[4]} {
+	s.equal("no tickets", len(repoMust[[]tracker.StateUse](s, "StatesInUse")(s.r.StatesInUse(s.ctx))), 0)
+	for i, st := range []tracker.StateRef{repoStates[0], repoStates[2], repoStates[0], repoStates[4], repoStates[2], repoStates[2]} {
 		t := repoTicket(repoT0)
 		t.Kind, t.State = st.Kind, st.State
+		if i >= 4 {
+			t.Closed = repoAt(1)
+		}
 		s.open(t)
 	}
-	got := repoMust[[]tracker.StateRef](s, "StatesInUse")(s.r.StatesInUse(s.ctx))
-	slices.SortFunc(got, func(a, b tracker.StateRef) int {
-		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.State, b.State))
+	got := repoMust[[]tracker.StateUse](s, "StatesInUse")(s.r.StatesInUse(s.ctx))
+	slices.SortFunc(got, func(a, b tracker.StateUse) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.State, b.State), cmp.Compare(fmt.Sprint(a.Closed), fmt.Sprint(b.Closed)))
 	})
-	s.equal("states in use", got, []tracker.StateRef{repoStates[0], repoStates[4], repoStates[2]})
+	s.equal("states in use", got, []tracker.StateUse{{StateRef: repoStates[0]}, {StateRef: repoStates[4]}, {StateRef: repoStates[2]}, {StateRef: repoStates[2], Closed: true}})
 }
 
 func (s *repoSuite) notices() {
@@ -859,7 +1035,7 @@ func (s *repoSuite) notices() {
 	}
 	up := t
 	up.Title, up.Updated = "renamed", repoAt(9)
-	s.ok("Update", s.r.Update(s.ctx, up, tracker.Event{Ticket: t.ID, At: repoAt(9), Actor: "alice", Kind: tracker.Edited, Note: "x",
+	s.ok("Update", s.store(up, tracker.Event{Ticket: t.ID, At: repoAt(9), Actor: "alice", Kind: tracker.Edited, Note: "x",
 		Changes: map[tracker.Field][2]string{tracker.Title: {t.Title, "renamed"}}}, nil))
 
 	all := s.noticesOf("bob", 10)
@@ -907,8 +1083,10 @@ func (s *repoSuite) noSharedMemory() {
 	changes := map[tracker.Field][2]string{tracker.Title: {"a", "b"}}
 	want := maps.Clone(changes)
 	t := repoTicket(repoT0)
-	id := repoMust[int64](s, "Create")(s.r.Create(s.ctx, t, tracker.Event{At: repoT0, Actor: "alice", Kind: tracker.Created, To: "todo", Changes: changes},
+	made := repoMust[tracker.Record](s, "Create")(s.r.Create(s.ctx, t, "", tracker.Event{At: repoT0, Actor: "alice", Kind: tracker.Created, To: "todo", Changes: changes},
 		[]tracker.Recipient{repoTurn("bob")}))
+	id := made.Ticket.ID
+	made.Events[0].Changes[tracker.Title], made.Events[0].Note = [2]string{"w", "w"}, "w"
 	raw := []byte("data")
 	s.ok("AddFile", s.r.AddFile(s.ctx, repoFile("f", id, repoT0), raw, 5, tracker.Event{Ticket: id, At: repoT0, Actor: "bob", Kind: tracker.FileAdded}))
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,6 +72,7 @@ func TestTrackerIsNotThereForOthers(t *testing.T) {
 	}
 }
 
+// 設定裡群組寫錯，讀設定時就拒絕；流程檔要到開服務時才讀，因為同一份設定也給用不到工單的指令。
 func TestTrackerConfigRules(t *testing.T) {
 	dir := t.TempDir()
 	flow, err := os.ReadFile(filepath.Join("..", "tracker", "default_flow.json"))
@@ -88,8 +90,13 @@ func TestTrackerConfigRules(t *testing.T) {
 		"內建流程":   "tracker: {groups: [x/everyone]}\n",
 		"自己的流程檔": "tracker: {groups: [x/everyone, x/qa], flow_file: '" + good + "'}\n",
 	} {
-		if c, err := ParseConfig(yaml(block)); err != nil || c.Tracker == nil || c.Tracker.Flow == nil || c.Tracker.Groups[0] != "x/everyone" {
+		c, err := ParseConfig(yaml(block))
+		if err != nil || c.Tracker == nil || c.Tracker.Groups[0] != "x/everyone" {
 			t.Errorf("「%s」應通過：%+v %v", name, c.Tracker, err)
+			continue
+		}
+		if s, err := OpenStorage(t.Context(), c, slog.New(slog.DiscardHandler)); err != nil || s.Tracker == nil {
+			t.Errorf("「%s」要開得起來：%v", name, err)
 		}
 	}
 	if c, err := ParseConfig(yaml("")); err != nil || c.Tracker != nil {
@@ -100,11 +107,28 @@ func TestTrackerConfigRules(t *testing.T) {
 		"群組是空字串": {"tracker: {groups: ['']}\n", "tracker.groups[0]"},
 		"群組重複":   {"tracker: {groups: [a, a]}\n", "重複"},
 		"鍵打錯字":   {"tracker: {group: [a]}\n", "group"},
-		"流程檔不存在": {"tracker: {groups: [a], flow_file: /nonexistent/flow.json}\n", "tracker.flow_file"},
-		"流程檔寫錯":  {"tracker: {groups: [a], flow_file: '" + bad + "'}\n", "bad.json"},
 	} {
 		if _, err := ParseConfig(yaml(tc.block)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("「%s」要拒絕啟動，而且提到 %q：%v", name, tc.want, err)
+		}
+	}
+	for name, tc := range map[string]struct{ file, want string }{
+		"流程檔不存在": {"/nonexistent/flow.json", "tracker.flow_file"},
+		"流程檔寫錯":  {bad, "bad.json"},
+	} {
+		c, err := ParseConfig(yaml("tracker: {groups: [a], flow_file: '" + tc.file + "'}\n"))
+		if err != nil {
+			t.Errorf("「%s」不能擋住讀設定：%v", name, err)
+			continue
+		}
+		// 連不上的資料庫：先說流程檔的錯，代表檢查在連線與遷移之前。
+		onDatabase := c
+		onDatabase.Storage, onDatabase.Database.URL = StoragePostgres, "postgres://nobody@127.0.0.1:1/none?sslmode=disable"
+		onDatabase.Auth.SessionKey = strings.Repeat("k", 64)
+		for storage, c := range map[string]Config{"memory": c, "postgres": onDatabase} {
+			if _, err := OpenStorage(t.Context(), c, slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("「%s」（%s）要拒絕啟動，而且提到 %q：%v", name, storage, tc.want, err)
+			}
 		}
 	}
 }

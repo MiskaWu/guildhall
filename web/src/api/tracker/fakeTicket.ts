@@ -40,6 +40,7 @@ const bug: TrackerTicket = {
   created: '2026-12-20T02:00:00Z',
   updated: '2026-12-22T03:00:00Z',
   closed: null,
+  sender: who('ben'),
   editable: ['title', 'body', 'steps', 'actual', 'expected', 'rank', 'priority', 'project', 'milestone', 'foundVersion', 'due', 'reviewer'],
   actions: [action('pass', '通過', states.bugDone), fail],
   files: [],
@@ -66,6 +67,7 @@ const fixing: TrackerTicket = {
   due: null,
   assignee: who('demo'),
   reviewer: null,
+  sender: null,
   editable: ['title', 'body', 'steps', 'actual', 'expected', 'rank', 'priority', 'project', 'milestone', 'foundVersion', 'fixedVersion', 'due', 'assignee', 'reviewer'],
   actions: [action('submit', '送驗', states.verify, 'reviewer', 'fixedVersion', 'note')],
   events: [bug.events[0]!],
@@ -107,6 +109,7 @@ const closed: TrackerTicket = {
   turn: null,
   closed: '2026-12-23T03:00:00Z',
   updated: '2026-12-23T03:00:00Z',
+  sender: null,
   editable: [],
   actions: [reopen],
   files: [attached(1, '修好的畫面.png', 'image/png', '2026-12-22T04:00:00Z'), attached(2, '操作過程.mp4', 'video/mp4', '2026-12-22T05:00:00Z')],
@@ -123,9 +126,9 @@ export const tickets: Record<number, TrackerTicket> = {101: bug, 111: fixing, 11
 
 /** 做了某個動作之後，畫面會看到什麼；鍵是到達的狀態。沒寫的就是輪到別人、我不能做事。 */
 const outcomes: Record<string, Partial<TrackerTicket>> = {
-  [states.bugDone.key]: {turn: null, editable: [], actions: [reopen], closed: '2026-12-24T02:00:00Z'},
-  [states.failed.key]: {turn: {seat: 'assignee', who: who('ben'), mine: false}, actions: [action('start', '開始修正', states.fixing)], closed: null},
-  [dropped.key]: {turn: null, editable: [], actions: [], closed: '2026-12-24T02:00:00Z'},
+  [states.bugDone.key]: {turn: null, editable: [], actions: [reopen], closed: '2026-12-24T02:00:00Z', sender: null},
+  [states.failed.key]: {turn: {seat: 'assignee', who: who('ben'), mine: false}, actions: [action('start', '開始修正', states.fixing)], closed: null, sender: null},
+  [dropped.key]: {turn: null, editable: [], actions: [], closed: '2026-12-24T02:00:00Z', sender: null},
 }
 
 export function createFakeTicket(delayMs: number): Pick<TrackerApi, 'ticket' | 'edit' | 'act' | 'comment' | 'addFile' | 'removeFile' | 'fileUrl'> {
@@ -172,7 +175,7 @@ export function createFakeTicket(delayMs: number): Pick<TrackerApi, 'ticket' | '
       const a = t.actions.find((x) => x.key === key)
       if (!a) throw trackerError(409, {reason: 'unavailable_action'})
       const after = {...t, ...applied(fields), rev: rev + 1, state: a.to}
-      const outcome = outcomes[a.to.key] ?? {turn: {seat: 'reviewer', who: after.reviewer, mine: false}, actions: []}
+      const outcome = outcomes[a.to.key] ?? {turn: {seat: 'reviewer', who: after.reviewer, mine: false}, actions: [], sender: who('demo')}
       return store({...after, ...outcome}, event({kind: 'moved', note, action: a.name, from: t.state.name, to: a.to.name, changes: changesOf(t, fields)}))
     },
     async comment(id, text, signal) {

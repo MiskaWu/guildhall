@@ -31,10 +31,17 @@ import (
 //     through SetPerson. The account name follows the login; LastSeen is
 //     accurate to the hour, so that reading does not write each time.
 //     SetPerson is for role admin and for administrators of the site
-//     (ErrForbidden); nobody can deactivate themselves (ErrForbidden).
+//     (ErrForbidden); nobody can deactivate themselves (ErrForbidden). It adds
+//     one to the person's Rev and names the Rev it was based on; if that is no
+//     longer current it is ErrConflict and nothing changes. So it is when
+//     whoever makes the change was changed at the same moment: two
+//     administrators cannot deactivate each other.
 //  3. Somebody who never logged in has no record and cannot be given a ticket.
 //  4. A deactivated person gets ErrInactive from everything but Me. They
 //     cannot be given a ticket; tickets they already have keep their name.
+//     Leaving the configured groups deactivates nobody: until an administrator
+//     does it, their tickets go on waiting for them (rule 20). LastSeen is
+//     there to find them.
 //  5. Everyone else sees every ticket.
 //  6. Managers are the roles pm, producer and admin. Being an administrator
 //     of the site does not make one a manager; the role does.
@@ -64,14 +71,18 @@ import (
 //     reviewer leaves.
 //  13. A closed ticket takes comments and its own actions, nothing else:
 //     editing it, adding files to it and removing files from it are
-//     ErrForbidden.
-//  14. The reviewer is never the assignee. This is checked on the outcome of
-//     every opening, edit and action (ErrSelfReview). Nor is it whoever was
-//     the assignee right before the action that takes the ticket to a state of
-//     category review: nobody hands on their work and becomes its reviewer in
-//     one step. A person must exist and be active when they are put on a
-//     ticket, and a reviewer must have one of the kind's reviewerRoles, else
-//     the field is invalid; people already on the ticket are not checked again.
+//     ErrForbidden, also when it is closed at the same moment.
+//  14. Nobody reviews their own work. The reviewer is never the assignee; this
+//     is checked on the outcome of every opening, edit and action
+//     (ErrSelfReview). From the action that takes a ticket to a state of
+//     category review until it leaves that category, the reviewer is not
+//     whoever did that action either, nor whoever was the assignee right
+//     before it: who says the work is done, in their own name or for somebody
+//     else, needs another person to agree. A ticket that is opened in such a
+//     state was sent there by its reporter. The history says who it was.
+//     A person must exist and be active when they are put on a ticket, and a
+//     reviewer must have one of the kind's reviewerRoles, else the field is
+//     invalid; people already on the ticket are not checked again.
 //
 // Moving tickets
 //
@@ -85,14 +96,16 @@ import (
 //  17. Nothing is done without a review. An action into a state with outcome
 //     done starts only from states of category review and belongs to the
 //     reviewer alone. A flow file that says otherwise is refused at startup,
-//     so changing the flow is no way around it.
+//     so changing the flow is no way around it; so is one that closes a state
+//     open tickets are in, or opens one closed tickets are in.
 //  18. The flow file is checked at startup: names are unique, every state can
 //     be reached and can reach a closed one, and whoever's turn it is has an
-//     action to take. Managers can put somebody else in the place of an
-//     assignee or a reviewer who left, but not of the reporter or of QA; where
-//     it is the turn of those, a managing role has an action, too (rule 20).
-//     A state some ticket is in cannot be removed from the file, only marked
-//     retired: no longer entered, but still left.
+//     action that leads out of the state. No ticket gets stuck when everybody
+//     but the managers has left (rule 20): from every open state they can
+//     still bring it to a closed one, by actions every managing role has or
+//     those of an assignee or a reviewer they put on the ticket, as far as
+//     rule 12 lets them. A state some ticket is in cannot be removed from the
+//     file, only marked retired: no longer entered, but still left.
 //  19. Entering a closed state records when; reopening clears it.
 //
 // Whose turn it is
@@ -116,7 +129,11 @@ import (
 //  23. Checks come in this order: ErrInactive, ErrNotFound, ErrConflict,
 //     ErrUnavailable, ErrForbidden, ErrInvalid, ErrSelfReview, ErrMissing.
 //     The first that fails is the answer, and nothing changes.
-//  24. A ticket, its event and the notices are stored together or not at all.
+//  24. A ticket, its event and the notices are stored together or not at all,
+//     and an error means not at all. Whoever opens a ticket can name the
+//     request with a key; the same key from the same reporter again opens
+//     nothing and answers with the ticket the first one opened. So an answer
+//     that got lost can be asked for again.
 //
 // History, files and notices
 //
@@ -128,8 +145,10 @@ import (
 //     keep; a field that is not is invalid, and any other string is ErrInvalid.
 //  27. A file's type is what its content says, never its name. Accepted are
 //     FileTypes, up to MaxFileBytes each and MaxFiles on a ticket, removed
-//     ones not counted. Whoever added a file and managers can remove it; then
-//     nobody can open it any more, and its bytes are kept.
+//     ones not counted. Its name loses control characters and those that turn
+//     the direction of text, which can make it look like another type.
+//     Whoever added a file and managers can remove it; then nobody can open it
+//     any more, and its bytes are kept.
 //  28. When a ticket moves, those whose turn it is now get a turn notice and
 //     the other participants a watch notice; on a comment the participants get
 //     a comment notice. Participants are the reporter, the assignee and the
@@ -281,6 +300,7 @@ const (
 	MaxFileBytes   = 8 << 20 // one file
 	MaxFiles       = 20      // on one ticket, removed ones not counted
 	MaxFileName    = 200     // characters; a longer one is cut, keeping its extension
+	MaxKey         = 64      // characters of the key of Create
 	MaxHome        = 100     // tickets in one list of Home
 	PageSize       = 50      // tickets in one TicketPage
 	MaxNotices     = 50      // notices NoticeList holds
@@ -297,7 +317,7 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrInactive (reason inactive): this person has been deactivated.
 	ErrInactive = errors.New("deactivated")
-	// ErrConflict (reason conflict): the ticket changed since the Rev given.
+	// ErrConflict (reason conflict): the ticket or person changed since the Rev given.
 	ErrConflict = errors.New("changed by somebody else")
 	// ErrUnavailable (reason unavailable_action): the ticket's state has no such action.
 	ErrUnavailable = errors.New("no such action in this state")
@@ -305,8 +325,9 @@ var (
 	ErrForbidden = errors.New("not allowed")
 	// ErrInvalid (reason invalid) is what every *InvalidError is.
 	ErrInvalid = errors.New("invalid value")
-	// ErrSelfReview (reason self_review): the reviewer would be the assignee.
-	ErrSelfReview = errors.New("the reviewer cannot be the assignee")
+	// ErrSelfReview (reason self_review): the reviewer would be the assignee,
+	// or whoever sent the ticket to review (rule 14).
+	ErrSelfReview = errors.New("nobody reviews their own work")
 	// ErrMissing (reason missing) is what every *MissingError is.
 	ErrMissing = errors.New("something has to be filled in")
 	// ErrFileTooLarge: more than MaxFileBytes.
@@ -352,6 +373,7 @@ type Visitor struct {
 
 // Person is somebody who has used Team Tracker.
 type Person struct {
+	Rev         int64 // 1 at first; see rule 2
 	Subject     string
 	Account     string
 	DisplayName string // set in SetPerson; empty shows Account
@@ -528,6 +550,7 @@ type Row struct {
 // Detail is a whole ticket.
 type Detail struct {
 	Row
+	Sender   Who         // who sent it to the review it is in (rule 14), nobody outside one
 	Editable []Field     // what this person can change with Edit now, in the order of Fields
 	Actions  []Action    // what this person can do now, in the order of the flow
 	Files    []FileView  // removed ones left out, oldest first
@@ -539,7 +562,8 @@ type Action struct {
 	Key, Name string
 	To        State
 	// Needs is what is still missing on the ticket, in the order of Needs;
-	// Note is there whenever the action asks for one.
+	// Note is there whenever the action asks for one, and Reviewer when this
+	// person is it and could not be once they do this (rule 14).
 	Needs []Need
 }
 
@@ -603,8 +627,9 @@ type TicketPage struct {
 	Next    string // empty on the last page
 }
 
-// PersonChange is the whole new setting of a person.
+// PersonChange is the whole new setting of a person, based on their Rev.
 type PersonChange struct {
+	Rev         int64
 	Subject     string
 	Role        Role
 	DisplayName string
@@ -634,7 +659,7 @@ type Service interface {
 	Flow(ctx context.Context, v Visitor) ([]KindInfo, error)
 	// People lists everybody with a record, by name, deactivated ones included.
 	People(ctx context.Context, v Visitor) ([]Person, error)
-	// SetPerson: ErrNotFound, ErrForbidden, ErrInvalid.
+	// SetPerson: ErrNotFound, ErrConflict, ErrForbidden, ErrInvalid.
 	SetPerson(ctx context.Context, v Visitor, c PersonChange) (Person, error)
 
 	Home(ctx context.Context, v Visitor) (Home, error)
@@ -642,9 +667,11 @@ type Service interface {
 	Tickets(ctx context.Context, v Visitor, q Query) (TicketPage, error)
 	// Ticket: ErrNotFound.
 	Ticket(ctx context.Context, v Visitor, id int64) (Detail, error)
-	// Create opens a ticket whose reporter is v. ErrForbidden, ErrInvalid (a
-	// missing title is an invalid title), ErrSelfReview, ErrMissing.
-	Create(ctx context.Context, v Visitor, k Kind, c Changes) (Detail, error)
+	// Create opens a ticket whose reporter is v. key names the request (rule
+	// 24), up to MaxKey of a-z, A-Z, 0-9, - and _; it can be empty.
+	// ErrForbidden, ErrInvalid (a missing title is an invalid title),
+	// ErrSelfReview, ErrMissing.
+	Create(ctx context.Context, v Visitor, k Kind, c Changes, key string) (Detail, error)
 	// Edit changes fields and leaves the state. The errors of rule 23.
 	Edit(ctx context.Context, v Visitor, id, rev int64, c Changes, note string) (Detail, error)
 	// Act moves the ticket with one of its actions. The errors of rule 23.
@@ -670,6 +697,13 @@ type Service interface {
 type StateRef struct {
 	Kind  Kind
 	State string
+}
+
+// StateUse is a state some tickets are in. Closed says whether those are
+// closed (Ticket.Closed is set); a state can be in use both ways.
+type StateUse struct {
+	StateRef
+	Closed bool
 }
 
 // Record is a ticket with its events and files, read at one moment.
@@ -745,14 +779,18 @@ type Repository interface {
 	Person(ctx context.Context, subject string) (Person, error)
 	// People lists everybody, by Subject in byte order.
 	People(ctx context.Context) ([]Person, error)
-	// SeePerson stores p if the subject has no record. If it has one, only
-	// Account and LastSeen are updated. It returns what is stored now.
+	// SeePerson stores p, with Rev 1, if the subject has no record. If it has
+	// one, only Account and LastSeen are updated. It returns what is stored now.
 	SeePerson(ctx context.Context, p Person) (Person, error)
-	// SetPerson changes a record's role, display name and active flag. ErrNotFound.
-	SetPerson(ctx context.Context, c PersonChange) (Person, error)
+	// SetPerson changes a record's role, display name and active flag and adds
+	// one to its Rev, only if that still equals c.Rev and the record of by, who
+	// makes the change, still has by's Rev; otherwise it is ErrConflict and
+	// nothing is stored. ErrNotFound when either has no record.
+	SetPerson(ctx context.Context, c PersonChange, by Person) (Person, error)
 
-	// StatesInUse lists every state some ticket is in, once each.
-	StatesInUse(ctx context.Context) ([]StateRef, error)
+	// StatesInUse lists every state some ticket is in, once for open and once
+	// for closed tickets.
+	StatesInUse(ctx context.Context) ([]StateUse, error)
 	// Ticket: ErrNotFound.
 	Ticket(ctx context.Context, id int64) (Ticket, error)
 	// Load: ErrNotFound.
@@ -764,25 +802,29 @@ type Repository interface {
 	Inbox(ctx context.Context, q Inbox) ([]Ticket, error)
 
 	// Create stores a new ticket with Rev 1, its first event and the notices
-	// of it. IDs and Event.Ticket are assigned here; it returns the ticket's.
-	Create(ctx context.Context, t Ticket, e Event, to []Recipient) (int64, error)
+	// of it, and returns it as Load would. IDs and Event.Ticket are assigned
+	// here. If key is not empty and t.Reporter opened a ticket with it before,
+	// nothing is stored and it returns that ticket as it is now.
+	Create(ctx context.Context, t Ticket, key string, e Event, to []Recipient) (Record, error)
 	// Update stores t over the ticket with that ID only if the stored Rev
 	// still equals t.Rev, and makes it t.Rev+1; otherwise it is ErrConflict
-	// and nothing is stored, the event and notices included. ErrNotFound.
+	// and nothing is stored, the event and notices included. ErrNotFound. It
+	// returns the ticket as Load would.
 	// Kind, Reporter, Source, SourceRef and Created never change. Updated
 	// never goes back: a comment stored since t was read may be later.
-	Update(ctx context.Context, t Ticket, e Event, to []Recipient) error
+	Update(ctx context.Context, t Ticket, e Event, to []Recipient) (Record, error)
 	// Comment stores e on the ticket e.Ticket and the notices of it, sets the
 	// ticket's Updated to e.At unless it is later already, and leaves Rev
 	// alone. It returns e with its ID. ErrNotFound.
 	Comment(ctx context.Context, e Event, to []Recipient) (Event, error)
 	// AddFile stores f, its bytes and e, and sets Updated as Comment does. If
-	// the ticket has max files that are not removed, it is ErrTooManyFiles and
-	// nothing is stored; of several at once only as many as fit succeed.
-	// ErrNotFound when there is no such ticket.
+	// the ticket is closed it is ErrForbidden, if it has max files that are
+	// not removed ErrTooManyFiles, and nothing is stored; of several at once
+	// only as many as fit succeed. ErrNotFound when there is no such ticket.
 	AddFile(ctx context.Context, f File, raw []byte, max int, e Event) error
 	// RemoveFile sets Removed to e.At, stores e and sets Updated as Comment
-	// does. ErrNotFound when there is no such file or it is removed already.
+	// does. ErrNotFound when there is no such file or it is removed already;
+	// ErrForbidden, and nothing is stored, when its ticket is closed.
 	RemoveFile(ctx context.Context, id string, e Event) error
 	// File returns a file, removed or not. ErrNotFound.
 	File(ctx context.Context, id string) (File, error)

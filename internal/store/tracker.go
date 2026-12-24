@@ -24,12 +24,33 @@ import (
 // so waits for any other write to it. What follows in the transaction (count
 // the files, add the event) sees everything written before, and the events of
 // a ticket get their IDs in the order they are committed.
-type TrackerStore struct{ pool *pgxpool.Pool }
+//
+// It shares the pool with the documents, and takes at most half of the
+// connections at any time: however many slow requests somebody sends here, the
+// other half goes on answering searches.
+type TrackerStore struct {
+	pool  *pgxpool.Pool
+	slots chan struct{} // holds one element for each connection in use here
+}
 
 var _ tracker.Repository = (*TrackerStore)(nil)
 
-// Tracker is the TrackerStore on the Repository's pool.
-func (r *Repository) Tracker() *TrackerStore { return &TrackerStore{pool: r.pool} }
+// Tracker returns a TrackerStore on the Repository's pool. Each one counts its
+// own connections, so a program opens one.
+func (r *Repository) Tracker() *TrackerStore {
+	return &TrackerStore{pool: r.pool, slots: make(chan struct{}, max(1, r.pool.Config().MaxConns/2))}
+}
+
+// slot waits until this may use a connection. Whoever gets one calls done
+// after giving the connection back.
+func (s *TrackerStore) slot(ctx context.Context) (done func(), err error) {
+	select {
+	case s.slots <- struct{}{}:
+		return func() { <-s.slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 // trackerFail is fail for this module: a missing row is tracker.ErrNotFound,
 // the module's own errors stay as they are, and text the database cannot hold
@@ -38,7 +59,7 @@ func trackerFail(ctx context.Context, op string, err error) error {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return tracker.ErrNotFound
-	case errors.Is(err, tracker.ErrNotFound), errors.Is(err, tracker.ErrConflict), errors.Is(err, tracker.ErrTooManyFiles):
+	case errors.Is(err, tracker.ErrNotFound), errors.Is(err, tracker.ErrConflict), errors.Is(err, tracker.ErrForbidden), errors.Is(err, tracker.ErrTooManyFiles):
 		return err
 	}
 	err = fail(ctx, "tracker: "+op, err)
@@ -55,6 +76,11 @@ func storable(s string) bool { return utf8.ValidString(s) && !strings.Contains(s
 
 // inTx runs f in a transaction that is committed only if f succeeds.
 func (s *TrackerStore) inTx(ctx context.Context, op string, opts pgx.TxOptions, f func(pgx.Tx) error) error {
+	done, err := s.slot(ctx)
+	if err != nil {
+		return trackerFail(ctx, op, err)
+	}
+	defer done()
 	tx, err := s.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return trackerFail(ctx, op, err)
@@ -78,20 +104,25 @@ func orNull(t time.Time) *time.Time {
 
 // People
 
-const personColumns = `subject, name, display_name, role, active, first_seen, last_seen`
+const personColumns = `subject, rev, name, display_name, role, active, first_seen, last_seen`
 
 func scanPerson(row pgx.CollectableRow) (p tracker.Person, err error) {
-	err = row.Scan(&p.Subject, &p.Account, &p.DisplayName, &p.Role, &p.Active, &p.FirstSeen, &p.LastSeen)
+	err = row.Scan(&p.Subject, &p.Rev, &p.Account, &p.DisplayName, &p.Role, &p.Active, &p.FirstSeen, &p.LastSeen)
 	p.FirstSeen, p.LastSeen = p.FirstSeen.UTC(), p.LastSeen.UTC()
 	return p, err
 }
 
 // one runs a query that returns a row at most; none is tracker.ErrNotFound.
 func one[T any](ctx context.Context, s *TrackerStore, op string, scan pgx.RowToFunc[T], sql string, args ...any) (T, error) {
+	var zero T
+	done, err := s.slot(ctx)
+	if err != nil {
+		return zero, trackerFail(ctx, op, err)
+	}
+	defer done()
 	rows, _ := s.pool.Query(ctx, sql, args...) // CollectOneRow returns its error
 	v, err := pgx.CollectOneRow(rows, scan)
 	if err != nil {
-		var zero T
 		return zero, trackerFail(ctx, op, err)
 	}
 	return v, nil
@@ -99,6 +130,11 @@ func one[T any](ctx context.Context, s *TrackerStore, op string, scan pgx.RowToF
 
 // all runs a query and returns every row.
 func all[T any](ctx context.Context, s *TrackerStore, op string, scan pgx.RowToFunc[T], sql string, args ...any) ([]T, error) {
+	done, err := s.slot(ctx)
+	if err != nil {
+		return nil, trackerFail(ctx, op, err)
+	}
+	defer done()
 	rows, _ := s.pool.Query(ctx, sql, args...) // CollectRows returns its error
 	list, err := pgx.CollectRows(rows, scan)
 	if err != nil {
@@ -123,15 +159,44 @@ func (s *TrackerStore) People(ctx context.Context) ([]tracker.Person, error) {
 // SeePerson implements tracker.Repository.
 func (s *TrackerStore) SeePerson(ctx context.Context, p tracker.Person) (tracker.Person, error) {
 	return one(ctx, s, "record visit", scanPerson, `INSERT INTO tracker_people (`+personColumns+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		VALUES ($1, 1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (subject) DO UPDATE SET name = EXCLUDED.name, last_seen = EXCLUDED.last_seen
 		RETURNING `+personColumns, p.Subject, p.Account, p.DisplayName, p.Role, p.Active, p.FirstSeen, p.LastSeen)
 }
 
-// SetPerson implements tracker.Repository.
-func (s *TrackerStore) SetPerson(ctx context.Context, c tracker.PersonChange) (tracker.Person, error) {
-	return one(ctx, s, "change person", scanPerson, `UPDATE tracker_people SET role = $2, display_name = $3, active = $4
-		WHERE subject = $1 RETURNING `+personColumns, c.Subject, c.Role, c.DisplayName, c.Active)
+// SetPerson implements tracker.Repository. Both rows are locked before they
+// are looked at, in the same order by everybody: of two people who change each
+// other at once, the second one sees what the first one did.
+func (s *TrackerStore) SetPerson(ctx context.Context, c tracker.PersonChange, by tracker.Person) (p tracker.Person, err error) {
+	if !storable(c.Subject) || !storable(by.Subject) {
+		return p, tracker.ErrNotFound
+	}
+	err = s.inTx(ctx, "change person", pgx.TxOptions{}, func(tx pgx.Tx) error {
+		rows, _ := tx.Query(ctx, `SELECT `+personColumns+` FROM tracker_people WHERE subject = ANY($1)
+			ORDER BY subject COLLATE "C" FOR NO KEY UPDATE`, []string{c.Subject, by.Subject})
+		both, err := pgx.CollectRows(rows, scanPerson) // returns the error of Query, too
+		if err != nil {
+			return err
+		}
+		revs := map[string]int64{}
+		for _, p := range both {
+			revs[p.Subject] = p.Rev
+		}
+		if revs[c.Subject] == 0 || revs[by.Subject] == 0 {
+			return tracker.ErrNotFound
+		}
+		if revs[c.Subject] != c.Rev || revs[by.Subject] != by.Rev {
+			return tracker.ErrConflict
+		}
+		rows, _ = tx.Query(ctx, `UPDATE tracker_people SET rev = rev + 1, role = $2, display_name = $3, active = $4
+			WHERE subject = $1 RETURNING `+personColumns, c.Subject, c.Role, c.DisplayName, c.Active)
+		p, err = pgx.CollectOneRow(rows, scanPerson)
+		return err
+	})
+	if err != nil {
+		return tracker.Person{}, err
+	}
+	return p, nil
 }
 
 // Reading tickets
@@ -178,8 +243,11 @@ func scanFile(row pgx.CollectableRow) (f tracker.File, err error) {
 }
 
 // StatesInUse implements tracker.Repository.
-func (s *TrackerStore) StatesInUse(ctx context.Context) ([]tracker.StateRef, error) {
-	return all(ctx, s, "list states", pgx.RowToStructByPos[tracker.StateRef], `SELECT DISTINCT kind, state FROM tracker_tickets`)
+func (s *TrackerStore) StatesInUse(ctx context.Context) ([]tracker.StateUse, error) {
+	return all(ctx, s, "list states", func(row pgx.CollectableRow) (u tracker.StateUse, err error) {
+		err = row.Scan(&u.Kind, &u.State, &u.Closed)
+		return u, err
+	}, `SELECT DISTINCT kind, state, closed IS NOT NULL FROM tracker_tickets`)
 }
 
 // Ticket implements tracker.Repository.
@@ -189,8 +257,19 @@ func (s *TrackerStore) Ticket(ctx context.Context, id int64) (tracker.Ticket, er
 
 // Load implements tracker.Repository. Its three statements see one snapshot.
 func (s *TrackerStore) Load(ctx context.Context, id int64) (tracker.Record, error) {
+	return s.record(ctx, "load ticket", pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(pgx.Tx) (int64, error) { return id, nil })
+}
+
+// record runs f in a transaction and reads, still in it, the ticket whose ID f
+// returns. If that cannot be read, what f did is undone as well: an error
+// always means that nothing was stored.
+func (s *TrackerStore) record(ctx context.Context, op string, opts pgx.TxOptions, f func(pgx.Tx) (int64, error)) (tracker.Record, error) {
 	var rec tracker.Record
-	err := s.inTx(ctx, "load ticket", pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := s.inTx(ctx, op, opts, func(tx pgx.Tx) error {
+		id, err := f(tx)
+		if err != nil {
+			return err
+		}
 		b := &pgx.Batch{}
 		b.Queue(`SELECT `+ticketColumns+` FROM tracker_tickets WHERE id = $1`, id).Query(func(rows pgx.Rows) (err error) {
 			rec.Ticket, err = pgx.CollectOneRow(rows, scanTicket)
@@ -344,9 +423,9 @@ func inboxSQL(q tracker.Inbox) (string, []any, error) {
 
 // Writing tickets
 
-// record adds e to the ticket's history and notifies to. It returns the
-// event's ID.
-func record(ctx context.Context, tx pgx.Tx, ticket int64, e tracker.Event, to []tracker.Recipient) (id int64, err error) {
+// tell adds e to the ticket's history and notifies to. It returns the event's
+// ID.
+func tell(ctx context.Context, tx pgx.Tx, ticket int64, e tracker.Event, to []tracker.Recipient) (id int64, err error) {
 	changes := []byte(`{}`)
 	if len(e.Changes) > 0 {
 		if changes, err = json.Marshal(e.Changes); err != nil {
@@ -370,41 +449,51 @@ func record(ctx context.Context, tx pgx.Tx, ticket int64, e tracker.Event, to []
 }
 
 // touch moves the ticket's Updated up to at, never back, and locks its row.
-func touch(ctx context.Context, tx pgx.Tx, ticket int64, at time.Time) error {
-	tag, err := tx.Exec(ctx, `UPDATE tracker_tickets SET updated = greatest(updated, $2) WHERE id = $1`, ticket, at)
-	if err == nil && tag.RowsAffected() == 0 {
-		return tracker.ErrNotFound
+// Then nobody can close or reopen the ticket until the transaction ends, so
+// what it says about that stays true.
+func touch(ctx context.Context, tx pgx.Tx, ticket int64, at time.Time) (closed bool, err error) {
+	err = tx.QueryRow(ctx, `UPDATE tracker_tickets SET updated = greatest(updated, $2) WHERE id = $1 RETURNING closed IS NOT NULL`, ticket, at).Scan(&closed)
+	return closed, err
+}
+
+// touchOpen is touch for what a closed ticket does not take.
+func touchOpen(ctx context.Context, tx pgx.Tx, ticket int64, at time.Time) error {
+	closed, err := touch(ctx, tx, ticket, at)
+	if err == nil && closed {
+		return tracker.ErrForbidden
 	}
 	return err
 }
 
-// Create implements tracker.Repository.
-func (s *TrackerStore) Create(ctx context.Context, t tracker.Ticket, e tracker.Event, to []tracker.Recipient) (id int64, err error) {
-	err = s.inTx(ctx, "open ticket", pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO tracker_tickets (rev, kind, state, title, body, steps, actual, expected, acceptance,
+// Create implements tracker.Repository. Of several with the same key at once
+// one inserts the row; the others wait for it and then find it.
+func (s *TrackerStore) Create(ctx context.Context, t tracker.Ticket, key string, e tracker.Event, to []tracker.Recipient) (tracker.Record, error) {
+	return s.record(ctx, "open ticket", pgx.TxOptions{}, func(tx pgx.Tx) (id int64, err error) {
+		err = tx.QueryRow(ctx, `INSERT INTO tracker_tickets (rev, kind, state, title, body, steps, actual, expected, acceptance,
 				rank, priority, project, milestone, found_version, fixed_version, due, assignee, reviewer,
-				reporter, source, source_ref, created, updated, closed)
+				reporter, source, source_ref, created, updated, closed, open_key)
 			VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, nullif($15, '')::date, nullif($16, ''), nullif($17, ''),
-				$18, $19, $20, $21, $22, $23) RETURNING id`,
+				$18, $19, $20, $21, $22, $23, $24)
+			ON CONFLICT (reporter, open_key) WHERE open_key <> '' DO NOTHING RETURNING id`,
 			t.Kind, t.State, t.Title, t.Body, t.Steps, t.Actual, t.Expected, t.Acceptance,
 			t.Rank, t.Priority, t.Project, t.Milestone, t.FoundVersion, t.FixedVersion, t.Due, t.Assignee, t.Reviewer,
-			t.Reporter, t.Source, t.SourceRef, t.Created, t.Updated, orNull(t.Closed)).Scan(&id); err != nil {
-			return err
+			t.Reporter, t.Source, t.SourceRef, t.Created, t.Updated, orNull(t.Closed), key).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = tx.QueryRow(ctx, `SELECT id FROM tracker_tickets WHERE reporter = $1 AND open_key = $2 AND open_key <> ''`, t.Reporter, key).Scan(&id)
+			return id, err
 		}
-		_, err := record(ctx, tx, id, e, to)
-		return err
+		if err == nil {
+			_, err = tell(ctx, tx, id, e, to)
+		}
+		return id, err
 	})
-	if err != nil {
-		return 0, err
-	}
-	return id, nil
 }
 
 // Update implements tracker.Repository. Of several writers holding the same
 // Rev one updates the row; the others wait for it, look at the condition
 // again and match nothing.
-func (s *TrackerStore) Update(ctx context.Context, t tracker.Ticket, e tracker.Event, to []tracker.Recipient) error {
-	return s.inTx(ctx, "change ticket", pgx.TxOptions{}, func(tx pgx.Tx) error {
+func (s *TrackerStore) Update(ctx context.Context, t tracker.Ticket, e tracker.Event, to []tracker.Recipient) (tracker.Record, error) {
+	return s.record(ctx, "change ticket", pgx.TxOptions{}, func(tx pgx.Tx) (int64, error) {
 		tag, err := tx.Exec(ctx, `UPDATE tracker_tickets SET rev = rev + 1, state = $3, title = $4, body = $5, steps = $6, actual = $7,
 				expected = $8, acceptance = $9, rank = $10, priority = $11, project = $12, milestone = $13, found_version = $14,
 				fixed_version = $15, due = nullif($16, '')::date, assignee = nullif($17, ''), reviewer = nullif($18, ''),
@@ -413,29 +502,29 @@ func (s *TrackerStore) Update(ctx context.Context, t tracker.Ticket, e tracker.E
 			t.ID, t.Rev, t.State, t.Title, t.Body, t.Steps, t.Actual, t.Expected, t.Acceptance, t.Rank, t.Priority, t.Project,
 			t.Milestone, t.FoundVersion, t.FixedVersion, t.Due, t.Assignee, t.Reviewer, t.Updated, orNull(t.Closed))
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if tag.RowsAffected() == 0 {
 			// Only to name the reason: tickets are never deleted.
 			var there bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tracker_tickets WHERE id = $1)`, t.ID).Scan(&there); err != nil {
-				return err
+				return 0, err
 			}
 			if !there {
-				return tracker.ErrNotFound
+				return 0, tracker.ErrNotFound
 			}
-			return tracker.ErrConflict
+			return 0, tracker.ErrConflict
 		}
-		_, err = record(ctx, tx, t.ID, e, to)
-		return err
+		_, err = tell(ctx, tx, t.ID, e, to)
+		return t.ID, err
 	})
 }
 
 // Comment implements tracker.Repository.
 func (s *TrackerStore) Comment(ctx context.Context, e tracker.Event, to []tracker.Recipient) (tracker.Event, error) {
 	err := s.inTx(ctx, "comment", pgx.TxOptions{}, func(tx pgx.Tx) (err error) {
-		if err = touch(ctx, tx, e.Ticket, e.At); err == nil {
-			e.ID, err = record(ctx, tx, e.Ticket, e, to)
+		if _, err = touch(ctx, tx, e.Ticket, e.At); err == nil {
+			e.ID, err = tell(ctx, tx, e.Ticket, e, to)
 		}
 		return err
 	})
@@ -448,10 +537,11 @@ func (s *TrackerStore) Comment(ctx context.Context, e tracker.Event, to []tracke
 // Files
 
 // AddFile implements tracker.Repository. The ticket's row is locked before
-// the files are counted, so nobody else can add one in between.
+// the files are counted, so nobody else can add one or close the ticket in
+// between.
 func (s *TrackerStore) AddFile(ctx context.Context, f tracker.File, raw []byte, max int, e tracker.Event) error {
 	return s.inTx(ctx, "add file", pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if err := touch(ctx, tx, f.Ticket, e.At); err != nil {
+		if err := touchOpen(ctx, tx, f.Ticket, e.At); err != nil {
 			return err
 		}
 		var there int
@@ -466,7 +556,7 @@ func (s *TrackerStore) AddFile(ctx context.Context, f tracker.File, raw []byte, 
 			f.ID, f.Ticket, f.Name, f.Type, f.Size, raw, f.AddedBy, f.Added, orNull(f.Removed)); err != nil {
 			return err
 		}
-		_, err := record(ctx, tx, f.Ticket, e, nil)
+		_, err := tell(ctx, tx, f.Ticket, e, nil)
 		return err
 	})
 }
@@ -478,10 +568,10 @@ func (s *TrackerStore) RemoveFile(ctx context.Context, id string, e tracker.Even
 	}
 	return s.inTx(ctx, "remove file", pgx.TxOptions{}, func(tx pgx.Tx) error {
 		var ticket int64
-		if err := tx.QueryRow(ctx, `SELECT ticket FROM tracker_files WHERE id = $1`, id).Scan(&ticket); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT ticket FROM tracker_files WHERE id = $1 AND removed IS NULL`, id).Scan(&ticket); err != nil {
 			return err
 		}
-		if err := touch(ctx, tx, ticket, e.At); err != nil {
+		if err := touchOpen(ctx, tx, ticket, e.At); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE tracker_files SET removed = $2 WHERE id = $1 AND removed IS NULL`, id, e.At)
@@ -491,7 +581,7 @@ func (s *TrackerStore) RemoveFile(ctx context.Context, id string, e tracker.Even
 		if tag.RowsAffected() == 0 {
 			return tracker.ErrNotFound
 		}
-		_, err = record(ctx, tx, ticket, e, nil)
+		_, err = tell(ctx, tx, ticket, e, nil)
 		return err
 	})
 }
@@ -534,9 +624,9 @@ func (s *TrackerStore) Unread(ctx context.Context, person string) (int, error) {
 
 // ReadNotices implements tracker.Repository.
 func (s *TrackerStore) ReadNotices(ctx context.Context, person string, from, upTo int64, at time.Time) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE tracker_notices SET read = $4
-		WHERE person = $1 AND id BETWEEN $2 AND $3 AND read IS NULL`, person, from, upTo, at); err != nil {
-		return trackerFail(ctx, "mark notices", err)
-	}
-	return nil
+	return s.inTx(ctx, "mark notices", pgx.TxOptions{}, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE tracker_notices SET read = $4
+			WHERE person = $1 AND id BETWEEN $2 AND $3 AND read IS NULL`, person, from, upTo, at)
+		return err
+	})
 }

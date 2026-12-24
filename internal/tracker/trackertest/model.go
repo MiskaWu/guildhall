@@ -53,9 +53,9 @@ func needs(n ...tracker.Need) []tracker.Need { return n }
 
 var bugStages = []stage{
 	{"triage", "待 QA 認證", tracker.Todo, tracker.SeatQA, []move{
-		{"accept", "確認有效", "ready", "qa pm admin", needs(assignee, rank)},
-		{"ask", "請回報者補充", "need_info", "qa pm admin", needs(note)},
-		{"dismiss", "無效或重複", "invalid", "qa pm admin", needs(note)},
+		{"accept", "確認有效", "ready", "qa pm producer admin", needs(assignee, rank)},
+		{"ask", "請回報者補充", "need_info", "qa pm producer admin", needs(note)},
+		{"dismiss", "無效或重複", "invalid", "qa pm producer admin", needs(note)},
 	}},
 	{"need_info", "待補充", tracker.Todo, tracker.SeatReporter, []move{
 		{"supply", "補充完成", "triage", "reporter pm producer admin", needs(note)},
@@ -184,6 +184,7 @@ type fact struct {
 	action, to string
 	set        map[tracker.Field]string
 	note       string
+	key        string
 	file       tracker.File
 }
 
@@ -193,6 +194,9 @@ type history struct {
 	n              int
 	events         []happened
 	files          []tracker.File
+	// While the ticket is in review: who sent it there, and whose work it was
+	// when they did.
+	sender, worker string
 }
 
 // happened is an event and the number of its fact.
@@ -214,10 +218,11 @@ type world struct {
 	tickets []*history
 	notices map[string][]told // oldest first
 	facts   int
+	opened  map[[2]string]int // the number of the ticket a reporter opened with a key
 }
 
 func newWorld() *world {
-	return &world{people: map[string]*tracker.Person{}, notices: map[string][]told{}}
+	return &world{people: map[string]*tracker.Person{}, notices: map[string][]told{}, opened: map[[2]string]int{}}
 }
 
 // happen adds a fact and returns its number.
@@ -229,12 +234,12 @@ func (w *world) happen(f fact) int {
 		if p := w.people[f.subject]; p != nil {
 			p.Account = f.account
 		} else {
-			w.people[f.subject] = &tracker.Person{Subject: f.subject, Account: f.account, Role: f.role, Active: true, FirstSeen: f.at}
+			w.people[f.subject] = &tracker.Person{Rev: 1, Subject: f.subject, Account: f.account, Role: f.role, Active: true, FirstSeen: f.at}
 		}
 		return i
 	case settled:
 		p := w.people[f.subject]
-		p.Role, p.DisplayName, p.Active = f.role, f.display, f.active
+		p.Rev, p.Role, p.DisplayName, p.Active = p.Rev+1, f.role, f.display, f.active
 		return i
 	case read:
 		for j := range w.notices[f.subject] {
@@ -253,9 +258,20 @@ func (w *world) happen(f fact) int {
 		}
 		w.tickets = append(w.tickets, t)
 		e.To = f.to
+		if f.key != "" {
+			w.opened[[2]string{f.by, f.key}] = t.n
+		}
 	}
 	t := w.tickets[f.ticket-1]
 	t.Updated = f.at
+	if f.what == tracker.Moved {
+		switch was, is := inReview(t.Kind, t.State), inReview(t.Kind, f.to); {
+		case !was && is:
+			t.sender, t.worker = f.by, t.Assignee
+		case !is:
+			t.sender, t.worker = "", ""
+		}
+	}
 	if f.what == tracker.Moved || f.what == tracker.Edited {
 		t.Rev++
 		for field, v := range f.set {
@@ -290,6 +306,8 @@ func (w *world) happen(f fact) int {
 	w.tell(i, f, t)
 	return i
 }
+
+func inReview(k tracker.Kind, state string) bool { return stageOf(k, state).category == tracker.Review }
 
 // tell is rule 28: who gets a notice of fact i about t.
 func (w *world) tell(i int, f fact, t *history) {
@@ -517,9 +535,9 @@ func (w *world) valid(k tracker.Kind, f tracker.Field, v string) bool {
 }
 
 // settle judges new values for t, which this person may set, together with
-// what has to be there afterwards. toReview says that t goes to review with
-// them. It returns the values that change.
-func (w *world) settle(t *history, set map[tracker.Field]string, required []tracker.Need, why string, toReview bool) (map[tracker.Field]string, verdict) {
+// what has to be there afterwards. sender and worker are those of the review t
+// is in then, if it is in one. It returns the values that change.
+func (w *world) settle(t *history, set map[tracker.Field]string, required []tracker.Need, why, sender, worker string) (map[tracker.Field]string, verdict) {
 	after, changed := t.Values, map[tracker.Field]string{}
 	var bad []tracker.Field
 	for _, f := range tableOf(t.Kind).fields {
@@ -540,8 +558,8 @@ func (w *world) settle(t *history, set map[tracker.Field]string, required []trac
 		return nil, verdict{err: tracker.ErrInvalid, fields: bad}
 	}
 	// Rule 14, seen from the reviewer: it is neither who has the ticket now
-	// nor, when it goes to review, who had it until now.
-	if by := after.Reviewer; by != "" && (by == after.Assignee || toReview && by == t.Assignee) {
+	// nor, in a review, who sent it there or had it until then.
+	if by := after.Reviewer; by != "" && (by == after.Assignee || by == sender || by == worker) {
 		return nil, refuse(tracker.ErrSelfReview)
 	}
 	if lacks := lacking(after, required, why); len(lacks) > 0 {
@@ -587,6 +605,8 @@ func (w *world) judge(c call) (verdict, *fact) {
 		switch {
 		case w.people[p.Subject] == nil:
 			return refuse(tracker.ErrNotFound), nil
+		case c.stale:
+			return refuse(tracker.ErrConflict), nil
 		case !siteAdmin(c.by) && w.role(c.by) != tracker.Admin, p.Subject == c.by && !p.Active:
 			return refuse(tracker.ErrForbidden), nil
 		case !slices.Contains(anyone, p.Role) || !storable(p.DisplayName) || strings.ContainsFunc(strings.TrimSpace(p.DisplayName), unicode.IsControl) ||
@@ -596,7 +616,7 @@ func (w *world) judge(c call) (verdict, *fact) {
 		return verdict{}, &fact{what: settled, subject: p.Subject, role: p.Role, display: strings.TrimSpace(p.DisplayName), active: p.Active}
 	}
 	if c.op == opCreate {
-		if tableOf(c.kind).kind == "" {
+		if tableOf(c.kind).kind == "" || len(c.key) > 64 || strings.Trim(c.key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != "" {
 			return refuse(tracker.ErrInvalid), nil
 		}
 		can := w.canFillIn(c.by, c.kind)
@@ -608,11 +628,11 @@ func (w *world) judge(c call) (verdict, *fact) {
 		t := &history{}
 		t.Kind = c.kind
 		to, required := opens(c.kind, w.role(c.by))
-		set, v := w.settle(t, c.set, required, "", false)
-		if v.err != nil {
+		set, v := w.settle(t, c.set, required, "", "", "")
+		if v.err != nil || w.opened[[2]string{c.by, c.key}] > 0 { // the same request again
 			return v, nil
 		}
-		return v, &fact{what: tracker.Created, kind: c.kind, to: to, set: set, ticket: len(w.tickets) + 1}
+		return v, &fact{what: tracker.Created, kind: c.kind, to: to, set: set, ticket: len(w.tickets) + 1, key: c.key}
 	}
 	if c.ticket < 1 || c.ticket > len(w.tickets) {
 		return refuse(tracker.ErrNotFound), nil
@@ -629,7 +649,7 @@ func (w *world) judge(c call) (verdict, *fact) {
 		case s.category == tracker.Closed || !w.mayAll(c.by, t, c.set, nil):
 			return refuse(tracker.ErrForbidden), nil
 		}
-		set, v := w.settle(t, c.set, needs(note), c.note, false)
+		set, v := w.settle(t, c.set, needs(note), c.note, t.sender, t.worker)
 		if f.set = set; len(set) == 0 {
 			f = nil
 		}
@@ -647,7 +667,11 @@ func (w *world) judge(c call) (verdict, *fact) {
 		if !w.canPress(c.by, t, m) || !w.mayAll(c.by, t, c.set, m.needs) {
 			return refuse(tracker.ErrForbidden), nil
 		}
-		set, v := w.settle(t, c.set, m.needs, c.note, stageOf(t.Kind, m.to).category == tracker.Review)
+		sender, worker := "", ""
+		if inReview(t.Kind, m.to) {
+			sender, worker = c.by, t.Assignee
+		}
+		set, v := w.settle(t, c.set, m.needs, c.note, sender, worker)
 		if v.err != nil {
 			return v, nil
 		}
@@ -757,7 +781,7 @@ func (w *world) eventView(t *history, h happened, ids *ids) tracker.EventView {
 }
 
 func (w *world) detail(subject string, t *history, ids *ids) tracker.Detail {
-	d := tracker.Detail{Row: w.row(subject, t, ids)}
+	d := tracker.Detail{Row: w.row(subject, t, ids), Sender: w.who(t.sender)}
 	for _, f := range tableOf(t.Kind).fields {
 		if w.canChange(subject, t, f) {
 			d.Editable = append(d.Editable, f)
@@ -765,7 +789,11 @@ func (w *world) detail(subject string, t *history, ids *ids) tracker.Detail {
 	}
 	for _, m := range stageOf(t.Kind, t.State).moves {
 		if w.canPress(subject, t, m) {
-			d.Actions = append(d.Actions, tracker.Action{Key: m.key, Name: m.name, To: stateView(t.Kind, m.to), Needs: lacking(t.Values, m.needs, "")})
+			have := t.Values
+			if inReview(t.Kind, m.to) && have.Reviewer == subject {
+				have.Reviewer = "" // they need somebody else (every such move asks for a reviewer)
+			}
+			d.Actions = append(d.Actions, tracker.Action{Key: m.key, Name: m.name, To: stateView(t.Kind, m.to), Needs: lacking(have, m.needs, "")})
 		}
 	}
 	for _, f := range t.files {

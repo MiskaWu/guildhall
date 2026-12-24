@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Team Tracker API
-  version: 0.4.0
+  version: 0.5.0
   license: { name: MIT, identifier: MIT }
   description: |
     Wire format of the Team Tracker module. The rules are those of
@@ -12,8 +12,11 @@ info:
     - A person an administrator has deactivated gets 403 with reason inactive
       everywhere except GET /api/tracker/me.
     - Any other person may read every ticket.
-    - Writes that change a ticket's fields or state carry the rev they were
-      based on; a stale rev is 409 with reason conflict and changes nothing.
+    - Writes that change a ticket's fields or state, or a person, carry the rev
+      they were based on; a stale rev is 409 with reason conflict and changes
+      nothing.
+    - Any answer but 2xx means that nothing was stored. When no answer came,
+      GET says what is there; opening a ticket can be sent again with its key.
 servers:
   - url: /
 security:
@@ -77,8 +80,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [subject, role, displayName, active]
+              required: [rev, subject, role, displayName, active]
               properties:
+                rev: { type: integer, minimum: 1 }
                 subject: { type: string, minLength: 1, maxLength: 200 }
                 role: { $ref: "#/components/schemas/Role" }
                 displayName: { type: string, maxLength: 60, description: "Empty shows the account name" }
@@ -145,9 +149,17 @@ paths:
               properties:
                 kind: { $ref: "#/components/schemas/Kind" }
                 fields: { $ref: "#/components/schemas/Fields" }
+                key:
+                  type: string
+                  pattern: "^[A-Za-z0-9_-]*$"
+                  maxLength: 64
+                  description: |
+                    Names this request. Sent again with the same key it opens
+                    nothing and answers with the ticket the first one opened,
+                    as it is now, whatever kind and fields say this time.
       responses:
         "201":
-          description: The new ticket
+          description: The new ticket, or the one an earlier request with this key opened
           headers:
             Location: { schema: { type: string } }
           content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } }
@@ -237,7 +249,8 @@ paths:
       description: |
         A refused file has no reason in its Problem, the status says why: 413
         larger than x-max-bytes, 415 the content is not one of File.type, 409
-        the ticket has 20 files already.
+        the ticket has 20 files already. On a closed ticket it is 403 with
+        reason forbidden, as for removing one.
       requestBody:
         required: true
         content:
@@ -352,11 +365,13 @@ components:
         reason:
           type: string
           description: |
-            conflict (409): somebody changed the ticket first; load it again.
+            conflict (409): somebody changed the ticket or person first; load it again.
             unavailable_action (409): the ticket's state has no such action now.
             missing (422): the fields in missing have to be filled in.
             invalid (422): the fields in invalid have a value that is not allowed.
-            self_review (422): the reviewer cannot be the assignee.
+            self_review (422): the reviewer would be the assignee, or, from the
+            action that sends the ticket to review until the review is over,
+            whoever did that or was the assignee right before it.
             forbidden (403): this person may not do this.
             inactive (403): this person has been deactivated.
           enum: [conflict, unavailable_action, missing, invalid, self_review, forbidden, inactive]
@@ -370,13 +385,15 @@ components:
         name: { type: string }
     Person:
       type: object
-      required: [subject, name, account, role, active]
+      required: [rev, subject, name, account, role, active, lastSeen]
       properties:
+        rev: { type: integer }
         subject: { type: string }
         name: { type: string, description: What to show }
         account: { type: string }
         role: { $ref: "#/components/schemas/Role" }
         active: { type: boolean }
+        lastSeen: { type: string, format: date-time, description: "Last request, accurate to the hour" }
     FlowKind:
       type: object
       required: [kind, name, states, reviewerRoles, createFields, createNeeds]
@@ -410,7 +427,7 @@ components:
         key: { type: string }
         name: { type: string, description: Button label }
         to: { $ref: "#/components/schemas/State" }
-        needs: { type: array, items: { $ref: "#/components/schemas/Need" }, description: Still missing on the ticket; note is listed whenever one is required }
+        needs: { type: array, items: { $ref: "#/components/schemas/Need" }, description: "Still missing on the ticket; note is listed whenever one is required, and reviewer when it is me and doing this makes me the one who sends the ticket to review" }
     Fields:
       type: object
       description: Only the fields sent change. An empty string clears one; due is cleared with null, which assignee and reviewer take as well.
@@ -453,7 +470,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/TicketRow"
         - type: object
-          required: [rev, body, steps, actual, expected, acceptance, foundVersion, fixedVersion, created, closed, editable, actions, files, events]
+          required: [rev, body, steps, actual, expected, acceptance, foundVersion, fixedVersion, created, closed, sender, editable, actions, files, events]
           properties:
             rev: { type: integer }
             body: { type: string }
@@ -465,6 +482,7 @@ components:
             fixedVersion: { type: string }
             created: { type: string, format: date-time }
             closed: { type: [string, "null"], format: date-time }
+            sender: { anyOf: [{ $ref: "#/components/schemas/Who" }, { type: "null" }], description: "Who sent the ticket to the review it is in, and so cannot be its reviewer; null outside a review" }
             editable: { type: array, items: { $ref: "#/components/schemas/Field" }, description: Fields I can change now }
             actions: { type: array, items: { $ref: "#/components/schemas/Action" } }
             files: { type: array, items: { $ref: "#/components/schemas/File" } }

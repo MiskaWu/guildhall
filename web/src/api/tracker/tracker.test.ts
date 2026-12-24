@@ -2,6 +2,7 @@
 // 工單接口的錯誤翻成哪一句話、附件怎麼送出去。
 import {describe, expect, it} from 'vitest'
 import {trackerReasons} from '../../core/tracker/reasons.ts'
+import {fileWhy, peopleWhy} from '../../core/tracker/whyNot.ts'
 import {ApiError} from '../client.ts'
 import {makeRealTracker} from './real.ts'
 
@@ -33,6 +34,14 @@ describe('接口的錯誤', () => {
     expect(await said(413)).toContain('檔案太大（上限 8 MiB）')
     expect(await said(415)).toContain('只收圖片')
     expect(await said(409)).toContain('已經到上限')
+  })
+
+  it('沒有權限：加附件、移除附件、設定人員各說各的原因', async () => {
+    const api = answering(403, {title: 'x', status: 403, reason: 'forbidden'})
+    expect((await problem(api.addFile(1, new File(['x'], 'a.png')))).message).toBe(fileWhy.closedAdd)
+    expect((await problem(api.removeFile('f'))).message).toBe(fileWhy.refusedRemove)
+    expect((await problem(api.setPerson({rev: 1, subject: 'a', role: 'qa', displayName: '', active: true}))).message).toBe(peopleWhy.forbidden)
+    expect((await problem(api.home())).message).toBe(trackerReasons.forbidden)
   })
 
   it('附件送出去的是 multipart，欄位叫 file，檔名照原樣', async () => {

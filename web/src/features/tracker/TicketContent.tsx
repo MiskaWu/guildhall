@@ -1,7 +1,7 @@
 // 工單內頁裡只負責顯示的部分：內容、欄位、附件、歷程。
 import {useMutation} from '@tanstack/react-query'
 import {useRef} from 'react'
-import type {TrackerEvent, TrackerField, TrackerFile, TrackerTicket} from '../../api/index.ts'
+import {ApiError, type TrackerEvent, type TrackerField, type TrackerFile, type TrackerTicket} from '../../api/index.ts'
 import {initialOf} from '../../core/people.ts'
 import {formatCapturedAt} from '../../core/time.ts'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
@@ -9,6 +9,7 @@ import {isOverdue} from '../../core/tracker/due.ts'
 import {fieldLabels} from '../../core/tracker/labels.ts'
 import {valuesOf, valueText} from '../../core/tracker/ticketMerge.ts'
 import {eventSentence, filesByEvent, splitLinks} from '../../core/tracker/ticketText.ts'
+import {fileRules, fileWhy} from '../../core/tracker/whyNot.ts'
 import {Avatar, Button} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {PersonName} from './parts.tsx'
@@ -130,9 +131,12 @@ export function TicketFiles({ticket, uploads, onAdd, onRetry, onDrop}: FilesProp
       await cache.patch((t) => ({...t, files: t.files.filter((x) => x.id !== f.id)}))
       heading.current?.focus() // 剛才那顆按鈕不見了
     },
+    onError: (e) => {
+      if (e instanceof ApiError && (e.status === 403 || e.status === 404)) cache.reread()
+    },
   })
   const open = ticket.state.category !== 'closed' // 已結束的單連附件也不能加（規則 13）
-  if (!open && !ticket.files.length) return null
+  if (!open && !ticket.files.length && !uploads.length) return null
   return (
     <section className={styles.card} aria-label="附件">
       <div className={styles.head}>
@@ -155,9 +159,12 @@ export function TicketFiles({ticket, uploads, onAdd, onRetry, onDrop}: FilesProp
               e.target.value = '' // 同一個檔案可以再選一次
             }}
           />
-          <p className={styles.muted}>截圖可以直接在這一頁貼上，圖片與影片也可以拖進來。</p>
+          <p className={styles.muted}>截圖可以直接在這一頁貼上，檔案也可以拖進來。{fileRules}</p>
+          {ticket.files.some((f) => !f.removable) ? <p className={styles.muted}>{fileWhy.notYours}</p> : null}
         </>
-      ) : null}
+      ) : (
+        <p className={styles.muted}>{fileWhy.closed}</p>
+      )}
       {uploads.length ? (
         <ul className={styles.uploads} aria-label="上傳中的附件">
           {uploads.map((u) => (

@@ -13,7 +13,7 @@ const doing: S['State'] = {key: 'doing', name: '處理中', category: 'doing'}
 const ticket: S['Ticket'] = {
   ...{id: 1, rev: 4, kind: 'task', state: doing, turn: {seat: 'assignee', who: amy, mine: true}, title: '標題', body: '原文', steps: '', actual: '', expected: '', acceptance: ''},
   ...{rank: '', priority: 'normal', project: '', milestone: '', foundVersion: '', fixedVersion: '', due: '2026-12-31', reporter: ben, assignee: amy, reviewer: null},
-  ...{created: '2026-12-20T00:00:00Z', updated: '2026-12-20T00:00:00Z', closed: null, editable: ['title', 'body', 'due', 'reviewer'], actions: [], files: [], events: []},
+  ...{created: '2026-12-20T00:00:00Z', updated: '2026-12-20T00:00:00Z', closed: null, sender: null, editable: ['title', 'body', 'due', 'reviewer'], actions: [], files: [], events: []},
 }
 const edit = (field: 'title' | 'body' | 'due' | 'reviewer', value: string, p = startPending(ticket)) => setField(p, valuesOf(ticket), field, value)
 

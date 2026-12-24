@@ -3,7 +3,8 @@ import {Portal} from '@ark-ui/react/portal'
 import {useId, useMemo} from 'react'
 import styles from './components.module.css'
 
-export type Option = {value: string; label: string}
+/** disabled 的選項看得到、不能選：原因寫在 label 裡。 */
+export type Option = {value: string; label: string; disabled?: boolean}
 
 type Props = {
   label: string
@@ -14,6 +15,8 @@ type Props = {
   emptyLabel?: string
   placeholder?: string
   error?: string | null
+  /** 欄位下面的說明。 */
+  hint?: string | null
   required?: boolean
   /** 放在一句話裡的欄位：標籤只給輔助工具讀，寬度自己決定。 */
   inline?: boolean
@@ -21,13 +24,14 @@ type Props = {
 
 const EMPTY = '__empty__'
 
-export function SelectField({label, options, value, onChange, emptyLabel, placeholder, error, required, inline}: Props) {
+export function SelectField({label, options, value, onChange, emptyLabel, placeholder, error, hint, required, inline}: Props) {
   const collection = useMemo(() => {
     const items = emptyLabel ? [{value: EMPTY, label: emptyLabel}, ...options] : [...options]
     return createListCollection({items})
   }, [options, emptyLabel])
   const current = value === '' && emptyLabel ? EMPTY : value
   const errorId = useId()
+  const hintId = useId()
   return (
     <Select.Root
       className={inline ? `${styles.field} ${styles.inline}` : styles.field}
@@ -42,7 +46,7 @@ export function SelectField({label, options, value, onChange, emptyLabel, placeh
     >
       <Select.Label className={inline ? 'sr-only' : styles.label}>{label}</Select.Label>
       <Select.Control>
-        <Select.Trigger className={styles.trigger} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}>
+        <Select.Trigger className={styles.trigger} aria-invalid={error ? true : undefined} aria-describedby={[error && errorId, hint && hintId].filter(Boolean).join(' ') || undefined}>
           <Select.ValueText placeholder={placeholder ?? '請選擇'} />
           <span aria-hidden="true">▾</span>
         </Select.Trigger>
@@ -63,6 +67,11 @@ export function SelectField({label, options, value, onChange, emptyLabel, placeh
       {error ? (
         <span id={errorId} className={styles.error}>
           {error}
+        </span>
+      ) : null}
+      {hint ? (
+        <span id={hintId} className={styles.hint}>
+          {hint}
         </span>
       ) : null}
     </Select.Root>
