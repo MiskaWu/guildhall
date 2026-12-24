@@ -1,16 +1,338 @@
+import {useMutation} from '@tanstack/react-query'
 import {getRouteApi} from '@tanstack/react-router'
+import {useRef, useState, type FormEvent, type KeyboardEvent} from 'react'
+import {ApiError, type TrackerAction, type TrackerNeed, type TrackerTicket} from '../../api/index.ts'
+import {shouldSubmitOnEnter} from '../../core/ime.ts'
+import {trackerContract} from '../../core/tracker/contract.gen.ts'
+import {fieldLabels} from '../../core/tracker/labels.ts'
+import {hasDraft, type Draft} from '../../core/tracker/ticketDraft.ts'
 import {parseTicketId} from '../../core/tracker/ticketId.ts'
+import {differenceSince, hasContent, snapshotOf, startPending, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
+import {turnSentence} from '../../core/tracker/ticketText.ts'
+import {Button, Form, TextArea} from '../../ui/index.ts'
+import {useApi} from '../apiContext.tsx'
+import {useUnsavedGuard} from '../unsaved.tsx'
+import {RankBadge, StateBadge} from './parts.tsx'
+import {useTrackerFlow} from './queries.ts'
+import {ChangeNotice, TicketChangeForm, type ChangeInput} from './TicketChangeForm.tsx'
+import {TicketBody, TicketFacts, TicketFiles, TicketTimeline} from './TicketContent.tsx'
+import {useDraft, useFileIntake, useNameOf, useTicket, useTicketCache, useUploads} from './ticketHooks.ts'
+import styles from './ticket.module.css'
 
 const route = getRouteApi('/tracker/$id')
 
-// 空頁，任務 5 來填。
 export function TicketPage() {
   const id = parseTicketId(route.useParams().id)
-  if (id === null) return <p>找不到這張工單。</p>
+  return id === null ? <p>找不到這張工單。</p> : <Loader key={id} id={id} />
+}
+
+function Loader({id}: {id: number}) {
+  const ticket = useTicket(id)
+  if (ticket.data) return <TicketView ticket={ticket.data} reload={async () => (await ticket.refetch()).data} />
+  if (ticket.isPending) return <p className={styles.muted}>載入中…</p>
+  if (ticket.error instanceof ApiError && ticket.error.status === 404) return <p>找不到這張工單。</p>
   return (
-    <section>
-      <h1>工單 #{id}</h1>
-      <p>這一頁還沒做好。</p>
-    </section>
+    <div role="alert" className={styles.card}>
+      <p>打不開這張工單：{ticket.error.message}</p>
+      <div>
+        <Button onClick={() => void ticket.refetch()}>重試</Button>
+      </div>
+    </div>
+  )
+}
+
+type ViewProps = {ticket: TrackerTicket; reload: () => Promise<TrackerTicket | undefined>}
+const discard = () => window.confirm('打好的內容會丟掉，確定嗎？')
+
+function TicketView({ticket, reload}: ViewProps) {
+  const {tracker} = useApi()
+  const cache = useTicketCache(ticket.id)
+  const flow = useTrackerFlow()
+  const kind = flow.data?.find((k) => k.kind === ticket.kind)
+  const root = useRef<HTMLElement>(null)
+  const {draft, stored, update} = useDraft(ticket.id)
+  const [said, setSaid] = useState('') // 做完一件事之後說一聲
+  const [opened, setOpened] = useState(false) // 這次造訪有按開過表單
+  const [extra, setExtra] = useState<{key: string; needs: TrackerNeed[]} | null>(null)
+  const [refused, setRefused] = useState<{base: Snapshot; message: string; conflict: boolean} | null>(null)
+  const files = useUploads(ticket.id, (f) => setSaid(`已加上附件 ${f.name}`))
+  const closed = ticket.state.category === 'closed'
+  const dragging = useFileIntake((list) => (closed ? setSaid('這張單已經結束，不能再加附件。') : files.add(list)))
+  useUnsavedGuard((hasDraft(draft) && !stored) || files.uploads.length > 0)
+
+  const focusOn = (selector: string) => root.current?.querySelector<HTMLElement>(selector)?.focus()
+  const setAct = (change: (p: Pending) => Pending) => update((d) => (d.act ? {...d, act: {...d.act, ...change(d.act)}} : d))
+  const setEdit = (change: (p: Pending) => Pending) => update((d) => (d.edit ? {...d, edit: change(d.edit)} : d))
+
+  const needsOf = (a: TrackerAction) => [...new Set([...a.needs, ...(extra?.key === a.key ? extra.needs : [])])]
+  const act = draft.act
+  const acting = act && ticket.actions.find((a) => a.key === act.key)
+
+  const done = async (t: TrackerTicket, message: string) => {
+    await cache.replace(t)
+    setRefused(null)
+    setExtra(null)
+    setSaid(message)
+    focusOn('[data-turn]') // 剛才按的按鈕多半不見了
+  }
+
+  const openAct = (a: TrackerAction) => {
+    setOpened(true)
+    setRefused(null)
+    // 換一個動作時，已經打好的說明帶過去。
+    update((d) => ({...d, act: {...startPending(ticket, d.act?.note), key: a.key, name: a.name}}))
+  }
+  const closeAct = () => {
+    if (!act || (hasContent(act) && !discard())) return
+    update((d) => ({...d, act: null}))
+    focusOn(`[data-action="${act.key}"]`)
+  }
+
+  // 什麼都不缺的動作，按下就送。
+  const direct = useMutation({
+    mutationFn: (a: TrackerAction) => tracker.act(ticket.id, a.key, {rev: ticket.rev}),
+    onMutate: () => {
+      setRefused(null)
+      return snapshotOf(ticket)
+    },
+    onSuccess: (t, a) => done(t, `已按「${a.name}」`),
+    async onError(e, a, base) {
+      if (e instanceof ApiError && e.code === 'missing') {
+        setExtra({key: a.key, needs: e.missing})
+        return openAct(a)
+      }
+      const conflict = e instanceof ApiError && e.code === 'conflict'
+      if (e instanceof ApiError && (e.status === 409 || e.status === 403)) await reload()
+      if (base) setRefused({base, message: e.message, conflict})
+    },
+  })
+
+  const press = (a: TrackerAction) => {
+    if (act?.key === a.key) closeAct()
+    else if (needsOf(a).length) openAct(a)
+    else if (!direct.isPending) direct.mutate(a)
+  }
+
+  const canEdit = ticket.editable.length > 0
+  const toggleEdit = () => {
+    if (!draft.edit) {
+      setOpened(true)
+      return update((d) => ({...d, edit: startPending(ticket)}))
+    }
+    if (hasContent(draft.edit) && !discard()) return
+    update((d) => ({...d, edit: null}))
+    focusOn('[data-edit]')
+  }
+
+  const keepAsReply = (text: string, clear: Partial<Draft>) => {
+    update((d) => ({...d, ...clear, comment: [d.comment, text].filter(Boolean).join('\n')}))
+    focusOn('[data-reply] textarea')
+  }
+
+  const refusedDifference = refused?.conflict && differenceSince(refused.base, ticket)
+  return (
+    <article ref={root} className={styles.ticket}>
+      <header className={styles.top}>
+        <p className={styles.meta}>
+          <span className={styles.number}>#{ticket.id}</span>
+          {kind ? <span>{kind.name}</span> : null}
+          <StateBadge state={ticket.state} />
+          <RankBadge rank={ticket.rank} />
+        </p>
+        <div className={styles.head}>
+          <h1>{ticket.title}</h1>
+          {canEdit ? (
+            <Button data-edit aria-expanded={!!draft.edit} onClick={toggleEdit}>
+              編輯
+            </Button>
+          ) : null}
+        </div>
+      </header>
+
+      <section className={`${styles.turn} ${ticket.turn?.mine ? styles.mine : ''}`} aria-label="現在輪到誰">
+        <div className={styles.turnRow}>
+          <p data-turn tabIndex={-1} className={styles.sentence}>
+            {turnSentence(ticket)}
+          </p>
+          <div className={styles.row}>
+            {ticket.actions.map((a, i) => (
+              <Button
+                key={a.key}
+                data-action={a.key}
+                variant={i === 0 && ticket.turn?.mine ? 'primary' : 'plain'}
+                aria-expanded={needsOf(a).length ? act?.key === a.key : undefined}
+                disabled={direct.isPending}
+                onClick={() => press(a)}
+              >
+                {a.name}
+              </Button>
+            ))}
+            <Button onClick={() => focusOn('[data-reply] textarea')}>回覆</Button>
+          </div>
+        </div>
+        <p role="status" className={said ? styles.said : 'sr-only'}>
+          {said}
+        </p>
+        {refusedDifference ? <ChangeNotice base={refused.base} ticket={ticket} seen /> : null}
+        {refused && !refusedDifference ? (
+          <p className={styles.alert} role="alert">
+            沒有送出：{refused.message}
+          </p>
+        ) : null}
+        {act && acting ? (
+          <TicketChangeForm
+            key={act.key}
+            ticket={ticket}
+            pending={act}
+            onChange={setAct}
+            title={acting.name}
+            hint={`送出後狀態會變成「${acting.to.name}」。`}
+            fields={[]}
+            needs={needsOf(acting)}
+            noteLabel="說明"
+            submitLabel={`確認${acting.name}`}
+            reviewerRoles={kind?.reviewerRoles}
+            autoFocus={opened}
+            send={({rev, fields, note}: ChangeInput) => tracker.act(ticket.id, acting.key, {rev, fields, note})}
+            onDone={(t) => {
+              update((d) => ({...d, act: null}))
+              void done(t, `已按「${acting.name}」`)
+            }}
+            reload={reload}
+            onMissing={(needs) => setExtra({key: acting.key, needs})}
+            onCancel={closeAct}
+          />
+        ) : null}
+        {act && !acting && hasContent(act) ? (
+          <Leftover title={`現在不能做「${act.name}」了，你打的內容還沒送出。`} ticket={ticket} pending={act} onKeep={(text) => keepAsReply(text, {act: null})} onDiscard={() => update((d) => ({...d, act: null}))} />
+        ) : null}
+      </section>
+
+      <div className={styles.columns}>
+        <div className={styles.content}>
+          {draft.edit && canEdit ? (
+            <div className={styles.card}>
+              <TicketChangeForm
+                ticket={ticket}
+                pending={draft.edit}
+                onChange={setEdit}
+                title="編輯工單"
+                fields={ticket.editable}
+                needs={['note']}
+                noteLabel="為什麼改"
+                submitLabel="儲存修改"
+                reviewerRoles={kind?.reviewerRoles}
+                autoFocus={opened}
+                send={(input) => tracker.edit(ticket.id, input)}
+                onDone={(t) => {
+                  update((d) => ({...d, edit: null}))
+                  void done(t, '已儲存修改')
+                }}
+                reload={reload}
+                onCancel={toggleEdit}
+              />
+            </div>
+          ) : (
+            <TicketBody ticket={ticket} />
+          )}
+          {draft.edit && !canEdit && hasContent(draft.edit) ? (
+            <Leftover title="這張單現在不能編輯了，你改的內容還沒送出。" ticket={ticket} pending={draft.edit} onKeep={(text) => keepAsReply(text, {edit: null})} onDiscard={() => update((d) => ({...d, edit: null}))} />
+          ) : null}
+          <TicketFiles ticket={ticket} uploads={files.uploads} onAdd={files.add} onRetry={files.retry} onDrop={files.drop} />
+        </div>
+        <TicketFacts ticket={ticket} />
+        <section className={`${styles.card} ${styles.talk}`} aria-label="討論與歷程">
+          <h2>討論與歷程</h2>
+          <Reply id={ticket.id} text={draft.comment} onChange={(change) => update((d) => ({...d, comment: change(d.comment)}))} onSent={() => setSaid('已送出回覆')} />
+          <TicketTimeline ticket={ticket} />
+        </section>
+      </div>
+      {dragging ? (
+        <div className={styles.dropHint} aria-hidden="true">
+          {closed ? '這張單已經結束，不能加附件' : '放開就加到這張單'}
+        </div>
+      ) : null}
+    </article>
+  )
+}
+
+type ReplyProps = {id: number; text: string; onChange: (change: (text: string) => string) => void; onSent: () => void}
+
+function Reply({id, text, onChange, onSent}: ReplyProps) {
+  const {tracker} = useApi()
+  const cache = useTicketCache(id)
+  const box = useRef<HTMLDivElement>(null)
+  const [error, setError] = useState<string | null>(null)
+  const send = useMutation({
+    mutationFn: (sent: string) => tracker.comment(id, sent.trim()),
+    async onSuccess(e, sent) {
+      onChange((now) => (now === sent ? '' : now)) // 等回應時又打的字不能清掉
+      await cache.patch((t) => (t.events.some((x) => x.id === e.id) ? t : {...t, events: [...t.events, e]}))
+      onSent()
+    },
+  })
+  const submit = () => {
+    if (send.isPending) return
+    const problem = !text.trim() ? '請先寫內容' : text.trim().length > trackerContract.commentMax ? `太長了，最多 ${trackerContract.commentMax} 個字` : null
+    setError(problem)
+    if (problem) box.current?.querySelector('textarea')?.focus()
+    else send.mutate(text)
+  }
+  return (
+    <div ref={box} data-reply>
+      <Form
+        className={styles.reply}
+        aria-label="回覆"
+        noValidate
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <TextArea
+          label="回覆"
+          rows={3}
+          value={text}
+          onChange={(v) => {
+            setError(null)
+            onChange(() => v)
+          }}
+          error={error}
+          placeholder="寫下想說的，或直接貼上截圖"
+          onKeyDown={(e: KeyboardEvent) => {
+            if ((e.ctrlKey || e.metaKey) && shouldSubmitOnEnter(e.nativeEvent)) submit()
+          }}
+        />
+        {send.error ? (
+          <p className={styles.alert} role="alert">
+            沒有送出：{send.error.message}。你寫的還在。
+          </p>
+        ) : null}
+        <div className={styles.row}>
+          <Button type="submit" variant="primary" disabled={send.isPending}>
+            {send.isPending ? '送出中…' : '送出回覆'}
+          </Button>
+        </div>
+      </Form>
+    </div>
+  )
+}
+
+type LeftoverProps = {title: string; ticket: TrackerTicket; pending: Pending; onKeep: (text: string) => void; onDiscard: () => void}
+
+/** 打好的內容已經沒有地方可以送了：讓人拿去回覆，或丟掉，不能默默不見。 */
+function Leftover({title, ticket, pending, onKeep, onDiscard}: LeftoverProps) {
+  const nameOf = useNameOf(ticket)
+  const fields = trackerContract.fields.flatMap((f) => (pending.mine[f] === undefined ? [] : [`${fieldLabels[f]}：${valueText(f, pending.mine[f], nameOf)}`]))
+  const text = [pending.note.trim(), ...fields].filter(Boolean).join('\n')
+  return (
+    <div className={styles.notice} role="alert">
+      <p>{title}</p>
+      <blockquote className={styles.quote}>{text}</blockquote>
+      <div className={styles.row}>
+        <Button onClick={() => onKeep(text)}>放進回覆框</Button>
+        <Button onClick={onDiscard}>丟掉</Button>
+      </div>
+    </div>
   )
 }

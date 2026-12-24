@@ -1,0 +1,209 @@
+// 改工單的表單：按動作時要補的欄位，和「編輯」，是同一個表單。
+import {useMutation} from '@tanstack/react-query'
+import {useEffect, useRef, useState, type FormEvent} from 'react'
+import {flushSync} from 'react-dom'
+import {ApiError, type TrackerField, type TrackerFields, type TrackerNeed, type TrackerRole, type TrackerTicket} from '../../api/index.ts'
+import {trackerContract} from '../../core/tracker/contract.gen.ts'
+import {fieldLabels, needLabels} from '../../core/tracker/labels.ts'
+import {differenceSince, fieldsToSend, lockedFields, mustShowFirst, setField, stillMissing, valuesOf, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
+import {Button, Form, TextArea} from '../../ui/index.ts'
+import {FieldInput} from './parts.tsx'
+import styles from './ticket.module.css'
+import {useNameOf} from './ticketHooks.ts'
+
+export type ChangeInput = {rev: number; fields: TrackerFields; note: string}
+
+type Props = {
+  ticket: TrackerTicket
+  pending: Pending
+  onChange: (change: (p: Pending) => Pending) => void
+  /** 名稱，給輔助工具與標題。 */
+  title: string
+  hint?: string
+  fields: readonly TrackerField[]
+  needs: readonly TrackerNeed[]
+  noteLabel: string
+  submitLabel: string
+  reviewerRoles?: readonly TrackerRole[]
+  /** 剛按出來的才搶焦點；重新開頁時還原的草稿不搶。 */
+  autoFocus: boolean
+  send: (input: ChangeInput) => Promise<TrackerTicket>
+  onDone: (t: TrackerTicket) => void
+  /** 重新讀這張單，讀不到就是 undefined。 */
+  reload: () => Promise<TrackerTicket | undefined>
+  /** 伺服器說還缺這些。 */
+  onMissing?: (needs: TrackerNeed[]) => void
+  onCancel: () => void
+}
+
+type Errors = Partial<Record<TrackerField | 'note', string>>
+
+const chosen: readonly string[] = ['assignee', 'reviewer', 'rank', 'priority', 'due']
+const emptyMessage = (n: TrackerNeed | 'title') => (n === 'note' ? '請寫說明' : `請${chosen.includes(n) ? '選' : '填'}${fieldLabels[n]}`)
+
+export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, submitLabel, reviewerRoles, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
+  const form = useRef<HTMLDivElement>(null)
+  const [showMissing, setShowMissing] = useState(false)
+  const [refused, setRefused] = useState<{message: string | null; fields: Errors}>({message: null, fields: {}})
+  const now = valuesOf(ticket)
+  const needed = needs.filter((n) => n !== 'note')
+  const allowed = [...new Set([...ticket.editable, ...needed])]
+  const locked = lockedFields(pending, allowed)
+  const shown = trackerContract.fields.filter((f) => fields.includes(f) || needed.some((n) => n === f) || (pending.mine[f] !== undefined && allowed.includes(f)))
+  const noteRequired = needs.includes('note')
+
+  const errors: Errors = {...refused.fields}
+  if (showMissing) for (const n of stillMissing(pending, needs, now)) errors[n] = emptyMessage(n)
+  const titleGone = pending.mine.title !== undefined && !pending.mine.title.trim()
+  if (showMissing && titleGone) errors.title = emptyMessage('title')
+
+  const [grabFocus] = useState(autoFocus) // 只在剛打開時搶一次
+  useEffect(() => {
+    if (grabFocus) form.current?.querySelector<HTMLElement>('input, textarea, [role="combobox"]')?.focus()
+  }, [grabFocus])
+
+  // 第一個有問題的欄位拿到焦點，輔助工具才會讀出它的錯誤。
+  const focusError = () => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+
+  const save = useMutation({
+    mutationFn: send,
+    onSuccess: onDone,
+    async onError(e) {
+      const code = e instanceof ApiError ? e.code : ''
+      const details = e instanceof ApiError ? e : {missing: [], invalid: []}
+      if (code === 'missing') onMissing?.(details.missing)
+      const bad: Errors = Object.fromEntries(details.invalid.map((f) => [f, f === 'assignee' || f === 'reviewer' ? '不能選這個人，請換一位' : '這個內容不合規定']))
+      if (code === 'self_review') bad.reviewer = e.message
+      flushSync(() => {
+        setShowMissing(code === 'missing')
+        setRefused({message: e.message, fields: bad})
+      })
+      focusError()
+      if (code === 'conflict' || code === 'unavailable_action' || code === 'forbidden') {
+        const fresh = await reload()
+        if (fresh) onChange((p) => ({...p, seen: fresh.rev}))
+      }
+    },
+  })
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (save.isPending) return
+    if (mustShowFirst(pending, ticket)) return onChange((p) => ({...p, seen: ticket.rev}))
+    flushSync(() => {
+      setRefused({message: null, fields: {}})
+      setShowMissing(true)
+    })
+    if (titleGone || stillMissing(pending, needs, now).length) return focusError()
+    const input = {rev: ticket.rev, fields: fieldsToSend(pending, ticket, allowed), note: pending.note.trim()}
+    if (!needed.length && fields.length && !Object.keys(input.fields).length) return setRefused({message: '還沒有改任何欄位。', fields: {}})
+    save.mutate(input)
+  }
+
+  const difference = differenceSince(pending.base, ticket, pending.mine)
+  return (
+    <div ref={form}>
+      <Form className={styles.changeForm} aria-label={title} onSubmit={submit} noValidate>
+        <div>
+          <h2>{title}</h2>
+          {hint ? <p className={styles.muted}>{hint}</p> : null}
+        </div>
+        {difference ? (
+          <ChangeNotice base={pending.base} ticket={ticket} mine={pending.mine} seen={pending.seen === ticket.rev} onTake={(f) => onChange((p) => setField(p, now, f, now[f]))} />
+        ) : null}
+        {locked.length ? (
+          <div className={styles.notice} role="alert">
+            <p>這些欄位現在不能改了，不會送出：</p>
+            <ul>
+              {locked.map((f) => (
+                <li key={f} className={styles.prewrap}>
+                  {fieldLabels[f]}（你打的是：{pending.mine[f]}）
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {shown.length ? (
+          <div className={styles.inputs}>
+            {shown.map((f) => (
+              <div key={f} className={f === 'title' || valueIsLong(f) ? styles.wide : undefined}>
+                <FieldInput
+                  field={f}
+                  reviewerRoles={reviewerRoles}
+                  required={f === 'title' || needed.some((n) => n === f)}
+                  value={pending.mine[f] ?? now[f]}
+                  onChange={(v) => onChange((p) => setField(p, now, f, v))}
+                  error={errors[f]}
+                />
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <TextArea
+          label={noteRequired ? noteLabel : `${noteLabel}（選填）`}
+          rows={3}
+          maxLength={trackerContract.noteMax}
+          required={noteRequired}
+          value={pending.note}
+          onChange={(note) => onChange((p) => ({...p, note}))}
+          error={errors.note}
+        />
+        {refused.message && !(difference && save.error instanceof ApiError && save.error.code === 'conflict') ? (
+          <p className={styles.alert} role="alert">
+            沒有送出：{refused.message}
+            {Object.keys(refused.fields).length ? `（${Object.keys(refused.fields).map((f) => needLabels[f as TrackerNeed] ?? fieldLabels[f as TrackerField]).join('、')}）` : ''}
+          </p>
+        ) : null}
+        <div className={styles.row}>
+          <Button type="submit" variant="primary" disabled={save.isPending}>
+            {save.isPending ? '送出中…' : submitLabel}
+          </Button>
+          <Button onClick={onCancel}>取消</Button>
+        </div>
+      </Form>
+    </div>
+  )
+}
+
+const valueIsLong = (f: TrackerField) => f === 'body' || f === 'steps' || f === 'actual' || f === 'expected' || f === 'acceptance'
+
+type NoticeProps = {base: Snapshot; ticket: TrackerTicket; mine?: Pending['mine']; /** 送出時才知道變了：把焦點移過來。 */ seen: boolean; onTake?: (f: TrackerField) => void}
+
+/** 使用者開始做之後，這張單變了什麼。 */
+export function ChangeNotice({base, ticket, mine, seen, onTake}: NoticeProps) {
+  const box = useRef<HTMLDivElement>(null)
+  const nameOf = useNameOf(ticket)
+  useEffect(() => {
+    if (seen) box.current?.focus()
+  }, [seen, ticket.rev])
+  const difference = differenceSince(base, ticket, mine)
+  if (!difference) return null
+  const last = ticket.events.findLast((e) => e.kind === 'edited' || e.kind === 'moved')
+  return (
+    <div ref={box} className={styles.notice} role="alert" tabIndex={-1}>
+      <p>
+        <strong>{last ? `${last.actor.name} ` : ''}剛改過這張單。</strong>
+        {mine ? '你打的字都還在，看過下面的差別再送出。' : '這次沒有送出，看過下面的差別再按一次。'}
+      </p>
+      <ul>
+        {difference.state ? (
+          <li>
+            狀態：{difference.state.before} 改成 {difference.state.after}
+          </li>
+        ) : null}
+        {difference.fields.map((c) => (
+          <li key={c.field}>
+            {fieldLabels[c.field]}
+            {c.mine !== undefined ? <strong>（你也改了這一欄，送出會用你的）</strong> : null}：
+            {valueIsLong(c.field) ? (
+              <blockquote className={styles.quote}>{valueText(c.field, c.after)}</blockquote>
+            ) : (
+              `${valueText(c.field, c.before, nameOf)} 改成 ${valueText(c.field, c.after, nameOf)}`
+            )}
+            {c.mine !== undefined && onTake ? <Button onClick={() => onTake(c.field)}>{fieldLabels[c.field]}改用對方的</Button> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
