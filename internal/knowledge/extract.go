@@ -9,7 +9,6 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -20,7 +19,7 @@ const maxExpanded = 24 << 20
 // ErrUnsupported: Extract does not read this kind of file.
 var ErrUnsupported = errors.New("unsupported type")
 
-var supportedPart = regexp.MustCompile("^(ppt/slides/slide[0-9]+|xl/(worksheets/sheet[0-9]+|sharedStrings))\\.xml$")
+var slidePart = regexp.MustCompile(`^ppt/slides/slide[0-9]+\.xml$`)
 
 // Extract is for explicitly granted local fixtures only. Hidden sheets and
 // slides may be indexed. Never evaluate embedded code, formulas or external links.
@@ -47,46 +46,37 @@ func Extract(name string, raw []byte) (Version, error) {
 		if len(z.File) > 4096 {
 			return Version{}, errors.New("too many archive entries")
 		}
-		budget := int64(maxExpanded)
-		var b strings.Builder
-		var pool []string
-		for pass := 0; pass < 2; pass++ {
-			for _, f := range z.File {
-				shared := f.Name == "xl/sharedStrings.xml"
-				if shared != (pass == 0) || !supportedPart.MatchString(f.Name) || (ext == ".pptx") != strings.HasPrefix(f.Name, "ppt/") {
-					continue
-				}
-				r, err := f.Open()
-				if err != nil {
-					return Version{}, err
-				}
-				content, err := io.ReadAll(io.LimitReader(r, budget+1))
-				r.Close()
-				if err != nil {
-					return Version{}, err
-				}
-				budget -= int64(len(content))
-				if budget < 0 {
-					return Version{}, errors.New("expanded XML exceeds limit")
-				}
-				if shared {
-					pool, err = sharedStrings(content)
-				} else {
-					err = appendPart(&b, f.Name, content, pool, ext == ".xlsx")
-				}
-				if err != nil {
-					return Version{}, fmt.Errorf("%s: %w", f.Name, err)
-				}
-			}
+		if v.Text, err = officeText(z, ext); err != nil {
+			return Version{}, err
 		}
-		if b.Len() == 0 {
+		if v.Text == "" {
 			return Version{}, errors.New("no searchable text")
 		}
-		v.Text = b.String()
 	default:
 		return Version{}, fmt.Errorf("%w %s", ErrUnsupported, ext)
 	}
 	return v, nil
+}
+
+func officeText(z *zip.Reader, ext string) (string, error) {
+	if ext == ".xlsx" {
+		return workbookText(z)
+	}
+	budget := int64(maxExpanded)
+	var b strings.Builder
+	for _, f := range z.File {
+		if !slidePart.MatchString(f.Name) {
+			continue
+		}
+		content, err := readPart(f, &budget)
+		if err == nil {
+			err = appendPart(&b, f.Name, content, nil)
+		}
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", f.Name, err)
+		}
+	}
+	return b.String(), nil
 }
 
 var (
@@ -168,9 +158,11 @@ func sharedStrings(data []byte) ([]string, error) {
 		}
 	}
 }
-func appendPart(b *strings.Builder, name string, data []byte, pool []string, sheet bool) error {
+
+// appendPart adds the text of one slide, or of one sheet when c is given.
+func appendPart(b *strings.Builder, name string, data []byte, c *cells) error {
 	d := xml.NewDecoder(bytes.NewReader(data))
-	kind, cell := "", ""
+	cell, kind, style := "", "", ""
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -183,35 +175,36 @@ func appendPart(b *strings.Builder, name string, data []byte, pool []string, she
 		if !ok {
 			continue
 		}
-		if sheet && t.Name.Local == "c" {
-			cell, kind = "", ""
+		if c != nil && t.Name.Local == "c" {
+			cell, kind, style = "", "", ""
 			for _, a := range t.Attr {
 				switch a.Name.Local {
 				case "r":
 					cell = a.Value
 				case "t":
 					kind = a.Value
+				case "s":
+					style = a.Value
 				}
 			}
 		}
-		if t.Name.Local != "t" && !(sheet && t.Name.Local == "v") {
+		stored := c != nil && t.Name.Local == "v"
+		if t.Name.Local != "t" && !stored {
 			continue
 		}
 		var value string
 		if err = d.DecodeElement(&value, &t); err != nil {
 			return err
 		}
-		if kind == "s" && t.Name.Local == "v" {
-			index, err := strconv.Atoi(value)
-			if err != nil || index < 0 || index >= len(pool) {
-				return errors.New("invalid shared string")
+		if stored {
+			if value, err = c.text(kind, style, value); err != nil {
+				return err
 			}
-			value = pool[index]
 		}
 		if value == "" {
 			continue
 		}
-		if len(cell) > 32 || len(name) > 128 || b.Len()+len(value)+len(cell)+len(name)+6 > maxExpanded {
+		if len(cell) > 32 || len(name) > 512 || b.Len()+len(value)+len(cell)+len(name)+6 > maxExpanded {
 			return errors.New("too much extracted text")
 		}
 		fmt.Fprintf(b, "[%s %s] %s\n", name, cell, value)

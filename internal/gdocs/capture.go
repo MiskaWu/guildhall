@@ -14,6 +14,7 @@ import (
 type Library interface {
 	Upload(ctx context.Context, v knowledge.Viewer, u knowledge.Upload) (knowledge.Receipt, error)
 	Search(ctx context.Context, v knowledge.Viewer, q knowledge.Query) (knowledge.Results, error)
+	Open(ctx context.Context, v knowledge.Viewer, doc string, version int) (knowledge.Page, error)
 	Raw(ctx context.Context, v knowledge.Viewer, doc string, version int) (knowledge.Version, []byte, error)
 }
 
@@ -54,7 +55,12 @@ func Capture(ctx context.Context, lib Library, fetch Fetcher, v knowledge.Viewer
 		if err != nil {
 			return Receipt{}, err
 		}
-		if same(old.Name, raw, u.Name, u.Raw) {
+		page, err := lib.Open(ctx, v, u.Doc, old.N)
+		if err != nil {
+			return Receipt{}, err
+		}
+		// 讀出來的文字也要相同：讀法改進之後，再貼一次才換得到新的文字。
+		if page.Version.Text == u.Text && same(old.Name, raw, u.Name, u.Raw) {
 			u.Raw = raw // 內容相同：交同樣的位元組，不會多一個版本
 		}
 	}

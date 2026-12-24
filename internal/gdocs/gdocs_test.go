@@ -196,6 +196,125 @@ func TestSecondCaptureGoesToTheSameDocument(t *testing.T) {
 	}
 }
 
+// workbook 是一份有字串表與樣式表的試算表，和 Google 匯出的一樣用編號指過去。
+type workbook struct {
+	name, a1, b1  string // 工作表名稱、兩格的字
+	fill          string // A1 的底色
+	code          string // C1 的數字格式；C1 是 46387，也就是 2026/12/31
+	col, row, dxf string // 整欄、整列、條件格式的底色
+	band          string // 交錯顏色
+}
+
+var plan = workbook{"甘特圖", "企劃", "程式", "FF0000", "yyyy/m/d", "00FF00", "0000FF", "FFFF00", "00FFFF"}
+
+// export 匯出一次；flip 把字串與樣式的編號倒過來排，內容不變。
+func (w workbook) export(t *testing.T, at time.Time, flip bool) []byte {
+	list := func(items ...string) (string, func(string) string) {
+		var once []string // 照給的順序，不排序：排序會讓倒過來的編號又對上
+		for _, s := range items {
+			if !slices.Contains(once, s) {
+				once = append(once, s)
+			}
+		}
+		if items = once; flip {
+			slices.Reverse(items)
+		}
+		return strings.Join(items, ""), func(item string) string { return fmt.Sprint(slices.Index(items, item)) }
+	}
+	si := func(s string) string { return "<si><t>" + s + "</t></si>" }
+	fill := func(c string) string { return `<fill><patternFill><fgColor rgb="` + c + `"/></patternFill></fill>` }
+	texts, text := list(si(w.a1), si(w.b1))
+	fills, fillID := list(fill(w.fill), fill(w.col), fill(w.row), fill("FFFFFF"))
+	xf := func(c, format string) string {
+		return `<xf fontId="0" fillId="` + fillID(fill(c)) + `" numFmtId="` + format + `" xfId="0"/>`
+	}
+	format := "164"
+	if flip {
+		format = "170"
+	}
+	xfs, style := list(xf(w.fill, "0"), xf(w.col, "0"), xf(w.row, "0"), xf("FFFFFF", format))
+	look := func(c string) string { return "<dxf>" + fill(c) + "</dxf>" }
+	dxfs, dxf := list(look(w.dxf), look(w.band), look("ABCDEF"), look("123456"))
+	return gdocstest.Zip(t, at,
+		"xl/workbook.xml", `<workbook xmlns:r="r"><sheets><sheet name="`+w.name+`" sheetId="9" r:id="rId3"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId3" Target="worksheets/sheet1.xml"/></Relationships>`,
+		"xl/sharedStrings.xml", `<sst>`+texts+`</sst>`,
+		"xl/styles.xml", `<styleSheet><numFmts count="1"><numFmt numFmtId="`+format+`" formatCode="`+w.code+`"/></numFmts><fonts><font/></fonts><fills>`+fills+
+			`</fills><cellStyleXfs><xf/></cellStyleXfs><cellXfs>`+xfs+`</cellXfs><dxfs>`+dxfs+`</dxfs><tableStyles><tableStyle><tableStyleElement dxfId="`+dxf(look(w.band))+`"/></tableStyle></tableStyles></styleSheet>`,
+		"xl/worksheets/sheet1.xml", `<worksheet><cols><col min="1" style="`+style(xf(w.col, "0"))+`"/></cols><sheetData><row r="1" s="`+style(xf(w.row, "0"))+`">`+
+			`<c r="A1" s="`+style(xf(w.fill, "0"))+`" t="s"><v>`+text(si(w.a1))+`</v></c><c r="B1" t="s"><v>`+text(si(w.b1))+`</v></c>`+
+			`<c r="C1" s="`+style(xf("FFFFFF", format))+`"><v>46387.0</v></c></row></sheetData>`+
+			`<conditionalFormatting><cfRule dxfId="`+dxf(look(w.dxf))+`"/></conditionalFormatting></worksheet>`)
+}
+
+// Google 每次匯出試算表，字串與樣式的編號順序都可能不同：那不算改過。看得出來的改動，只有顏色也算。
+func TestRenumberedWorkbookIsNotANewVersion(t *testing.T) {
+	later := early.Add(time.Hour)
+	for name, change := range map[string]func(*workbook){
+		"改字":      func(w *workbook) { w.a1 = "美術" },
+		"兩格的字對調":  func(w *workbook) { w.a1, w.b1 = w.b1, w.a1 },
+		"改底色":     func(w *workbook) { w.fill = "00FF00" },
+		"改數字格式":   func(w *workbook) { w.code = "m/d" },
+		"改整欄的底色":  func(w *workbook) { w.col = "FF0000" },
+		"改整列的底色":  func(w *workbook) { w.row = "FF0000" },
+		"改條件格式":   func(w *workbook) { w.dxf = "ABCDEF" },
+		"改交錯顏色":   func(w *workbook) { w.band = "ABCDEF" },
+		"改工作表的名稱": func(w *workbook) { w.name = "時程" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			f.Put("xlsx", id, "a.xlsx", plan.export(t, early, false))
+			f.mustCapture(t, alice, sheetURL, "planning")
+			f.Put("xlsx", id, "a.xlsx", plan.export(t, later, true))
+			if r := f.mustCapture(t, alice, sheetURL, "planning"); r.Version != 1 || r.Created {
+				t.Fatalf("只有編號的順序不同：%+v", r)
+			}
+			w := plan
+			change(&w)
+			for i, flip := range []bool{false, true} {
+				f.Put("xlsx", id, "a.xlsx", w.export(t, later, flip))
+				if r := f.mustCapture(t, alice, sheetURL, "planning"); r.Version != 2 || r.Created != (i == 0) {
+					t.Errorf("第 %d 次貼：%+v", i+1, r)
+				}
+			}
+		})
+	}
+}
+
+// 比不出來的當作改過：寧可多一版，不能少收。
+func TestUnreadablePartCountsAsChanged(t *testing.T) {
+	f := setup(t)
+	for i := range 2 {
+		f.Put("xlsx", id, "a.xlsx", gdocstest.Zip(t, early.Add(time.Duration(i)*time.Hour),
+			"xl/worksheets/sheet1.xml", `<worksheet><c r="A1"><v>1</v></c></worksheet>`, "xl/tables/table1.xml", fmt.Sprintf("<table %d", i)))
+		if r := f.mustCapture(t, alice, sheetURL, "planning"); r.Version != i+1 || !r.Created {
+			t.Errorf("第 %d 次：%+v", i+1, r)
+		}
+	}
+}
+
+// 讀法改進之後，沒改過的文件再貼一次會換成新讀出來的文字，而且只換一次。
+func TestSameFileWithBetterTextIsReadAgain(t *testing.T) {
+	f := setup(t)
+	raw := plan.export(t, early, false)
+	link, _ := gdocs.Parse(sheetURL)
+	s := sharing("planning")
+	s.URL = link.URL()
+	old, err := f.lib.Upload(t.Context(), alice, knowledge.Upload{At: early, Title: "a", Name: "a.xlsx", Raw: raw, Text: "[xl/worksheets/sheet1.xml C1] 46387.0\n", Sharing: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, false} {
+		f.Put("xlsx", id, "a.xlsx", plan.export(t, early.Add(time.Duration(i+1)*time.Hour), true))
+		if r := f.mustCapture(t, alice, sheetURL, "planning"); r.Doc != old.Doc || r.Version != 2 || r.Created != want {
+			t.Errorf("第 %d 次貼：%+v", i+1, r)
+		}
+	}
+	if n := f.docs(t, alice, knowledge.Query{Terms: "甘特圖 2026/12/31"}); n != 1 {
+		t.Errorf("用工作表名稱與日期搜到 %d 份", n)
+	}
+}
+
 // 看不到的收錄不透露，也不會被加上新版本。
 func TestCaptureNeverTouchesWhatTheViewerCannotSee(t *testing.T) {
 	f := setup(t)
