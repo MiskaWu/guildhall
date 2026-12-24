@@ -3,7 +3,7 @@ import {wait} from '../wait.ts'
 import {trackerError} from './errors.ts'
 import {people, states, who} from './fakeData.ts'
 import {tickets} from './fakeTicket.ts'
-import type {TrackerApi, TrackerFlowKind, TrackerNotice, TrackerRow} from './types.ts'
+import type {TrackerApi, TrackerFlowKind, TrackerNotice, TrackerRow, TrackerTicket} from './types.ts'
 
 const reviewing: TrackerRow = tickets[101]!
 const mine: TrackerRow = {
@@ -66,13 +66,38 @@ const flow: TrackerFlowKind[] = [
   },
 ]
 
-const notices: TrackerNotice[] = [{id: 7, reason: 'turn', read: false, ticket: 101, title: reviewing.title, event: tickets[101]!.events.at(-1)!}]
+const older: TrackerRow = {...mine, id: 99, state: states.todo, title: '示範工單：更新安裝說明', priority: 'low', due: '2026-12-01', updated: '2026-12-01T06:00:00Z'}
+
+/** 清單的固定回應，以查詢條件（加上翻頁游標）當鍵；沒列到的條件就是沒有結果。 */
+const listed: Record<string, {tickets: TrackerRow[]; next: string | null}> = {
+  '': {tickets: [waiting, reviewing, mine], next: 'more'},
+  'after=more': {tickets: [older], next: null},
+  'kind=bug': {tickets: [waiting, reviewing], next: null},
+  'q=設定': {tickets: [waiting], next: null},
+  'kind=bug&q=設定': {tickets: [waiting], next: null},
+}
+const listKey = (query: object, after?: string) =>
+  Object.entries({...query, after})
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => `${k}=${v}`)
+    .sort()
+    .join('&')
+
+const comment: TrackerNotice['event'] = {id: 3, at: '2026-12-23T01:30:00Z', actor: who('amy'), kind: 'commented', note: '這邊有新的重現方式。', action: '', from: '', to: '', changes: []}
+const initialNotices: TrackerNotice[] = [
+  {id: 8, reason: 'comment', read: false, ticket: 102, title: mine.title, event: comment},
+  {id: 7, reason: 'turn', read: false, ticket: 101, title: reviewing.title, event: tickets[101]!.events.at(-1)!},
+]
 
 export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow' | 'people' | 'setPerson' | 'home' | 'tickets' | 'create' | 'notices' | 'readNotices'> {
+  // 只有「已讀」和「人員改了什麼」會記住，讓畫面接得起來。
+  let notices = initialNotices
+  let everyone = people
+  const unread = () => notices.filter((n) => !n.read).length
   return {
     async me(signal) {
       await wait(delayMs, signal)
-      return {person: people[0]!, manager: true, canManagePeople: true, unread: notices.length}
+      return {person: everyone[0]!, manager: true, canManagePeople: true, unread: unread()}
     },
     async flow(signal) {
       await wait(delayMs, signal)
@@ -80,30 +105,73 @@ export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow'
     },
     async people(signal) {
       await wait(delayMs, signal)
-      return people
+      return everyone
     },
     async setPerson({subject, role, displayName, active}, signal) {
       await wait(delayMs, signal)
-      const p = people.find((x) => x.subject === subject)
+      const p = everyone.find((x) => x.subject === subject)
       if (!p) throw trackerError(404)
-      return {...p, role, active, name: displayName || p.account}
+      const saved = {...p, role, active, name: displayName || p.account}
+      everyone = everyone.map((x) => (x.subject === subject ? saved : x))
+      return saved
     },
     async home(signal) {
       await wait(delayMs, signal)
       return {mine: [mine], review: [reviewing], waiting: [waiting]}
     },
-    async tickets(_query, _after, signal) {
+    async tickets(query, after, signal) {
       await wait(delayMs, signal)
-      return {tickets: [waiting, reviewing, mine], next: null}
+      return listed[listKey(query, after)] ?? {tickets: [], next: null}
     },
-    async create(_input, signal) {
+    // 開出來的單放進單張工單的假資料，開完才打得開。
+    async create({kind, fields}, signal) {
       await wait(delayMs, signal)
-      return tickets[101]!
+      const id = Math.max(...Object.keys(tickets).map(Number), 103) + 1
+      const me = who('demo')
+      const now = '2026-12-24T02:00:00Z'
+      const state = kind === 'bug' ? states.triage : states.todo
+      const text = (v: string | null | undefined) => v ?? ''
+      const picked = (s: string | null | undefined) => (s ? who(s) : null)
+      const made: TrackerTicket = {
+        id,
+        rev: 1,
+        kind,
+        state,
+        turn: {seat: kind === 'bug' ? 'qa' : 'manager', who: null, mine: false},
+        title: text(fields.title),
+        body: text(fields.body),
+        steps: text(fields.steps),
+        actual: text(fields.actual),
+        expected: text(fields.expected),
+        acceptance: text(fields.acceptance),
+        rank: text(fields.rank),
+        priority: text(fields.priority),
+        project: text(fields.project),
+        milestone: text(fields.milestone),
+        foundVersion: text(fields.foundVersion),
+        fixedVersion: '',
+        due: fields.due || null,
+        reporter: me,
+        assignee: picked(fields.assignee),
+        reviewer: picked(fields.reviewer),
+        created: now,
+        updated: now,
+        closed: null,
+        editable: [],
+        actions: [],
+        files: [],
+        events: [{id: 100 + id, at: now, actor: me, kind: 'created', note: '', action: '', from: '', to: state.name, changes: []}],
+      }
+      tickets[id] = made
+      return made
     },
     async notices(signal) {
       await wait(delayMs, signal)
-      return {notices, unread: notices.length}
+      return {notices, unread: unread()}
     },
-    readNotices: (_upTo, signal) => wait(delayMs, signal),
+    async readNotices(upTo, signal) {
+      await wait(delayMs, signal)
+      notices = notices.map((n) => (n.id <= upTo ? {...n, read: true} : n))
+    },
   }
 }

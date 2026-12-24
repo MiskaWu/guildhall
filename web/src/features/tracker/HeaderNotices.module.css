@@ -1,0 +1,23 @@
+.notices { position: relative; flex: none; }
+.toggle { position: relative; width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius); background: none; color: var(--color-muted); cursor: pointer; }
+.toggle:hover, .toggle[aria-expanded='true'] { color: var(--color-text); background: var(--color-surface-2); }
+.count { position: absolute; top: 2px; right: 0; min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--color-danger); color: var(--color-surface); font: 600 11px/16px var(--font-mono); text-align: center; }
+.panel { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; width: 340px; max-height: 70vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.item { display: flex; flex-direction: column; min-height: var(--control-height); padding: var(--space-2) var(--space-3); border-radius: 8px; color: var(--color-text); text-decoration: none; }
+.item:hover { color: var(--color-text); background: var(--color-surface-2); }
+.unread { background: var(--color-tint); }
+.title { font-weight: 700; overflow-wrap: anywhere; }
+.dot { font-size: .75rem; color: var(--color-link); }
+.what { font-size: .85rem; color: var(--color-muted); margin: 0; }
+/* 手機上按鈕不在最右邊，面板改成貼著畫面兩側，才不會超出去。 */
+@media (max-width: 520px) {
+  .panel { position: fixed; left: var(--space-2); right: var(--space-2); top: 64px; width: auto; }
+}
+/*
+ * 有通知鈕的手機頁首：文件搜尋列排到最後、自己一行，收錄、通知與帳號才能和功能選單同一行。
+ * 這段伸手調到 Layout 的結構，之後應該搬進 features.module.css（.barWithAreas .headerSearch）。
+ */
+@media (max-width: 520px) {
+  :global(header):has(.notices) div:has(> form[role='search']) { order: 1; flex-basis: 100%; }
+}

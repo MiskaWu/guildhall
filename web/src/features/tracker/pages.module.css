@@ -1,0 +1,7 @@
+/* 首頁、清單、開單、人員共用的小樣式。 */
+.muted { color: var(--color-muted); margin: 0; }
+.small { font-size: .85rem; }
+.alert { color: var(--color-danger); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.tap { display: inline-flex; align-items: center; min-height: var(--control-height); }
