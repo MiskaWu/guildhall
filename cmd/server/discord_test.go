@@ -69,7 +69,6 @@ func launch(t *testing.T, discordYAML string, out outside) *site {
 		t.Fatal(err)
 	}
 	addr := l.Addr().String()
-	l.Close()
 	s := &site{url: "http://" + addr, idp: authtest.New(t, "cid", "csecret"), logs: &syncBuffer{}}
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	yaml := "listen: " + addr + "\npublic_url: " + s.url + "\nstorage: memory\ngroups: [{id: planning, name: 企劃組}]\n" +
@@ -81,6 +80,7 @@ func launch(t *testing.T, discordYAML string, out outside) *site {
 	if err != nil {
 		t.Fatal(err)
 	}
+	out.listen = l // 一路握著這個埠：先放掉再讓伺服器開，中間會被別的程式搶走
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, cfg, slog.New(slog.NewTextHandler(s.logs, nil)), out) }()
@@ -95,8 +95,15 @@ func launch(t *testing.T, discordYAML string, out outside) *site {
 		}
 	})
 	t.Cleanup(func() { _ = s.stop() })
+	client := &http.Client{Timeout: time.Second}
 	eventually(t, "網頁起來", func() bool {
-		resp, err := http.Get(s.url + "/healthz")
+		select {
+		case err := <-done:
+			done <- err
+			t.Fatalf("伺服器起不來：%v\n%s", err, s.logs)
+		default:
+		}
+		resp, err := client.Get(s.url + "/healthz")
 		if err != nil {
 			return false
 		}

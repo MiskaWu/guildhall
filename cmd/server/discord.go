@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 
@@ -12,11 +13,12 @@ import (
 	"guildhall/internal/server"
 )
 
-// outside 是連到外面的地方，測試用它換成假的；正式執行一律是零值。
+// outside 是和外面相連的地方，測試用它換成自己的；正式執行一律是零值。
 type outside struct {
 	discord []gateway.Option
 	files   http.RoundTripper // Discord 放附件的主機
 	google  http.RoundTripper // Google 文件
+	listen  net.Listener      // 收請求的埠；沒給就照設定檔的 listen 開
 }
 
 // startDiscord 在背景連上 Discord，並每天確認帳號連結還有效。Discord 出任何問題都不影響網頁。

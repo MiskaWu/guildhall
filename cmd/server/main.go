@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -136,8 +137,14 @@ func serve(ctx context.Context, cfg server.Config, logger *slog.Logger, out outs
 		IdleTimeout:       2 * time.Minute,
 	}
 
+	ln := out.listen
+	if ln == nil {
+		if ln, err = net.Listen("tcp", cfg.Listen); err != nil {
+			return err
+		}
+	}
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
+	go func() { errc <- srv.Serve(ln) }()
 	logger.Info("server 啟動", "listen", cfg.Listen, "version", v, "admin_groups", cfg.AdminGroups)
 
 	select {
