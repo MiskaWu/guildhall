@@ -129,8 +129,16 @@ describe('貼連結收錄', () => {
     const api = createFakeApi(0)
     renderAt('/capture', api)
     await paste([link(1), closed, 'https://example.com/a', link(2)].join('\n'))
+    // 說收好了的那一刻就真的結束了：按鈕能再按，離開也不會被攔。
+    const seen: string[] = []
+    const watch = new MutationObserver(() => seen.push(`${screen.queryByText(/^收好/) ? '收好了' : '還在收'}，${screen.queryByRole('button', {name: '收錄中…'}) ? '不能按' : '能按'}`))
+    watch.observe(document.body, {childList: true, subtree: true, characterData: true})
     press()
     await screen.findByText(/收好 2 個；2 個沒有收成/)
+    watch.disconnect()
+    expect(seen).toContain('還在收，不能按')
+    expect(seen).toContain('收好了，能按')
+    expect(seen).not.toContain('收好了，不能按')
     expect(rows()[1]).toContain('不登入打不開')
     expect(rows()[2]).toContain('這種連結還不收')
     expect((screen.getByLabelText('連結') as HTMLTextAreaElement).value).toBe(`${closed}\nhttps://example.com/a`)
@@ -166,6 +174,16 @@ describe('貼連結收錄', () => {
     expect(sent).toEqual([link(1), link(2)])
     expect((screen.getByLabelText('連結') as HTMLTextAreaElement).value).toBe(`${link(2)}\n${link(3)}`)
     expect(await screen.findByText(/登入已失效/)).toBeTruthy()
+  })
+
+  it('第一個就遇到登入失效：說都還沒送，不停在「正在收」', async () => {
+    const api = createFakeApi(0)
+    const {ApiError} = await import('./api/index.ts')
+    api.captureLink = () => Promise.reject(new ApiError(401, 'unauthenticated', '需要登入'))
+    renderAt('/capture', api)
+    await paste(`${link(1)}\n${link(2)}`)
+    press()
+    await screen.findByText('收好 0 個；2 個還沒送。')
   })
 
   it('離開這一頁之後，剩下的不再送', async () => {
