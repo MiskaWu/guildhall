@@ -6,6 +6,7 @@ import {categoryLabels} from '../../core/tracker/labels.ts'
 import {changeQuery, mergePages} from '../../core/tracker/lists.ts'
 import type {ListQuery} from '../../core/tracker/listQuery.ts'
 import {scopeLabels, sortOptions, usualOrder} from '../../core/tracker/listTools.ts'
+import {nobody} from '../../core/tracker/overview.ts'
 import {Button, Form, SelectField, TextField, type Option} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {useSession} from '../session.tsx'
@@ -71,6 +72,7 @@ export function ListPage() {
     state: (v) => `狀態：${stateName(v)}`,
     rank: (v) => `等級：${v} 級`,
     assignee: (v) => `負責人：${nameOf(v)}`,
+    holder: (v) => (v === nobody ? '還沒指定給人' : `在 ${nameOf(v)} 手上`),
     reporter: (v) => `開單人：${nameOf(v)}`,
     milestone: (v) => `版本：${v}`,
   }

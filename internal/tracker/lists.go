@@ -76,6 +76,8 @@ func (sc *scene) narrow(f *Filter, scope Scope) bool {
 		f.DueBefore = DayOf(sc.now)
 	case ScopeSevere:
 		f.Ranks = []string{"V", "S"}
+	case ScopeSoon:
+		f.DueFrom, f.DueBefore = DayOf(sc.now), DayOf(sc.now.AddDate(0, 0, SoonDays+1))
 	default:
 		return false
 	}

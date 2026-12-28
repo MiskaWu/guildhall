@@ -392,6 +392,12 @@ func (a *trackerArgs) matches(f tracker.Filter) string {
 	if f.Open {
 		where = append(where, `closed IS NULL`)
 	}
+	if f.Holder != nil {
+		where = append(where, fmt.Sprintf(`coalesce(CASE WHEN %s THEN reviewer ELSE assignee END, '') = %s`, a.states(f.Holder.Reviewing), a.add(f.Holder.Person)))
+	}
+	if f.DueFrom != "" {
+		where = append(where, `due >= `+a.add(f.DueFrom)+`::text::date`)
+	}
 	if f.DueBefore != "" {
 		where = append(where, `due < `+a.add(f.DueBefore)+`::text::date`)
 	}

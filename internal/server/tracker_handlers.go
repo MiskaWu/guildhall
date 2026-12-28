@@ -231,7 +231,7 @@ func (s *Server) trackerTickets(w http.ResponseWriter, r *http.Request, v tracke
 	p := r.URL.Query()
 	q := tracker.Query{
 		Text: p.Get("q"), Kind: tracker.Kind(p.Get("kind")), Category: tracker.Category(p.Get("category")),
-		State: p.Get("state"), Rank: p.Get("rank"), Assignee: p.Get("assignee"), Reporter: p.Get("reporter"),
+		State: p.Get("state"), Rank: p.Get("rank"), Assignee: p.Get("assignee"), Holder: p.Get("holder"), Reporter: p.Get("reporter"),
 		Milestone: p.Get("milestone"), Scope: tracker.Scope(p.Get("scope")), After: p.Get("after"),
 	}
 	q.Sort, q.Desc = sortOf(p.Get("sort"))
@@ -239,7 +239,7 @@ func (s *Server) trackerTickets(w http.ResponseWriter, r *http.Request, v tracke
 	for _, limit := range []struct {
 		value string
 		max   int
-	}{{q.Text, 200}, {q.State, 40}, {q.Assignee, 200}, {q.Reporter, 200}, {q.Milestone, 100}, {q.After, 300}} {
+	}{{q.Text, 200}, {q.State, 40}, {q.Assignee, 200}, {q.Holder, 200}, {q.Reporter, 200}, {q.Milestone, 100}, {q.After, 300}} {
 		if utf8.RuneCountInString(limit.value) > limit.max {
 			return badRequest()
 		}

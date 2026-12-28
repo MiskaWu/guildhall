@@ -20,20 +20,25 @@ const areas = () => screen.queryByRole('navigation', {name: '功能'})
 const pages = () => screen.queryByRole('navigation', {name: 'Team Tracker'})
 
 describe('入口', () => {
-  it('能用的人在頁首看到「文件」與「Team Tracker」，點過去網址跟著變', async () => {
+  it('能用的人進站先看到 Team Tracker，文件排第二；點過去網址跟著變', async () => {
     const {router} = renderAt('/', apiFor(true))
-    const menu = await screen.findByRole('navigation', {name: '功能'})
-    expect(within(menu).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['文件', '/'], ['Team Tracker', '/tracker']])
-    fireEvent.click(within(menu).getByRole('link', {name: 'Team Tracker'}))
     await waitFor(() => expect(router.state.location.pathname).toBe('/tracker'))
+    expect(router.history.length).toBe(1) // 按上一頁是離開網站，不是回到帶路的那一格
     expect(await screen.findByRole('navigation', {name: 'Team Tracker'})).toBeTruthy()
+    const menu = screen.getByRole('navigation', {name: '功能'})
+    expect(within(menu).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Team Tracker', '/tracker'], ['文件', '/docs']])
+    fireEvent.click(within(menu).getByRole('link', {name: '文件'}))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/docs'))
+    expect(await screen.findByText('你記得什麼？')).toBeTruthy()
+    expect(pages()).toBeNull()
   })
 
-  it('不能用的人看不到入口，也不會去問工單的接口', async () => {
+  it('不能用的人進站是文件查詢，看不到入口，也不會去問工單的接口', async () => {
     const api = apiFor(false)
     const asked = vi.spyOn(api.tracker, 'me')
-    renderAt('/', api)
-    await screen.findByLabelText('帳號選單：示範使用者')
+    const {router} = renderAt('/', api)
+    expect(await screen.findByText('你記得什麼？')).toBeTruthy()
+    expect(router.state.location.pathname).toBe('/docs')
     expect(areas()).toBeNull()
     expect(asked).not.toHaveBeenCalled()
   })

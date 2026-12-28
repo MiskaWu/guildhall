@@ -24,7 +24,7 @@ test('填日報：帶入計畫、卡住要寫阻礙、連結工單，提交後�
 
   await page.getByRole('button', {name: '＋ 連結工單'}).click()
   const found = page.getByRole('list', {name: '可以連結的工單'})
-  await expect(found.getByRole('button')).toHaveCount(2) // 我手上的
+  await expect(found.getByRole('button')).toHaveCount(3) // 我手上的，和首頁「輪到我處理」同樣幾張
   await box(page, '找工單').fill('設定')
   await expect(found.getByRole('button')).toHaveText([/#103/])
   await box(page, '找工單').press('Enter') // 不是要交日報
@@ -149,14 +149,7 @@ test('手機的分頁列放得下五個分頁，「＋ 開單」整顆看得到'
   await page.setViewportSize({width: 390, height: 844})
   await page.goto('/tracker')
   const nav = page.getByRole('navigation', {name: 'Team Tracker'})
-  await expect(nav.getByRole('link')).toHaveText(['我的工作', '我的日報', '清單', '人員', '＋ 開單'])
-  // 團隊總覽還沒做，先放一個一樣長的，免得加進來那天才發現擠破。
-  await nav.getByRole('link', {name: '我的日報'}).evaluate((el) => {
-    const more = el.cloneNode(true) as HTMLElement
-    more.textContent = '團隊總覽'
-    more.removeAttribute('aria-current')
-    el.after(more)
-  })
+  await expect(nav.getByRole('link')).toHaveText(['我的工作', '我的日報', '團隊總覽', '清單', '人員', '＋ 開單'])
   const tabs = await nav.locator(':scope > div').evaluate((el) => el.scrollWidth - el.clientWidth)
   expect(tabs).toBeLessThanOrEqual(0)
   const add = (await nav.getByRole('link', {name: '＋ 開單'}).boundingBox())!

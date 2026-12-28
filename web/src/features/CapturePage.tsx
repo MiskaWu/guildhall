@@ -112,7 +112,7 @@ function CaptureFile({doc, form, onChange}: Props) {
           <Button type="submit" variant="primary" disabled={send.isPending}>
             {send.isPending ? '送出中…' : '送出收錄'}
           </Button>
-          <Link to="/" className={styles.linkButton}>
+          <Link to="/docs" className={styles.linkButton}>
             取消
           </Link>
         </div>

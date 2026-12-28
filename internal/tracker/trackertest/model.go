@@ -907,7 +907,7 @@ func (w *world) list(subject, day string, q tracker.Query, ids *ids) (out []trac
 	for _, t := range w.tickets {
 		s, id := stageOf(t.Kind, t.State), ids.ticket[t.n-1]
 		is := func(want, have string) bool { return want == "" || want == have }
-		if !is(string(q.Kind), string(t.Kind)) || !is(q.Rank, t.Rank) || !is(q.Assignee, t.Assignee) || !is(q.Reporter, t.Reporter) || !is(q.Milestone, t.Milestone) || !inScope(t, q.Scope, day) {
+		if !is(string(q.Kind), string(t.Kind)) || !is(q.Rank, t.Rank) || !is(q.Assignee, t.Assignee) || !is(q.Reporter, t.Reporter) || !is(q.Milestone, t.Milestone) || !inScope(t, q.Scope, day) || !holds(t, q.Holder) {
 			continue
 		}
 		inState := is(string(q.Category), string(s.category)) && is(q.State, s.key) && (q.Category != "" || q.State != "" || s.category != tracker.Closed)

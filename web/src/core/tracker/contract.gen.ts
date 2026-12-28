@@ -29,7 +29,8 @@ export const trackerContract = {
   "scopes": [
     "open",
     "late",
-    "severe"
+    "severe",
+    "soon"
   ],
   "sorts": [
     "kind",

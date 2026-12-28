@@ -3,7 +3,8 @@ import {parseSearchString, searchRules, stringifySearchObject, strictly} from '.
 import {CapturePage} from './features/CapturePage.tsx'
 import {ConnectPage} from './features/ConnectPage.tsx'
 import {DocPage} from './features/DocPage.tsx'
-import {HomePage} from './features/HomePage.tsx'
+import {DocsHomePage} from './features/DocsHomePage.tsx'
+import {EntryPage} from './features/EntryPage.tsx'
 import {Layout} from './features/Layout.tsx'
 import {SearchPage} from './features/search/SearchPage.tsx'
 import {MyDailyPage} from './features/tracker/daily/MyDailyPage.tsx'
@@ -18,7 +19,8 @@ import {TrackerHomePage} from './features/tracker/TrackerHomePage.tsx'
 import {TrackerLayout} from './features/tracker/TrackerLayout.tsx'
 
 const rootRoute = createRootRoute({component: Layout, notFoundComponent: () => <p>找不到這個頁面。</p>})
-const homeRoute = createRoute({getParentRoute: () => rootRoute, path: '/', component: HomePage})
+const entryRoute = createRoute({getParentRoute: () => rootRoute, path: '/', component: EntryPage})
+const docsRoute = createRoute({getParentRoute: () => rootRoute, path: '/docs', component: DocsHomePage})
 const searchRoute = createRoute({getParentRoute: () => rootRoute, path: '/search', validateSearch: strictly(searchRules.search), component: SearchPage})
 const docRoute = createRoute({getParentRoute: () => rootRoute, path: '/docs/$id', validateSearch: strictly(searchRules.doc), component: DocPage})
 const captureRoute = createRoute({getParentRoute: () => rootRoute, path: '/capture', validateSearch: strictly(searchRules.capture), component: CapturePage})
@@ -38,7 +40,7 @@ const trackerRoutes = [
   createRoute({getParentRoute: () => trackerRoute, path: '/$id', component: TicketPage}),
 ] as const
 
-const routeTree = rootRoute.addChildren([homeRoute, searchRoute, docRoute, captureRoute, connectRoute, trackerRoute.addChildren(trackerRoutes)])
+const routeTree = rootRoute.addChildren([entryRoute, docsRoute, searchRoute, docRoute, captureRoute, connectRoute, trackerRoute.addChildren(trackerRoutes)])
 
 export function makeRouter(history?: RouterHistory) {
   // 查詢字串用純 URLSearchParams（?v=1），不用預設的 JSON（?v=%221%22）。

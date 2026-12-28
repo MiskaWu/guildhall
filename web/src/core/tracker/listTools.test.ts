@@ -57,12 +57,20 @@ describe('通知合併', () => {
     expect(groups.map(groupSize)).toEqual(['共 2 則，1 則未讀', '', ''])
     expect(groupNotices([])).toEqual([])
   })
+  it('提到我的那則被更新的蓋住時，合併的那一列要說', () => {
+    const said = (id: number, read = false): Notice => ({...notice(id, 1, id * 10, read), reason: 'mention'})
+    const sizes = (...all: Notice[]) => groupNotices(all).map(groupSize)
+    expect(sizes(notice(9, 1, 90), said(8), notice(7, 1, 70))).toEqual(['共 3 則，有人提到你'])
+    expect(sizes(said(8), notice(7, 1, 70), notice(9, 1, 90))).toEqual(['共 3 則，有人提到你'])
+    expect(sizes(said(9), said(8))).toEqual(['共 2 則']) // 列上寫的就是這件事
+    expect(sizes(notice(9, 1, 90), said(8, true))).toEqual(['共 2 則，1 則未讀']) // 看過了
+  })
   it('日報的通知各自一則，不和別份日報或工單併在一起', () => {
     const daily = (id: number): Notice => ({id, reason: 'help', read: false, ticket: null, title: '', event: null, daily: {author: {subject: 'c', name: '示範企劃'}, day: '2026-12-22', at: '2026-12-22T03:00:00Z'}})
     expect(groupNotices([daily(9), notice(8, 2, 80), daily(7)]).map((g) => [g.latest.id, g.count, g.upTo])).toEqual([[9, 1, 0], [8, 1, 80], [7, 1, 0]])
   })
   it('全部未讀或全部讀過就只說共幾則', () => {
-    expect([groupSize({count: 3, unread: 3}), groupSize({count: 3, unread: 0})]).toEqual(['共 3 則', '共 3 則'])
+    expect([groupSize({count: 3, unread: 3, mentioned: false}), groupSize({count: 3, unread: 0, mentioned: false})]).toEqual(['共 3 則', '共 3 則'])
   })
 })
 

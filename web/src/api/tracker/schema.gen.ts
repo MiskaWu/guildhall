@@ -80,7 +80,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** How many tickets there are in each scope and in category review, of all tickets */
+        /** How many tickets there are open, late, severe and in category review, of all tickets */
         get: operations["trackerCounts"];
         put?: never;
         post?: never;
@@ -395,10 +395,10 @@ export interface components {
         /** @enum {string} */
         Rank: "V" | "S" | "A" | "B" | "C";
         /**
-         * @description Only tickets that are not closed: open is all of them, late those due before today in Asia/Taipei, severe those of rank V or S
+         * @description Only tickets that are not closed: open is all of them, late those due before today in Asia/Taipei, soon those due today or in the three days after, severe those of rank V or S
          * @enum {string}
          */
-        Scope: "open" | "late" | "severe";
+        Scope: "open" | "late" | "severe" | "soon";
         /**
          * @description What the list goes by, the other way round with a minus: kind, state,
          *     assignee and reviewer in the order of the flow and of the names,
@@ -934,6 +934,8 @@ export interface operations {
                 state?: string;
                 rank?: components["schemas"]["Rank"];
                 assignee?: string;
+                /** @description Only the open tickets this person holds, as the team overview counts them: in category review the reviewer, else the assignee. A minus is nobody */
+                holder?: string;
                 reporter?: string;
                 milestone?: string;
                 scope?: components["schemas"]["Scope"];

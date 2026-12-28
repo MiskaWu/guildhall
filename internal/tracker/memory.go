@@ -177,7 +177,16 @@ func (f Filter) matches(t Ticket) bool {
 	if !is(string(f.Kind), string(t.Kind)) || !is(f.Rank, t.Rank) || !is(f.Assignee, t.Assignee) || !is(f.Reporter, t.Reporter) || !is(f.Milestone, t.Milestone) {
 		return false
 	}
-	if f.Open && !t.Closed.IsZero() || f.DueBefore != "" && (t.Due == "" || t.Due >= f.DueBefore) || f.Ranks != nil && !slices.Contains(f.Ranks, t.Rank) {
+	if h := f.Holder; h != nil {
+		seat := t.Assignee
+		if slices.Contains(h.Reviewing, StateRef{t.Kind, t.State}) {
+			seat = t.Reviewer
+		}
+		if seat != h.Person {
+			return false
+		}
+	}
+	if f.Open && !t.Closed.IsZero() || f.DueFrom != "" && t.Due < f.DueFrom || f.DueBefore != "" && (t.Due == "" || t.Due >= f.DueBefore) || f.Ranks != nil && !slices.Contains(f.Ranks, t.Rank) {
 		return false
 	}
 	if f.After != nil && f.compare(cursorAt(t, f.Order), *f.After) <= 0 {

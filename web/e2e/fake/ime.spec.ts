@@ -8,13 +8,13 @@ import {Ime, openUpload} from '../support.ts'
 
 test.describe('搜尋框的中文輸入法', () => {
   test('組字中按 Enter 不送出；確認候選字後再按 Enter 才送出', async ({page}) => {
-    await page.goto('/')
+    await page.goto('/docs')
     const box = page.getByRole('searchbox', {name: /關鍵字/})
     const ime = await Ime.attach(page)
     await box.click()
     await ime.compose(seed.keyword)
     await page.keyboard.press('Enter')
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/docs$/)
     await ime.commit(seed.keyword)
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/\/search\?q=/)
@@ -22,7 +22,7 @@ test.describe('搜尋框的中文輸入法', () => {
   })
 
   test('輸入法吃掉的按鍵（keyCode 229，Safari 的組字結束）不送出', async ({page}) => {
-    await page.goto('/')
+    await page.goto('/docs')
     const box = page.getByRole('searchbox', {name: /關鍵字/})
     const ime = await Ime.attach(page)
     await box.click()
@@ -37,12 +37,12 @@ test.describe('搜尋框的中文輸入法', () => {
     await ime.processEnter()
     const seen = await page.evaluate(() => (window as unknown as {__enters: {key: string; keyCode: number; prevented: boolean}[]}).__enters)
     expect(seen).toEqual([{key: 'Enter', keyCode: 229, prevented: true}])
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/docs$/)
     await expect(box).toHaveValue(seed.keyword)
   })
 
   test('組字中按 Escape 不會清空整個欄位', async ({page}) => {
-    await page.goto('/')
+    await page.goto('/docs')
     const box = page.getByRole('searchbox', {name: /關鍵字/})
     const ime = await Ime.attach(page)
     await box.click()
@@ -53,7 +53,7 @@ test.describe('搜尋框的中文輸入法', () => {
   })
 
   test('沒有組字時 Escape 照瀏覽器原本的行為清空搜尋欄', async ({page}) => {
-    await page.goto('/')
+    await page.goto('/docs')
     const box = page.getByRole('searchbox', {name: /關鍵字/})
     await box.fill('abc')
     await page.keyboard.press('Escape')
@@ -61,7 +61,7 @@ test.describe('搜尋框的中文輸入法', () => {
   })
 
   test('一般輸入按 Enter 直接送出', async ({page}) => {
-    await page.goto('/')
+    await page.goto('/docs')
     await page.getByRole('searchbox', {name: /關鍵字/}).fill(seed.v1.query)
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/\/search\?q=/)

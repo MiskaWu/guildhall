@@ -57,7 +57,7 @@ export function ProgressTab() {
             <dd>{longestHow}</dd>
           </div>
         </dl>
-        <p>點數字會開清單。清單還不能照驗收人或期限篩選，所以「等他驗收」「快到期」「已逾期」開的是他負責的所有單；「未指定」那一列清單篩不出來，不能點。</p>
+        <p>點數字會開清單，列出的就是那幾張。</p>
       </details>
     </>
   )
@@ -73,11 +73,10 @@ function Row({row}: {row: ProgressRow}) {
       </th>
       {progressColumns.map((c) => {
         const value = row[c.key]
-        const to = value ? progressLink(row, c.key) : null
         return (
           <td key={c.key} data-label={c.title} className={value ? tones[c.key] : styles.zero}>
-            {to ? (
-              <Link to="/tracker/list" search={to} className={styles.count} aria-label={`${name}，${c.title} ${value} 張`}>
+            {value ? (
+              <Link to="/tracker/list" search={progressLink(row, c.key)} className={styles.count} aria-label={`${name}，${c.title} ${value} 張`}>
                 {value}
               </Link>
             ) : (

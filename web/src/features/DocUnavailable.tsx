@@ -15,8 +15,8 @@ export function DocUnavailable() {
         <Link to="/search" className={styles.linkButton}>
           搜尋其他文件
         </Link>
-        <Link to="/" className={styles.linkButton}>
-          回首頁
+        <Link to="/docs" className={styles.linkButton}>
+          回文件首頁
         </Link>
       </div>
     </div>

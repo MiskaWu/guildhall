@@ -81,6 +81,12 @@ const listed: Record<string, {tickets: TrackerRow[]; next: string | null}> = {
   'after=later&sort=due': {tickets: [waiting, mine], next: null},
   'sort=-due': {tickets: [reviewing, returned, older, waiting, mine], next: null},
   'scope=late&sort=due': {tickets: [older, returned], next: null},
+  // 團隊總覽的數字點過來的。
+  'category=returned&holder=demo': {tickets: [returned], next: null},
+  'category=review&holder=amy': {tickets: [reviewing], next: null},
+  'holder=demo&scope=late': {tickets: [older], next: null},
+  'holder=demo&scope=soon': {tickets: [returned], next: null},
+  'category=todo&holder=-': {tickets: [waiting], next: null},
   'kind=bug': {tickets: [waiting, reviewing], next: null},
   'q=設定': {tickets: [waiting], next: null},
   'kind=bug&q=設定': {tickets: [waiting], next: null},

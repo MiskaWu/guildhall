@@ -78,7 +78,7 @@ function Confirm({ticket}: {ticket: string}) {
         <Button variant="primary" disabled={start.isPending || start.isSuccess} onClick={() => start.mutate()}>
           {start.isPending || start.isSuccess ? '前往登入…' : '是我的帳號，連結'}
         </Button>
-        <Link to="/" className={styles.linkButton}>
+        <Link to="/docs" className={styles.linkButton}>
           不要連結
         </Link>
       </div>

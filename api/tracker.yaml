@@ -112,7 +112,7 @@ paths:
   /api/tracker/counts:
     get:
       operationId: trackerCounts
-      summary: How many tickets there are in each scope and in category review, of all tickets
+      summary: How many tickets there are open, late, severe and in category review, of all tickets
       responses:
         "200":
           description: As many as the list finds with only that scope, or category review
@@ -138,6 +138,7 @@ paths:
         - { name: state, in: query, schema: { type: string, maxLength: 40 } }
         - { name: rank, in: query, schema: { $ref: "#/components/schemas/Rank" } }
         - { name: assignee, in: query, schema: { type: string, maxLength: 200 } }
+        - { name: holder, in: query, schema: { type: string, maxLength: 200 }, description: "Only the open tickets this person holds, as the team overview counts them: in category review the reviewer, else the assignee. A minus is nobody" }
         - { name: reporter, in: query, schema: { type: string, maxLength: 200 } }
         - { name: milestone, in: query, schema: { type: string, maxLength: 100 } }
         - { name: scope, in: query, schema: { $ref: "#/components/schemas/Scope" } }
@@ -518,8 +519,8 @@ components:
     Rank: { type: string, enum: [V, S, A, B, C] }
     Scope:
       type: string
-      description: "Only tickets that are not closed: open is all of them, late those due before today in Asia/Taipei, severe those of rank V or S"
-      enum: [open, late, severe]
+      description: "Only tickets that are not closed: open is all of them, late those due before today in Asia/Taipei, soon those due today or in the three days after, severe those of rank V or S"
+      enum: [open, late, severe, soon]
     Sort:
       type: string
       description: |

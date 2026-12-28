@@ -253,7 +253,7 @@ func (s *service) Tickets(ctx context.Context, v Visitor, q Query) (TicketPage, 
 func (s *service) filter(sc *scene, q Query) (Filter, bool) {
 	f := Filter{Words: strings.Fields(q.Text), Kind: q.Kind, States: []StateRef{}, Rank: q.Rank,
 		Assignee: q.Assignee, Reporter: q.Reporter, Milestone: q.Milestone, Limit: PageSize + 1}
-	for _, text := range []string{q.Text, q.Assignee, q.Reporter, q.Milestone} {
+	for _, text := range []string{q.Text, q.Assignee, q.Holder, q.Reporter, q.Milestone} {
 		if !plain(text, len(text)) {
 			return f, false
 		}
@@ -267,9 +267,15 @@ func (s *service) filter(sc *scene, q Query) (Filter, bool) {
 			f.Number = int64(n)
 		}
 	}
-	known := false
+	known, holder := false, Holder{Person: q.Holder}
+	if q.Holder == Nobody {
+		holder.Person = ""
+	}
 	s.flow.each(func(ref StateRef, st stateFlow) {
 		known = known || q.State == st.Key
+		if st.Category == Review {
+			holder.Reviewing = append(holder.Reviewing, ref)
+		}
 		open := q.Category != "" || q.State != "" || st.Category != Closed
 		if open && (q.Category == "" || q.Category == st.Category) && (q.State == "" || q.State == st.Key) {
 			f.States = append(f.States, ref)
@@ -280,6 +286,9 @@ func (s *service) filter(sc *scene, q Query) (Filter, bool) {
 	}
 	if !sc.narrow(&f, q.Scope) {
 		return f, false
+	}
+	if q.Holder != "" {
+		f.Holder, f.Open = &holder, true
 	}
 	order, ok := sc.order(q)
 	if !ok {

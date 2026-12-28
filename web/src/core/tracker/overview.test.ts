@@ -4,10 +4,11 @@ import {parseOverviewQuery, progressLink, severeSentence, share, weekName, type 
 const row: ProgressRow = {who: {subject: 'amy', name: 'Amy'}, inactive: false, todo: 1, doing: 1, review: 1, returned: 1, dueSoon: 1, overdue: 1, longest: {id: 1, title: 't', days: 0}}
 
 describe('團隊總覽', () => {
-  it('分類的數字帶分類，清單篩不出來的只帶負責人，沒有負責人的不連', () => {
-    for (const key of ['todo', 'doing', 'returned'] as const) expect(progressLink(row, key)).toEqual({assignee: 'amy', category: key})
-    for (const key of ['review', 'dueSoon', 'overdue'] as const) expect(progressLink(row, key)).toEqual({assignee: 'amy'})
-    expect(progressLink({...row, who: null}, 'todo')).toBeNull()
+  it('每個數字都連到那個人手上的單，帶著分類或期限；沒有人的那一列也連得到', () => {
+    for (const key of ['todo', 'doing', 'returned', 'review'] as const) expect(progressLink(row, key)).toEqual({holder: 'amy', category: key})
+    expect(progressLink(row, 'dueSoon')).toEqual({holder: 'amy', scope: 'soon'})
+    expect(progressLink(row, 'overdue')).toEqual({holder: 'amy', scope: 'late'})
+    expect(progressLink({...row, who: null}, 'todo')).toEqual({holder: '-', category: 'todo'})
   })
   it('分頁只收認得的值', () => {
     expect(parseOverviewQuery({tab: 'quality'})).toEqual({tab: 'quality'})

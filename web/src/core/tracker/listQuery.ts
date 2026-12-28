@@ -17,6 +17,7 @@ export function parseListQuery(raw: Record<string, unknown>): ListQuery {
     state: text(raw.state, 40),
     rank: oneOf(trackerContract.ranks, raw.rank),
     assignee: text(raw.assignee, 200),
+    holder: text(raw.holder, 200),
     reporter: text(raw.reporter, 200),
     milestone: text(raw.milestone, trackerContract.maxLength.milestone),
     scope: oneOf(trackerContract.scopes, raw.scope),

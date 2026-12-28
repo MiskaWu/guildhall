@@ -182,6 +182,10 @@ import (
 //     last both ways, and those with the same one keep the usual order: the
 //     latest Updated first, then the higher number. The order is that of the
 //     whole list, not of one page.
+//  34. The list can be narrowed to the open tickets one person holds, or Nobody,
+//     as rule 52 counts them. Together with a category, or the scopes late and
+//     soon (those due soon, rule 51), it finds as many as the team overview
+//     says there are.
 //
 // Mentions, formatting and linked tickets
 //
@@ -730,10 +734,11 @@ const (
 	ScopeOpen   Scope = "open"
 	ScopeLate   Scope = "late"
 	ScopeSevere Scope = "severe"
+	ScopeSoon   Scope = "soon"
 )
 
 // Scopes lists every scope.
-func Scopes() []Scope { return []Scope{ScopeOpen, ScopeLate, ScopeSevere} }
+func Scopes() []Scope { return []Scope{ScopeOpen, ScopeLate, ScopeSevere, ScopeSoon} }
 
 // Counts is how many tickets there are in each scope and in category review.
 type Counts struct{ Open, Review, Late, Severe int }
@@ -768,6 +773,7 @@ type Query struct {
 	State     string // key; of whichever kinds have it
 	Rank      string
 	Assignee  string // subject
+	Holder    string // subject, or Nobody (rule 34)
 	Reporter  string // subject
 	Milestone string // the same, exactly
 	Scope     Scope
@@ -775,6 +781,10 @@ type Query struct {
 	Desc      bool   // the other way round; only with a Sort
 	After     string // Next of the previous page, which had the same Sort and Desc
 }
+
+// Nobody is the Holder of a Query for tickets that no one holds. No subject is
+// this.
+const Nobody = "-"
 
 // TicketPage is the next PageSize tickets in the order the Query asks for.
 type TicketPage struct {
@@ -896,11 +906,20 @@ type Filter struct {
 	States                              []StateRef // nil is every state, empty is none
 	Rank, Assignee, Reporter, Milestone string
 	Open                                bool     // only those that are not closed
+	DueFrom                             string   // YYYY-MM-DD: only those with this due date or a later one
 	DueBefore                           string   // YYYY-MM-DD: only those with an earlier due date
+	Holder                              *Holder  // only those it holds; nil is any
 	Ranks                               []string // only those with one of these ranks; nil is any
 	Order                               *Order   // nil is latest Updated first, then the higher ID
 	After                               *Cursor  // only what comes after it in the order of List
 	Limit                               int
+}
+
+// Holder is who holds a ticket: its reviewer while it is in one of the states
+// Reviewing, else its assignee. An empty Person is that nobody has that seat.
+type Holder struct {
+	Person    string
+	Reviewing []StateRef
 }
 
 // Order is what List goes by before the latest Updated and the higher ID.

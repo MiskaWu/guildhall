@@ -290,20 +290,20 @@ func (o *office) quality(now time.Time) qualitySeen {
 
 // ---- What is said ----
 
-func (o *office) overview(now time.Time) tracker.Overview {
+func (o *office) overview(now time.Time) (tracker.Service, tracker.Overview) {
 	o.t.Helper()
 	flow, clock := tracker.DefaultFlow(), func() time.Time { return now }
 	svc, err := tracker.NewService(o.ctx, o.store, flow, tracker.WithClock(clock))
 	if err != nil {
 		o.t.Fatal(err)
 	}
-	return tracker.NewOverview(svc, o.store, o.store, flow, clock)
+	return svc, tracker.NewOverview(svc, o.store, o.store, flow, clock)
 }
 
 // check compares both tabs at now with the model.
 func (o *office) check(what string, now time.Time) {
 	o.t.Helper()
-	view := o.overview(now)
+	svc, view := o.overview(now)
 	visitor := tracker.Visitor{Subject: "viewer", Account: "viewer"}
 	progress, err := view.Progress(o.ctx, visitor)
 	if err != nil {
@@ -319,6 +319,29 @@ func (o *office) check(what string, now time.Time) {
 	}
 	for _, w := range progress.Idle {
 		got.Idle = append(got.Idle, w.Name)
+	}
+	// Each number leads to a list of exactly as many tickets (rule 34).
+	for _, p := range progress.People {
+		holder := cmp.Or(p.Subject, tracker.Nobody)
+		for q, n := range map[tracker.Query]int{
+			{Holder: holder, Category: tracker.Todo}: p.Todo, {Holder: holder, Category: tracker.Doing}: p.Doing, {Holder: holder, Category: tracker.Review}: p.Review,
+			{Holder: holder, Category: tracker.Returned}: p.Returned, {Holder: holder, Scope: tracker.ScopeSoon}: p.DueSoon, {Holder: holder, Scope: tracker.ScopeLate}: p.Overdue,
+		} {
+			listed := 0
+			for asked := q; ; {
+				page, err := svc.Tickets(o.ctx, visitor, asked)
+				if err != nil {
+					o.t.Fatalf("%s: %+v: %v", what, asked, err)
+				}
+				if listed += len(page.Tickets); page.Next == "" {
+					break
+				}
+				asked.After = page.Next
+			}
+			if listed != n {
+				o.t.Errorf("%s: the overview says %d, the list has %d: %+v", what, n, listed, q)
+			}
+		}
 	}
 	if want := o.progress(now); !reflect.DeepEqual(want, got) {
 		o.t.Errorf("%s: progress\nwant %+v\ngot  %+v", what, want, got)
@@ -440,7 +463,7 @@ func RunOverview(t *testing.T, open func(t *testing.T) OverviewStore) {
 		o.open(draft{kind: tracker.Improvement, state: "returned", assignee: "same2", at: when})
 		o.check("seats", monday)
 
-		view := o.overview(monday)
+		_, view := o.overview(monday)
 		for _, v := range []tracker.Visitor{{Subject: "gone", Account: "gone"}, {Subject: "left", Account: "left"}} {
 			if _, err := view.Progress(o.ctx, v); !errors.Is(err, tracker.ErrInactive) {
 				t.Errorf("progress for %s: %v", v.Subject, err)

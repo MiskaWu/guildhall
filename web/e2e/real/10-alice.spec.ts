@@ -5,8 +5,10 @@ import {openAccountMenu} from '../support.ts'
 // 真伺服器模式。alice 屬於企劃組。
 test.use({storageState: stateFor('alice')})
 
-test('首頁顯示部署設定的名稱與首頁文字，並顯示登入的人', async ({page}) => {
+test('進站先看到 Team Tracker；文件首頁顯示部署設定的名稱與首頁文字，並顯示登入的人', async ({page}) => {
   await page.goto('/')
+  await expect(page).toHaveURL(/\/tracker$/)
+  await page.getByRole('navigation', {name: '功能'}).getByRole('link', {name: '文件'}).click()
   await expect(page.getByRole('link', {name: brand.brandName})).toBeVisible()
   await expect(page.getByText(brand.homeText)).toBeVisible()
   await openAccountMenu(page)
@@ -24,7 +26,7 @@ test('頁尾看得到線上是哪一版，和 /healthz 回的一致', async ({pa
 })
 
 test('搜尋找得到企劃組的文件，一次分享一列，分清每次分享與版本', async ({page}) => {
-  await page.goto('/')
+  await page.goto('/docs')
   await page.getByRole('searchbox', {name: /關鍵字/}).fill(seed.rules.keyword)
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/search\?q=/)

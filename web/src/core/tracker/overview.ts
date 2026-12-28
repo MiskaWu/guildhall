@@ -31,14 +31,13 @@ export const progressColumns: readonly {key: CountKey; title: string; how: strin
 
 export const longestHow = '手上每張單在目前狀態待了幾天，取最久的一張。從最後一次換狀態那天算起（台北日期），留言和改欄位不重新計算。'
 
-/**
- * 點數字要開的清單。清單能照負責人與分類篩選；驗收人與期限還不能篩，那幾欄只開到他負責的單。
- * 沒有負責人的那一列清單篩不出來，不給連結。
- */
-export function progressLink(row: ProgressRow, key: CountKey): ListQuery | null {
-  if (!row.who) return null
-  const assignee = row.who.subject
-  return key === 'todo' || key === 'doing' || key === 'returned' ? {assignee, category: key} : {assignee}
+/** 清單的「在誰手上」：沒有人的那一列用減號（port.go 的 Nobody）。 */
+export const nobody = '-'
+
+/** 點數字要開的清單，筆數就是那個數字（port.go 規則 34）。 */
+export function progressLink(row: ProgressRow, key: CountKey): ListQuery {
+  const holder = row.who?.subject ?? nobody
+  return key === 'dueSoon' ? {holder, scope: 'soon'} : key === 'overdue' ? {holder, scope: 'late'} : {holder, category: key}
 }
 
 export const rankKeys = ['V', 'S', 'A', 'B', 'C', 'none'] as const

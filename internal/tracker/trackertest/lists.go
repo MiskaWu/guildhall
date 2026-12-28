@@ -50,8 +50,22 @@ func inScope(t *history, scope tracker.Scope, day string) bool {
 		return open && t.Due != "" && t.Due < day
 	case tracker.ScopeSevere:
 		return open && (t.Rank == "V" || t.Rank == "S")
+	case tracker.ScopeSoon:
+		return open && t.Due != "" && dayOfDue(t.Due) >= dayOfDue(day) && dayOfDue(t.Due) <= dayOfDue(day)+3
 	}
 	panic("model: no scope " + string(scope))
+}
+
+// holds is rule 34: whether t is open and held by q's Holder.
+func holds(t *history, holder string) bool {
+	if holder == "" {
+		return true
+	}
+	seat := t.Assignee
+	if inReview(t.Kind, t.State) {
+		seat = t.Reviewer
+	}
+	return stageOf(t.Kind, t.State).category != tracker.Closed && (seat == holder || seat == "" && holder == "-")
 }
 
 func (w *world) counts(day string) (c tracker.Counts) {
@@ -258,11 +272,11 @@ func lateness(t *testing.T, open Open) {
 		return time.Date(2026, 12, day, hour, minute, 0, 0, taipei)
 	}
 	for _, c := range []struct {
-		clock time.Time
-		late  int
+		clock      time.Time
+		late, soon int
 	}{
-		{at(24, 23, 59), 0}, {at(25, 0, 0), 1}, {at(25, 7, 59), 1}, {at(25, 8, 0), 1}, {at(25, 23, 59), 1}, {at(26, 0, 0), 2},
-		{at(31, 23, 59), 2}, {at(32, 0, 0), 3}, {at(33, 0, 0), 4},
+		{at(20, 23, 59), 0, 0}, {at(21, 0, 0), 0, 1}, {at(24, 23, 59), 0, 2}, {at(25, 0, 0), 1, 1}, {at(25, 7, 59), 1, 1}, {at(25, 8, 0), 1, 1},
+		{at(25, 23, 59), 1, 1}, {at(26, 0, 0), 2, 0}, {at(28, 0, 0), 2, 1}, {at(31, 23, 59), 2, 2}, {at(32, 0, 0), 3, 1}, {at(33, 0, 0), 4, 0},
 	} {
 		p.clock = c.clock
 		if n := p.counts("dev").Late; n != c.late {
@@ -271,10 +285,13 @@ func lateness(t *testing.T, open Open) {
 		if n := p.list("dev", tracker.Query{Scope: tracker.ScopeLate}); n != c.late {
 			p.fail("the case is wrong: %d are listed as late at %s", n, c.clock)
 		}
+		if n := p.list("dev", tracker.Query{Scope: tracker.ScopeSoon}); n != c.soon {
+			p.fail("the case is wrong: %d are listed as due soon at %s", n, c.clock)
+		}
 	}
 	// A scope holds even for a ticket named by its number.
 	number := fmt.Sprint("#", p.ids.ticket[closed-1])
-	for scope, want := range map[tracker.Scope]int{"": 1, tracker.ScopeOpen: 0, tracker.ScopeLate: 0, tracker.ScopeSevere: 0} {
+	for scope, want := range map[tracker.Scope]int{"": 1, tracker.ScopeOpen: 0, tracker.ScopeLate: 0, tracker.ScopeSevere: 0, tracker.ScopeSoon: 0} {
 		if n := p.list("dev", tracker.Query{Text: number, Scope: scope}); n != want {
 			p.fail("the case is wrong: number %s is found %d times in scope %q", number, n, scope)
 		}

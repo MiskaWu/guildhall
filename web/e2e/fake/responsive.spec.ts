@@ -18,8 +18,8 @@ async function expectTapTarget(_page: Page, locator: ReturnType<Page['locator']>
   expect(box!.x + box!.width).toBeLessThanOrEqual(380)
 }
 
-test('首頁：一句話條件與關鍵字都在畫面內，可以直接搜尋', async ({page}) => {
-  await page.goto('/')
+test('文件首頁：一句話條件與關鍵字都在畫面內，可以直接搜尋', async ({page}) => {
+  await page.goto('/docs')
   await noHorizontalScroll(page)
   await expectTapTarget(page, page.getByRole('searchbox', {name: /關鍵字/}))
   await expectTapTarget(page, page.getByRole('button', {name: '找'}))
@@ -112,7 +112,7 @@ async function tooSmall(page: Page): Promise<string[]> {
 
 // 第三欄是「內容載入完成」的標記：沒等到它就掃，掃到的是載入中的空殼。
 const pages: [string, string, RegExp][] = [
-  ['首頁', '/', /你記得什麼/],
+  ['文件首頁', '/docs', /你記得什麼/],
   ['搜尋頁', `/search?q=${encodeURIComponent(seed.keyword)}`, /次分享符合/],
   ['文件頁（最新）', `/docs/${seed.doc.id}`, /這份文件被分享過的地方/],
   ['文件頁（舊版）', `/docs/${seed.doc.id}?v=1`, /這不是最新版/],

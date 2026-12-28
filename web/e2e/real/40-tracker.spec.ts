@@ -76,7 +76,6 @@ test('dave 把 carol 設成 QA；一般成員沒有人員頁', async ({as}) => {
   for (const who of ['alice', 'bob', 'carol'] as const) {
     const page = await as(who)
     await page.goto('/')
-    await page.getByRole('navigation', {name: '功能'}).getByRole('link', {name: 'Team Tracker'}).click()
     await expect(page.getByRole('heading', {level: 1})).toHaveText('我的工作')
     await expect(page.getByRole('link', {name: '人員'})).toHaveCount(0)
   }

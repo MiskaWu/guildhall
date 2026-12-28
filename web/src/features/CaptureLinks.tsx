@@ -102,7 +102,7 @@ export function CaptureLinks({form: typed, onChange}: Props) {
           <Button type="submit" variant="primary" disabled={send.isPending}>
             {send.isPending ? '收錄中…' : '收錄這些連結'}
           </Button>
-          <Link to="/" className={styles.linkButton}>
+          <Link to="/docs" className={styles.linkButton}>
             取消
           </Link>
         </div>

@@ -924,6 +924,12 @@ func randomFilter(r *rand.Rand, number int64) (f tracker.Filter) {
 	}
 	f.Open = r.Intn(4) == 0
 	if r.Intn(4) == 0 {
+		f.Holder = &tracker.Holder{Person: repoPick(r, "alice", "bob", "dave", ""), Reviewing: repoSome(r, repoStates)}
+	}
+	if r.Intn(4) == 0 {
+		f.DueFrom = repoPick(r, "2026-12-31", "2027-01-01", "2027-01-02")
+	}
+	if r.Intn(4) == 0 {
 		f.DueBefore = repoPick(r, "2026-12-31", "2027-01-01", "2027-01-03")
 	}
 	if r.Intn(4) == 0 {
@@ -956,7 +962,10 @@ func (s *repoSuite) listReference() {
 			if f.Number == t.ID {
 				found = true
 			}
-			if found && (f.Kind == "" || f.Kind == t.Kind) && (f.Rank == "" || f.Rank == t.Rank) &&
+			if f.Holder != nil && f.Holder.Person != map[bool]string{true: t.Reviewer, false: t.Assignee}[slices.Contains(f.Holder.Reviewing, tracker.StateRef{Kind: t.Kind, State: t.State})] {
+				found = false
+			}
+			if found && (f.DueFrom == "" || t.Due >= f.DueFrom) && (f.Kind == "" || f.Kind == t.Kind) && (f.Rank == "" || f.Rank == t.Rank) &&
 				(f.Assignee == "" || f.Assignee == t.Assignee) && (f.Reporter == "" || f.Reporter == t.Reporter) &&
 				(f.Milestone == "" || f.Milestone == t.Milestone) && (!f.Open || t.Closed.IsZero()) &&
 				(f.DueBefore == "" || t.Due != "" && t.Due < f.DueBefore) && (f.Ranks == nil || slices.Contains(f.Ranks, t.Rank)) {

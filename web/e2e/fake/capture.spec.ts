@@ -97,7 +97,7 @@ test.describe('離開前的提示', () => {
     await expect(page.getByLabel(/頻道或資料夾/)).toHaveValue('還沒送出')
     page.once('dialog', (d) => void d.accept())
     await page.getByRole('link', {name: '取消'}).click()
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/docs$/)
   })
 
   test('什麼都沒填就離開，不會有任何提示', async ({page}) => {
@@ -108,7 +108,7 @@ test.describe('離開前的提示', () => {
     })
     await page.goto('/capture')
     await page.getByRole('link', {name: '取消'}).click()
-    await expect(page).toHaveURL(/\/$/)
+    await expect(page).toHaveURL(/\/docs$/)
     expect(asked).toBe(false)
   })
 })

@@ -77,6 +77,7 @@ describe('送出與讀回', () => {
     const good = {at: 1, length: 2, subject: 'amy'}
     expect(parseTags([good, null, 3, {...good, at: 0}, {...good, at: 1.5}, {...good, subject: 1}, {at: 4, length: 9, subject: 'x'}], 'a@b @c')).toEqual([good])
     expect(parseTags([good, good], 'a@b')).toEqual([good])
+    expect(parseTags([{...good, at: 0}], 'a@b')).toEqual([]) // 那裡不是 @
     expect(parseTags('x', 'a')).toEqual([])
   })
 })

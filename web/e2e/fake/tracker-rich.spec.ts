@@ -175,7 +175,10 @@ for (const scheme of ['light', 'dark'] as const)
         const least = name === 'mobile' ? 44 : 40
         const check = async (shot: string) => {
           expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), shot).toBeLessThanOrEqual(0)
-          for (const b of await page.getByRole('main').locator('button, [role=option]').all()) expect((await b.boundingBox())!.height, await b.innerText()).toBeGreaterThanOrEqual(least)
+          // 一次量完：一顆一顆問瀏覽器，機器忙的時候會超過測試的時間上限。藏起來的量不到，算紅。
+          const buttons = await page.getByRole('main').locator('button, [role=option]').evaluateAll((all) => all.map((el) => ({name: (el.textContent || el.getAttribute('aria-label') || '').trim(), height: el.getBoundingClientRect().height})))
+          expect(buttons.length, shot).toBeGreaterThan(0)
+          expect(buttons.filter((b) => b.height < least), shot).toEqual([])
           for (const g of await page.getByRole('group', {name: '文字格式'}).all()) expect((await g.boundingBox())!.height, '格式按鈕排成兩行').toBeLessThan(least * 1.5)
           await page.screenshot({path: join(shots, `${name}-${scheme}-rich-${shot}.png`), fullPage: true})
         }

@@ -131,22 +131,22 @@ describe('中文輸入法', () => {
   }
 
   it('組字中按 Enter 不送出；組字結束後才送出', async () => {
-    const {router} = renderAt('/')
+    const {router} = renderAt('/docs')
     const box = await screen.findByRole('searchbox', {name: /關鍵字/})
     fireEvent.change(box, {target: {value: '8 枚'}})
     pressEnter(box, {isComposing: true, keyCode: 229})
-    expect(router.state.location.pathname).toBe('/')
+    expect(router.state.location.pathname).toBe('/docs')
     pressEnter(box, {isComposing: false, keyCode: 13})
     await waitFor(() => expect(router.state.location.pathname).toBe('/search'))
     expect(router.state.location.search).toEqual({q: '8 枚'})
   })
 
   it('Safari：組字結束那次 keydown 的 isComposing 已是 false，但 keyCode 仍是 229，也不送出', async () => {
-    const {router} = renderAt('/')
+    const {router} = renderAt('/docs')
     const box = await screen.findByRole('searchbox', {name: /關鍵字/})
     fireEvent.change(box, {target: {value: '8 枚'}})
     pressEnter(box, {isComposing: false, keyCode: 229})
-    expect(router.state.location.pathname).toBe('/')
+    expect(router.state.location.pathname).toBe('/docs')
   })
 })
 
@@ -556,14 +556,14 @@ describe('收錄頁', () => {
     expect(router.state.location.pathname).toBe('/capture')
     confirm.mockReturnValue(true)
     fireEvent.click(screen.getByRole('link', {name: '取消'}))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/docs'))
   })
 
   it('什麼都沒填就離開，不會問', async () => {
     const {router} = renderAt('/capture')
     const confirm = vi.spyOn(window, 'confirm')
     fireEvent.click(await screen.findByRole('link', {name: '取消'}))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/docs'))
     expect(confirm).not.toHaveBeenCalled()
   })
 
@@ -663,12 +663,12 @@ describe('品牌標誌', () => {
     return api
   }
   it('外部網址不顯示：首頁與頁首都沒有圖片', async () => {
-    renderAt('/', withLogo('https://cdn.example/logo.png'))
+    renderAt('/docs', withLogo('https://cdn.example/logo.png'))
     await screen.findByText('你記得什麼？')
     expect(document.querySelector('img')).toBeNull()
   })
   it('本站路徑才顯示，首頁與頁首都用整理過的值', async () => {
-    renderAt('/', withLogo('/brand/logo.svg'))
+    renderAt('/docs', withLogo('/brand/logo.svg'))
     await waitFor(() => expect(document.querySelectorAll('img[src="/brand/logo.svg"]').length).toBe(2))
   })
 })
@@ -684,7 +684,7 @@ describe('線上版本', () => {
     api.health = async () => {
       throw new Error('down')
     }
-    renderAt('/', api)
+    renderAt('/docs', api)
     await screen.findByText('你記得什麼？')
     expect(screen.queryByTestId('build-version')).toBeNull()
   })

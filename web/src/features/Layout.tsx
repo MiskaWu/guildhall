@@ -35,8 +35,8 @@ function LayoutInner() {
   const pathname = useRouterState({select: (s) => s.location.pathname})
   const navigate = useNavigate()
   const inTracker = pathname === '/tracker' || pathname.startsWith('/tracker/')
-  // 首頁與搜尋頁自己有搜尋表單，工單頁找的不是文件；其他頁面在標頭放一列關鍵字。
-  const headerSearch = !!me.data && pathname !== '/' && pathname !== '/search' && !inTracker
+  // 文件首頁與搜尋頁自己有搜尋表單，工單頁找的不是文件；其他頁面在標頭放一列關鍵字。
+  const headerSearch = !!me.data && pathname !== '/' && pathname !== '/docs' && pathname !== '/search' && !inTracker
   // 最近一次收到 401 的時間；之後 me 又問成功（dataUpdatedAt 比它新），就不算失效了。
   const [expiredAt, setExpiredAt] = useState<number | null>(null)
   const expired = expiredAt !== null && me.dataUpdatedAt <= expiredAt
@@ -116,11 +116,11 @@ function LayoutInner() {
           </Link>
           {me.data?.tracker ? (
             <nav className={styles.areas} aria-label="功能">
-              <Link to="/" className={`${styles.area} ${inTracker ? '' : styles.areaOn}`}>
-                文件
-              </Link>
               <Link to="/tracker" className={`${styles.area} ${inTracker ? styles.areaOn : ''}`}>
                 Team Tracker
+              </Link>
+              <Link to="/docs" className={`${styles.area} ${inTracker ? '' : styles.areaOn}`}>
+                文件
               </Link>
             </nav>
           ) : null}

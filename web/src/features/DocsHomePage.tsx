@@ -4,7 +4,8 @@ import styles from './features.module.css'
 import {useBranding} from './queries.ts'
 import {SearchForm} from './search/SearchForm.tsx'
 
-export function HomePage() {
+/** 文件查詢的首頁。 */
+export function DocsHomePage() {
   const navigate = useNavigate()
   const {data} = useBranding()
   return (

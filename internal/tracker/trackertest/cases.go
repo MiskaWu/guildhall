@@ -1250,6 +1250,8 @@ func lists(t *testing.T, open Open) {
 		{State: "done"}, {State: "invalid"}, {State: "triage"}, {State: "triage", Kind: tracker.Task}, {State: "review"}, {State: "triage", Category: tracker.Closed},
 		{Rank: "V"}, {Rank: "A", Assignee: "dev"}, {Assignee: "dev"}, {Assignee: "nobody"}, {Reporter: "member"}, {Reporter: "rep", Text: "login"},
 		{Milestone: "M1"}, {Milestone: "m1"}, {Milestone: "M"},
+		{Holder: "dev"}, {Holder: "pm"}, {Holder: "pm", Category: tracker.Review}, {Holder: "nobody"}, {Holder: tracker.Nobody}, {Holder: tracker.Nobody, Category: tracker.Review},
+		{Holder: "dev", Scope: tracker.ScopeLate}, {Holder: "dev", Scope: tracker.ScopeSoon}, {Holder: "dev", Category: tracker.Closed}, {Text: fmt.Sprint(p.ids.ticket[0]), Holder: tracker.Nobody},
 	} {
 		some += p.list("member", q)
 	}
@@ -1273,7 +1275,7 @@ func lists(t *testing.T, open Open) {
 		{Sort: tracker.SortNumber, After: "1.2.2"}, {Sort: tracker.SortDue, After: "1.2.soon"}, {Sort: tracker.SortDue, After: "1.2.2026-2-3"},
 		{Sort: tracker.SortDue, After: "1.2.0000-01-01"}, {Sort: tracker.SortKind, After: "1.2.\x00"}, {Sort: tracker.SortKind, After: "1.2.\xff"},
 		{Sort: tracker.SortKind, After: "1.2."}, {Kind: "story"}, {Category: "open"}, {State: "nonsense"}, {Rank: "D"}, {After: "x"}, {After: "1.2.3"}, {After: "99999999999999999999.1"},
-		{After: "9223372036854775807.1"}, {Text: "a\x00b"}, {Text: "\xff"}, {Assignee: "\x00"}, {Reporter: "\x00"}, {Milestone: "\xff"}} {
+		{After: "9223372036854775807.1"}, {Text: "a\x00b"}, {Text: "\xff"}, {Assignee: "\x00"}, {Holder: "\x00"}, {Reporter: "\x00"}, {Milestone: "\xff"}} {
 		_, err := p.svc.Tickets(t.Context(), p.visitor("member"), q)
 		if invalid := (*tracker.InvalidError)(nil); !errors.As(err, &invalid) || len(invalid.Fields) > 0 {
 			p.fail("Tickets %+v: %v", q, err)

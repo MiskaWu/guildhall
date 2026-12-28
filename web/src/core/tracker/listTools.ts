@@ -15,13 +15,13 @@ export const cards = [
 export type CardKey = (typeof cards)[number]['key']
 
 /** 現在套用的是哪一個數字。 */
-export const activeCard = ({scope, category}: ListQuery): CardKey | undefined => scope ?? (category === 'review' ? 'review' : undefined)
+export const activeCard = ({scope, category}: ListQuery): CardKey | undefined => (scope ? cards.find((c) => c.key === scope)?.key : category === 'review' ? 'review' : undefined)
 
 /** 按下數字：換成它；已經是它就拿掉。分類和狀態跟它說的是同一件事，一起換掉，其他條件留著。 */
 export const toggleCard = (query: ListQuery, key: CardKey): ListQuery =>
   changeQuery(query, {scope: '', category: '', state: '', ...(activeCard(query) === key ? {} : cards.find((c) => c.key === key)!.query)})
 
-export const scopeLabels: Record<S['Scope'], string> = {open: '只看未完成', late: '只看逾期', severe: '只看 V／S 級未結案'}
+export const scopeLabels: Record<S['Scope'], string> = {open: '只看未完成', late: '只看逾期', severe: '只看 V／S 級未結案', soon: '只看三天內到期'}
 
 export type SortKey = Exclude<S['Sort'], `-${string}`>
 
@@ -61,14 +61,17 @@ export const sortOptions: readonly {value: S['Sort']; label: string}[] = sortCol
 ])
 
 /** 同一張單的通知合成一則，照最新的那一則排。upTo 是裡面最新的事件，標已讀時到它為止。 */
-export type NoticeGroup = {latest: S['Notice']; count: number; unread: number; upTo: number}
+/** mentioned：還沒看的裡面有人提到我，而列上寫的是更新的另一件事。 */
+export type NoticeGroup = {latest: S['Notice']; count: number; unread: number; upTo: number; mentioned: boolean}
 export function groupNotices(notices: readonly S['Notice'][]): NoticeGroup[] {
   const groups = new Map<string, NoticeGroup>()
   for (const n of notices) {
     const key = n.ticket === null ? `notice ${n.id}` : `ticket ${n.ticket}` // 日報的通知各自一則
-    const g = groups.get(key) ?? {latest: n, count: 0, unread: 0, upTo: 0}
+    const g = groups.get(key) ?? {latest: n, count: 0, unread: 0, upTo: 0, mentioned: false}
+    const [latest, other] = n.id > g.latest.id ? [n, g.latest] : [g.latest, n]
     groups.set(key, {
-      latest: n.id > g.latest.id ? n : g.latest,
+      latest,
+      mentioned: latest.reason !== 'mention' && (g.mentioned || (other.reason === 'mention' && !other.read)),
       count: g.count + 1,
       unread: g.unread + (n.read ? 0 : 1),
       upTo: Math.max(g.upTo, n.event?.id ?? 0),
@@ -78,5 +81,5 @@ export function groupNotices(notices: readonly S['Notice'][]): NoticeGroup[] {
 }
 
 /** 合併之後說有幾則：只有一則就不用說。 */
-export const groupSize = ({count, unread}: Pick<NoticeGroup, 'count' | 'unread'>): string =>
-  count < 2 ? '' : unread && unread < count ? `共 ${count} 則，${unread} 則未讀` : `共 ${count} 則`
+export const groupSize = ({count, unread, mentioned}: Pick<NoticeGroup, 'count' | 'unread' | 'mentioned'>): string =>
+  count < 2 ? '' : [`共 ${count} 則`, ...(unread && unread < count ? [`${unread} 則未讀`] : []), ...(mentioned ? ['有人提到你'] : [])].join('，')
