@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
 )
 
@@ -30,6 +31,7 @@ func (s *Server) registerKnowledge() {
 	s.knowledge("PUT /api/docs/{id}/sharings/{sharing}/shared-by", opCorrect, s.setSharedBy)
 	s.knowledge("POST /api/captures", opCapture, s.capture)
 	s.knowledge("POST /api/captures/link", opLink, s.captureLink)
+	s.knowledge("POST /api/docs/{id}/refetch", opLink, s.refetch)
 }
 
 // knowledge 註冊一條知識路由：一定要登入、取出觀看者、失敗統一走 fail。
@@ -115,9 +117,10 @@ type versionJSON struct {
 type pageJSON struct {
 	Doc string `json:"doc"`
 	statusJSON
-	Version  versionJSON   `json:"version"`
-	Versions []int         `json:"versions"`
-	Sharings []sharingJSON `json:"sharings"`
+	Version     versionJSON   `json:"version"`
+	Versions    []int         `json:"versions"`
+	Sharings    []sharingJSON `json:"sharings"`
+	Refetchable bool          `json:"refetchable"`
 }
 
 func timeJSON(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
@@ -213,8 +216,9 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, v knowledge.Viewer
 	if err != nil {
 		return err
 	}
+	_, _, refetchable := gdocs.Origin(page.Sharings)
 	writeJSON(w, http.StatusOK, pageJSON{
-		Doc: page.Doc, statusJSON: statusJSON{page.Missing, page.Restored, checkedJSON(page.Checked)},
+		Doc: page.Doc, Refetchable: refetchable, statusJSON: statusJSON{page.Missing, page.Restored, checkedJSON(page.Checked)},
 		Version: toVersion(page.Version), Versions: append([]int{}, page.Versions...), Sharings: s.toSharings(page.Sharings),
 	})
 	return nil

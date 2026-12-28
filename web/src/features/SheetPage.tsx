@@ -9,12 +9,13 @@ import {SheetViewer} from '../viewers/SheetViewer.tsx'
 import {useApi} from './apiContext.tsx'
 import {BackToSearch, DocMeta, FixedLink, NewerHint, place, SharingList, UploadLink} from './DocParts.tsx'
 import styles from './features.module.css'
+import {hasRefetchNote, RefetchButton, RefetchNote, type Refetch} from './Refetch.tsx'
 import {StatusBanners} from './StatusNotes.tsx'
 
-type Props = {page: Page; book: Workbook; target: DocumentTarget; onCompare?: () => void}
+type Props = {page: Page; book: Workbook; target: DocumentTarget; refetch: Refetch; onCompare?: () => void}
 
 /** 試算表的文件頁：表格占滿頁首以下的整個視窗，其他的收在「分享紀錄」裡。 */
-export function SheetPage({page: p, book, target, onCompare}: Props) {
+export function SheetPage({page: p, book, target, refetch, onCompare}: Props) {
   const api = useApi()
   const router = useRouter()
   const [showSharings, setShowSharings] = useState(false)
@@ -58,16 +59,18 @@ export function SheetPage({page: p, book, target, onCompare}: Props) {
               }}
             />
           ) : null}
+          {p.refetchable ? <RefetchButton refetch={refetch} version={current} /> : null}
           <Button ref={toggle} aria-expanded={showSharings} className={showSharings ? styles.linkButtonOn : ''} onClick={() => setShowSharings((on) => !on)}>
             分享紀錄 {p.sharings.length}
           </Button>
-          <a href={api.rawUrl(p.doc, current)} download={p.version.name} className={styles.linkButton}>
+          <a href={api.rawUrl(p.doc, current)} download={p.version.name} className={`${styles.linkButton} ${styles.wideOnly}`}>
             下載原檔
           </a>
         </div>
       </div>
-      {p.missing || p.restored || hasNewerVersion(current, latest) ? (
+      {p.missing || p.restored || hasNewerVersion(current, latest) || hasRefetchNote(refetch, current) ? (
         <div className={styles.wideNotes}>
+          <RefetchNote refetch={refetch} version={current} />
           {p.missing || p.restored ? <StatusBanners status={p} /> : null}
           {hasNewerVersion(current, latest) ? <NewerHint page={p} /> : null}
         </div>
@@ -91,6 +94,10 @@ export function SheetPage({page: p, book, target, onCompare}: Props) {
               <div className={styles.row}>
                 {onCompare ? <Button onClick={onCompare}>兩版並排（比文字）</Button> : null}
                 <UploadLink page={p} />
+                {/* 手機的頁首放不下，改放這裡 */}
+                <a href={api.rawUrl(p.doc, current)} download={p.version.name} className={`${styles.tap} ${styles.narrowOnly}`}>
+                  下載原檔
+                </a>
               </div>
             </>
           ) : null

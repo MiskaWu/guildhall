@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -333,6 +334,173 @@ func TestCaptureNeverTouchesWhatTheViewerCannotSee(t *testing.T) {
 	}
 	if _, err := f.capture(t, bob, docURL, "art"); !errors.Is(err, knowledge.ErrForbidden) {
 		t.Errorf("不在群組裡：%v", err)
+	}
+}
+
+func (f fixture) page(t *testing.T, v knowledge.Viewer, doc string) knowledge.Page {
+	t.Helper()
+	p, err := f.lib.Open(t.Context(), v, doc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRefetch(t *testing.T) {
+	f := setup(t)
+	f.Put("xlsx", id, "排程.xlsx", sheet(t, early, "甲"))
+	s := sharing("planning")
+	s.Channel = "排程"
+	first, err := gdocs.Capture(t.Context(), f.lib, f.fetch, alice, sheetURL, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.page(t, alice, first.Doc)
+
+	// 沒改：Google 每次匯出的位元組都不同，內容一樣就什麼都不記。
+	f.Put("xlsx", id, "排程.xlsx", sheet(t, early.Add(time.Hour), "甲"))
+	r, err := gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, first.Doc, "2026-12-28")
+	if err != nil || r.Doc != first.Doc || r.Version != 1 || r.Created {
+		t.Errorf("沒改：%+v %v", r, err)
+	}
+	if after := f.page(t, alice, first.Doc); !reflect.DeepEqual(after, before) {
+		t.Errorf("沒改卻動到了：\n got %+v\nwant %+v", after, before)
+	}
+
+	// 改了：多一版，分享沿用，收錄的人是按的人。
+	f.Put("xlsx", id, "排程.xlsx", sheet(t, early, "乙"))
+	r, err = gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, first.Doc, "2026-12-28")
+	if err != nil || r.Doc != first.Doc || r.Version != 2 || !r.Created {
+		t.Fatalf("改了：%+v %v", r, err)
+	}
+	after := f.page(t, alice, first.Doc)
+	want := s
+	want.URL, want.SharedOn, want.Version, want.RecordedBy = sheetURL, "2026-12-28", 2, knowledge.Recorder{Subject: "u-bob", Name: "bob"}
+	got := after.Sharings[0]
+	got.Recorded = time.Time{}
+	if len(after.Sharings) != 2 || got != want || !strings.Contains(after.Version.Text, "乙") {
+		t.Errorf("新版本：\n got %+v\nwant %+v", got, want)
+	}
+
+	// 只改標題也算改了。
+	f.Put("xlsx", id, "新排程.xlsx", sheet(t, early, "乙"))
+	if r, err = gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, first.Doc, "2026-12-28"); err != nil || r.Version != 3 || !r.Created || r.Title != "新排程" {
+		t.Errorf("改了標題：%+v %v", r, err)
+	}
+}
+
+// 上傳檔案時附的原連結也能重新抓取；作者是那時候填的，不能因此不見。
+func TestRefetchKeepsTheAuthor(t *testing.T) {
+	f := setup(t)
+	s := sharing("planning")
+	s.URL = docURL + "?tab=t.0"
+	old, err := f.lib.Upload(t.Context(), alice, knowledge.Upload{At: early, Title: "a", Author: "企劃甲", Name: "a.md", Raw: []byte("一版"), Text: "一版", Sharing: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Put("md", id, "a.md", []byte("一版"))
+	if r, err := gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, old.Doc, "2026-12-28"); err != nil || r.Created {
+		t.Errorf("沒改：%+v %v", r, err)
+	}
+	f.Put("md", id, "a.md", []byte("二版"))
+	if r, err := gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, old.Doc, "2026-12-28"); err != nil || !r.Created {
+		t.Errorf("改了：%+v %v", r, err)
+	}
+	if p := f.page(t, bob, old.Doc); p.Version.N != 2 || p.Version.Author != "企劃甲" || p.Sharings[0].URL != docURL {
+		t.Errorf("%+v %+v", p.Version, p.Sharings[0])
+	}
+}
+
+func TestRefetchNeedsADocumentTheViewerSeesWithALink(t *testing.T) {
+	f := setup(t)
+	f.Put("md", id, "a.md", []byte("一版"))
+	hidden := f.mustCapture(t, alice, docURL, "art")
+	asked := len(f.Asked())
+	for _, doc := range []string{hidden.Doc, "doc-none", "不合格的 編號"} {
+		if _, err := gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, doc, "2026-12-28"); !errors.Is(err, knowledge.ErrNotFound) {
+			t.Errorf("%s：%v", doc, err)
+		}
+	}
+	s := sharing("planning")
+	s.URL = "https://example.com/a.md"
+	other, err := f.lib.Upload(t.Context(), alice, knowledge.Upload{At: early, Title: "a", Name: "a.md", Raw: []byte("x"), Text: "x", Sharing: s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, other.Doc, "2026-12-28"); !errors.Is(err, gdocs.ErrLink) {
+		t.Errorf("沒有 Google 連結：%v", err)
+	}
+	if n := len(f.Asked()); n != asked {
+		t.Errorf("不該去問 Google，卻問了 %d 次", n-asked)
+	}
+}
+
+// 同一份文件分享給兩個群組：用最近收錄的那次，另一個群組不會因此看到新的內容。
+func TestRefetchStaysInTheGroupOfTheLastCapture(t *testing.T) {
+	f := setup(t)
+	put := func(doc, group, channel, address string, at time.Time) string {
+		s := sharing(group)
+		s.URL, s.Channel = address, channel
+		r, err := f.lib.Upload(t.Context(), alice, knowledge.Upload{Doc: doc, At: at, Title: "a", Name: "a.md", Raw: []byte("一版"), Text: "一版", Sharing: s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Doc
+	}
+	doc := put("", "planning", "丙", docURL, early.Add(2*time.Hour))
+	put(doc, "art", "甲", fileURL, early.Add(time.Hour))
+	put(doc, "planning", "乙", fileURL, early.Add(time.Hour))              // 分享列出來的順序和收錄的先後無關：最近的排在中間
+	put(doc, "art", "甲", "https://example.com/a", early.Add(3*time.Hour)) // 最近，但不是 Google 的
+	f.Put("md", id, "a.md", []byte("二版"))
+	f.Put("file", id, "a.md", []byte("另一個連結的內容"))
+	if r, err := gdocs.Refetch(t.Context(), f.lib, f.fetch, alice, doc, "2026-12-28"); err != nil || r.Version != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if p := f.page(t, bob, doc); p.Version.Text != "二版" {
+		t.Errorf("企劃看到 %q", p.Version.Text)
+	}
+	if p := f.page(t, artie, doc); p.Version.N != 1 {
+		t.Errorf("美術看到第 %d 版", p.Version.N)
+	}
+}
+
+// 抓到了就是確認過了：來源失效、已恢復待確認的文件，內容沒變也要記一次，標記才會消失。
+func TestRefetchConfirmsAFlaggedDocument(t *testing.T) {
+	admin := knowledge.Viewer{Subject: "u-admin", Name: "admin", Admin: true}
+	for name, flag := range map[string]func(*testing.T, fixture, string) error{
+		"來源失效": func(t *testing.T, f fixture, doc string) error {
+			return f.lib.Apply(t.Context(), knowledge.Change{Doc: doc, Action: knowledge.Missing, Epoch: 1, At: early})
+		},
+		"已恢復待確認": func(t *testing.T, f fixture, doc string) error {
+			return errors.Join(f.lib.SetAccess(t.Context(), admin, doc, false), f.lib.SetAccess(t.Context(), admin, doc, true))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			f.Put("md", id, "a.md", []byte("一版"))
+			doc := f.mustCapture(t, alice, docURL, "planning").Doc
+			if err := flag(t, f, doc); err != nil {
+				t.Fatal(err)
+			}
+			if p := f.page(t, bob, doc); !p.Missing && !p.Restored {
+				t.Fatal("沒有標記，測不到東西")
+			}
+			f.Reply("md", id, gdocstest.Login)
+			if _, err := gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, doc, "2026-12-28"); !errors.Is(err, gdocs.ErrClosed) {
+				t.Errorf("抓不到：%v", err)
+			}
+			if p := f.page(t, bob, doc); !p.Missing && !p.Restored || len(p.Sharings) != 1 {
+				t.Errorf("抓不到卻動到了：%+v", p)
+			}
+			f.Put("md", id, "a.md", []byte("一版"))
+			r, err := gdocs.Refetch(t.Context(), f.lib, f.fetch, bob, doc, "2026-12-28")
+			if err != nil || r.Created || r.Version != 1 {
+				t.Errorf("%+v %v", r, err)
+			}
+			if p := f.page(t, bob, doc); p.Missing || p.Restored || len(p.Sharings) != 2 {
+				t.Errorf("標記還在：%+v", p)
+			}
+		})
 	}
 }
 

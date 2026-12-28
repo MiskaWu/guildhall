@@ -97,7 +97,7 @@ export function CaptureLinks({form: typed, onChange}: Props) {
         />
         <SharingSentence form={form} onChange={onChange} errors={shown} />
         <GroupField form={form} onChange={onChange} errors={shown} />
-        <p className={`${styles.small} ${styles.muted}`}>收的是現在這一刻的內容。原文件之後被改或刪掉，這裡的副本不會變；要收新的內容，同一個連結再貼一次。</p>
+        <p className={`${styles.small} ${styles.muted}`}>收的是現在這一刻的內容。原文件之後被改或刪掉，這裡的副本不會變；要收新的內容，到文件頁按「重新抓取」，或同一個連結再貼一次。</p>
         <div className={styles.row}>
           <Button type="submit" variant="primary" disabled={send.isPending}>
             {send.isPending ? '收錄中…' : '收錄這些連結'}

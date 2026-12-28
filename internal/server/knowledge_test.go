@@ -539,6 +539,9 @@ func requestFor(t *testing.T, f *fixture, r Route) (method, path, contentType st
 	case opCorrect:
 		return method, path, "application/json", []byte(`{"sharedBy":"小芳"}`)
 	case opLink:
+		if strings.HasSuffix(r.Pattern, "/refetch") {
+			return method, path, "application/json", []byte(today)
+		}
 		return method, path, "application/json", []byte(linkBody(""))
 	case opCapture:
 		b, ct := multipartBody(t, validFields("planning"), "a.md", "x")
@@ -557,8 +560,8 @@ func TestErrorTableCoversEveryRouteAndErrorType(t *testing.T) {
 			ops[r.Op] = true
 		}
 	}
-	if len(knowledgeRoutes) != 9 {
-		t.Fatalf("契約有 9 條知識路由，實際註冊了 %d 條", len(knowledgeRoutes))
+	if len(knowledgeRoutes) != 10 {
+		t.Fatalf("契約有 10 條知識路由，實際註冊了 %d 條", len(knowledgeRoutes))
 	}
 	// 表本身：每個操作都有表態、操作集合與路由一致、同一個錯誤不重複出現。
 	seen := map[error]bool{}

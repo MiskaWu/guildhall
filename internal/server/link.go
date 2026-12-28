@@ -58,3 +58,31 @@ func (s *Server) captureLink(w http.ResponseWriter, r *http.Request, v knowledge
 	}{rec.Doc, rec.Version, rec.Created, rec.Title, rec.TextOnly})
 	return nil
 }
+
+// refetch 把一份文件的連結再抓一次。規則在 internal/gdocs/doc.go 的「重新抓取」。
+func (s *Server) refetch(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(linkDeadline)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	var in struct {
+		SharedOn string `json:"sharedOn"`
+	}
+	if !readJSON(w, r, &in) {
+		return invalidf("malformed body")
+	}
+	// 內容沒變時什麼都不存，領域層看不到這個日期，所以在這裡先擋。
+	if _, err := time.Parse(time.DateOnly, in.SharedOn); err != nil {
+		return invalidf("sharedOn must be a date")
+	}
+	rec, err := gdocs.Refetch(r.Context(), s.lib, s.google, v, r.PathValue("id"), in.SharedOn)
+	if err != nil {
+		return err
+	}
+	s.logger.Info("重新抓取", "by", v.Subject, "doc", rec.Doc, "version", rec.Version, "created", rec.Created)
+	writeJSON(w, http.StatusOK, struct {
+		Version  int  `json:"version"`
+		Created  bool `json:"created"`
+		TextOnly bool `json:"textOnly"`
+	}{rec.Version, rec.Created, rec.TextOnly})
+	return nil
+}

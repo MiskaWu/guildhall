@@ -535,6 +535,66 @@ describe('試算表', () => {
   }, 10_000)
 })
 
+describe('重新抓取', () => {
+  const press = async () => fireEvent.click(await screen.findByRole('button', {name: '重新抓取'}))
+
+  it('抓到新的內容：換到新的那一版，說收成第幾版，焦點留在按鈕；再按一次沒改，留在原頁', async () => {
+    vi.useFakeTimers({toFake: ['Date'], now: new Date('2026-12-27T20:30:00Z')}) // 台北 12/28 04:30
+    const api = createFakeApi(20)
+    const {router} = renderAt('/docs/schedule?v=2&sheet=甘特圖&cell=B12', api)
+    await press()
+    expect((await screen.findByRole<HTMLButtonElement>('button', {name: '抓取中…'})).disabled).toBe(true)
+    expect(await screen.findByText('抓到新的內容，收成第 3 版。')).toBeTruthy()
+    expect(router.state.location.href).toBe('/docs/schedule?v=3')
+    expect(router.history.length).toBe(1) // 取代目前這一頁，上一頁還是原本的搜尋
+    expect(screen.getByRole('button', {name: '分享紀錄 3'})).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', {name: '重新抓取'}))
+    await press()
+    expect(await screen.findByText('內容和第 3 版相同，沒有新增版本。')).toBeTruthy()
+    expect(screen.queryByText(/抓到新的內容/)).toBeNull()
+    expect(api.calls.refetch).toEqual([{id: 'schedule', sharedOn: '2026-12-28'}, {id: 'schedule', sharedOn: '2026-12-28'}])
+    // 剛才看過的第 2 版還在快取裡：回去看時要知道已經有新的一版。
+    await act(() => router.navigate({to: '/docs/$id', params: {id: 'schedule'}, search: {v: '2'} as never}))
+    expect(await screen.findByText(/這不是最新版/)).toBeTruthy()
+  })
+
+  it('抓不到：說明原因，副本還在，可以再按；結果只留在按的那一版', async () => {
+    const {router} = renderAt('/docs/gap?v=1')
+    await press()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^沒有抓到新的內容，這裡的副本還在。不登入打不開/)
+    expect(screen.getByLabelText('文件內容').textContent).toContain('缺號示範的第一版')
+    expect(screen.getByRole<HTMLButtonElement>('button', {name: '重新抓取'}).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('link', {name: '第 3 版（最新）'}))
+    await waitFor(() => expect(router.state.location.href).toBe('/docs/gap?v=3'))
+    await screen.findByText(/缺號示範的第三版/)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('在舊版上按、內容沒改：留在舊版，說和哪一版相同；檔案太大時說只收了文字', async () => {
+    const api = createFakeApi(0)
+    api.refetch = async () => ({version: 2, created: false, textOnly: true})
+    const {router} = renderAt('/docs/schedule?v=1', api)
+    await press()
+    expect(await screen.findByText('內容和第 2 版相同，沒有新增版本。原檔太大，只收了文字，沒有圖片。')).toBeTruthy()
+    expect(router.state.location.href).toBe('/docs/schedule?v=1')
+  })
+
+  it('換到別份文件，上一份的結果不會跟過去', async () => {
+    const {router} = renderAt('/docs/gap?v=1')
+    await press()
+    await screen.findByRole('alert')
+    await act(() => router.navigate({to: '/docs/$id', params: {id: 'schedule'}, search: {v: '1'} as never})) // 同樣是第 1 版
+    await screen.findByRole('grid')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('伺服器說沒有連結可以抓的，沒有這個按鈕', async () => {
+    renderAt('/docs/hero')
+    await screen.findByRole('button', {name: '複製固定連結'})
+    expect(screen.queryByRole('button', {name: '重新抓取'})).toBeNull()
+  })
+})
+
 describe('收錄頁', () => {
   it('預設分享日期是本機的今天，不是 UTC 的今天', async () => {
     process.env.TZ = 'Asia/Taipei'

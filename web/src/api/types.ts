@@ -22,6 +22,8 @@ type CaptureBody = operations['capture']['requestBody']['content']['multipart/fo
 export type CaptureInput = Omit<CaptureBody, 'file'> & {file: File}
 export type LinkInput = operations['captureLink']['requestBody']['content']['application/json']
 export type LinkCaptured = operations['captureLink']['responses'][201]['content']['application/json']
+export type RefetchInput = operations['refetch']['requestBody']['content']['application/json']
+export type Refetched = operations['refetch']['responses'][200]['content']['application/json']
 export type CaptureResult = operations['capture']['responses'][201]['content']['application/json']
 
 export type SearchParams = SearchQuery
@@ -40,6 +42,8 @@ export interface Api {
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
   /** 收錄一個 Google 文件的連結。連結本身收不了時，ApiError.code 是契約的 LinkReason。 */
   captureLink(input: LinkInput, signal?: AbortSignal): Promise<LinkCaptured>
+  /** 把這份文件的 Google 連結再抓一次；只有 Page.refetchable 時有用。抓不到時 ApiError.code 是契約的 LinkReason。 */
+  refetch(id: string, input: RefetchInput, signal?: AbortSignal): Promise<Refetched>
   setAccess(id: string, allowed: boolean, signal?: AbortSignal): Promise<void>
   /** 更正一筆分享（Sharing.id）是誰分享的。那筆已經被別人改過就是 404。 */
   setSharedBy(doc: string, sharing: string, sharedBy: string, signal?: AbortSignal): Promise<void>

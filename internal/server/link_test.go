@@ -10,6 +10,7 @@ import (
 
 	"guildhall/internal/gdocs/gdocstest"
 	"guildhall/internal/knowledge"
+	"guildhall/internal/store"
 )
 
 const gdoc = "1AbCdEfGhIjKlMnOpQrStUvWxYz_-0123456789"
@@ -43,10 +44,21 @@ func (f *fixture) link(t *testing.T, c *http.Client, body string) (int, string) 
 // captureLinkRoute 走過契約裡收錄連結的每一個狀態碼（由 TestContractConformance 呼叫）。
 func captureLinkRoute(t *testing.T, f *fixture, alice, bob *http.Client, negative func(func())) {
 	g := withGoogle(t, f)
-	if code, body := f.link(t, alice, linkBody(`,"channel":"規格","sharedBy":"小明"`)); code != 201 {
+	code, body := f.link(t, alice, linkBody(`,"channel":"規格","sharedBy":"小明"`))
+	if code != 201 {
 		t.Fatalf("收錄連結 %d %s", code, body)
 	}
+	var rec struct{ Doc string }
+	decode(t, body, &rec)
+	if code, body := f.refetch(t, alice, rec.Doc, today); code != 200 {
+		t.Fatalf("重新抓取 %d %s", code, body)
+	}
 	negative(func() {
+		f.refetch(t, bob, rec.Doc, today)  // 404 看不到
+		f.refetch(t, alice, rec.Doc, `{}`) // 422
+		f.lib.failWith(store.ErrTimeout)
+		f.refetch(t, alice, rec.Doc, today) // 503
+		f.lib.failWith(nil)
 		f.link(t, bob, linkBody(""))  // 403 不在群組裡
 		f.link(t, alice, `{"url":1}`) // 422
 		g.Reply("md", gdoc, gdocstest.Login)
@@ -58,6 +70,75 @@ func captureLinkRoute(t *testing.T, f *fixture, alice, bob *http.Client, negativ
 		f.link(t, alice, linkBody(""))
 		f.lib.failWith(nil)
 	})
+}
+
+const today = `{"sharedOn":"2026-12-28"}`
+
+func (f *fixture) refetch(t *testing.T, c *http.Client, doc, body string) (int, string) {
+	t.Helper()
+	resp, out := f.send(t, c, "POST", "/api/docs/"+doc+"/refetch", "application/json", strings.NewReader(body))
+	return resp.StatusCode, out
+}
+
+func TestRefetch(t *testing.T) {
+	f := newFixture(t)
+	g := withGoogle(t, f)
+	alice, bob := f.loggedIn(t, aliceClaims), f.loggedIn(t, bobClaims)
+	_, body := f.link(t, alice, linkBody(""))
+	var doc struct{ Doc string }
+	decode(t, body, &doc)
+	refetchable := func(doc string) bool {
+		t.Helper()
+		var p struct{ Refetchable *bool }
+		_, body := f.get(t, alice, "GET", "/api/docs/"+doc)
+		decode(t, body, &p)
+		return *p.Refetchable
+	}
+	if !refetchable(doc.Doc) {
+		t.Error("從 Google 連結收的，頁面要說可以重新抓取")
+	}
+	_, body = f.upload(t, alice, append(validFields("planning"), formField{"url", "https://example.invalid/x"}), "a.md", "x")
+	var plain struct{ Doc string }
+	decode(t, body, &plain)
+	if refetchable(plain.Doc) {
+		t.Error("沒有 Google 連結，頁面不能說可以重新抓取")
+	}
+
+	for _, c := range []struct {
+		name, doc, body string
+		who             *http.Client
+		before          func()
+		code            int
+		want            string
+	}{
+		{"沒改", doc.Doc, today, alice, nil, 200, `{"version":1,"created":false,"textOnly":false}`},
+		{"改了", doc.Doc, today, alice, func() { g.Put("md", gdoc, "升星規格.md", []byte("升星需要 12 枚碎片")) }, 200, `{"version":2,"created":true,"textOnly":false}`},
+		{"太大只收文字", doc.Doc, today, alice, func() {
+			g.Put("md", gdoc, "升星規格.md", make([]byte, knowledge.MaxBytes+1))
+			g.Put("txt", gdoc, "升星規格.txt", []byte("升星需要 16 枚碎片"))
+		}, 200, `{"version":3,"created":true,"textOnly":true}`},
+		{"要登入", doc.Doc, today, alice, func() { g.Reply("md", gdoc, gdocstest.Login) }, 422, `"reason":"not_public"`},
+		{"Google 沒回應", doc.Doc, today, alice, func() { f.srv.FetchGoogle(offline{}) }, 503, `"reason":"source_unavailable"`},
+		{"沒有 Google 連結", plain.Doc, today, alice, nil, 422, `"reason":"unsupported_link"`},
+		{"看不到", doc.Doc, today, bob, nil, 404, `"status":404`},
+		{"不存在", "doc-none", today, alice, nil, 404, `"status":404`},
+		{"沒有日期", doc.Doc, `{}`, alice, nil, 422, `"status":422`},
+		{"日期不對", doc.Doc, `{"sharedOn":"今天"}`, alice, nil, 422, `"status":422`},
+		{"不認得的欄位", doc.Doc, `{"sharedOn":"2026-12-28","group":"art"}`, alice, nil, 422, `"status":422`},
+	} {
+		if c.before != nil {
+			c.before()
+		}
+		if code, body := f.refetch(t, c.who, c.doc, c.body); code != c.code || !strings.Contains(body, c.want) {
+			t.Errorf("%s：%d %s，應為 %d %s", c.name, code, body, c.code, c.want)
+		}
+	}
+	if n := len(f.sharings(t, alice, doc.Doc)); n != 3 {
+		t.Errorf("一次收錄加兩次有改的，應有 3 筆分享，實際 %d", n)
+	}
+	if log := f.logbuf.String(); !strings.Contains(log, "重新抓取 by=u-alice doc="+doc.Doc+" version=2 created=true") || strings.Contains(log, gdoc) {
+		t.Errorf("紀錄要有誰抓了什麼，不能有連結：%s", log)
+	}
 }
 
 func TestCaptureLink(t *testing.T) {

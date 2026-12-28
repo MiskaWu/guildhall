@@ -244,6 +244,48 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Busy" }
+  /api/docs/{id}/refetch:
+    post:
+      operationId: refetch
+      tags: [knowledge]
+      summary: Fetch a document's Google link again
+      description: |
+        For anyone who sees the document, when Page.refetchable is true. The
+        server fetches the link of the most recently recorded sharing that has
+        one, as in captureLink. Content that differs from the latest version the
+        viewer can open becomes a new version, shared with the same group and
+        under the same sharedBy, source and channel, recorded by the viewer.
+        The same content records nothing. When the link cannot be fetched, the
+        answer carries a reason, unsupported_link when there is no such link,
+        and what was captured stays as it is.
+      parameters:
+        - $ref: "#/components/parameters/DocID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sharedOn]
+              additionalProperties: false
+              properties:
+                sharedOn: { type: string, format: date, description: "The viewer's date today, for the new version's sharing" }
+      responses:
+        "200":
+          description: Fetched
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, created, textOnly]
+                properties:
+                  version: { type: integer, minimum: 1, description: "The new version, or the one the content is the same as" }
+                  created: { type: boolean, description: A new version was stored }
+                  textOnly: { type: boolean, description: As in captureLink }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Busy" }
   /api/docs/{id}/sharings/{sharing}/shared-by:
     put:
       operationId: setSharedBy
@@ -522,7 +564,7 @@ components:
         title: { type: string }
         status: { type: integer }
         detail: { type: string }
-        reason: { $ref: "#/components/schemas/LinkReason", description: Only from captureLink, when the link is the problem }
+        reason: { $ref: "#/components/schemas/LinkReason", description: "Only from captureLink and refetch, when the link is the problem" }
     LinkReason:
       type: string
       description: |
@@ -648,12 +690,13 @@ components:
       allOf:
         - $ref: "#/components/schemas/Status"
         - type: object
-          required: [doc, version, versions, sharings]
+          required: [doc, version, versions, sharings, refetchable]
           properties:
             doc: { $ref: "#/components/schemas/DocID" }
             version: { $ref: "#/components/schemas/Version" }
             versions: { type: array, items: { type: integer }, description: "Versions this viewer can open, ascending" }
             sharings: { type: array, items: { $ref: "#/components/schemas/Sharing" }, description: "Sharings this viewer sees, in match order" }
+            refetchable: { type: boolean, description: "One of these sharings has a Google link that refetch can fetch again" }
     Workbook:
       type: object
       description: |

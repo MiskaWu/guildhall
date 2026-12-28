@@ -230,6 +230,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/docs/{id}/refetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a document's Google link again
+         * @description For anyone who sees the document, when Page.refetchable is true. The
+         *     server fetches the link of the most recently recorded sharing that has
+         *     one, as in captureLink. Content that differs from the latest version the
+         *     viewer can open becomes a new version, shared with the same group and
+         *     under the same sharedBy, source and channel, recorded by the viewer.
+         *     The same content records nothing. When the link cannot be fetched, the
+         *     answer carries a reason, unsupported_link when there is no such link,
+         *     and what was captured stays as it is.
+         */
+        post: operations["refetch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs/{id}/sharings/{sharing}/shared-by": {
         parameters: {
             query?: never;
@@ -361,7 +388,7 @@ export interface components {
             title: string;
             status: number;
             detail?: string;
-            /** @description Only from captureLink */
+            /** @description Only from captureLink and refetch, when the link is the problem */
             reason?: components["schemas"]["LinkReason"];
         };
         /**
@@ -491,6 +518,8 @@ export interface components {
             versions: number[];
             /** @description Sharings this viewer sees, in match order */
             sharings: components["schemas"]["Sharing"][];
+            /** @description One of these sharings has a Google link that refetch can fetch again */
+            refetchable: boolean;
         };
         /**
          * @description A spreadsheet the way it looks. Hidden sheets, rows and columns are
@@ -899,6 +928,49 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Problem"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    refetch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DocID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: date
+                     * @description The viewer's date today, for the new version's sharing
+                     */
+                    sharedOn: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Fetched */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The new version, or the one the content is the same as */
+                        version: number;
+                        /** @description A new version was stored */
+                        created: boolean;
+                        /** @description As in captureLink */
+                        textOnly: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Problem"];
             503: components["responses"]["Busy"];

@@ -42,6 +42,7 @@ test('從文件頁上傳新版，落在新的第 3 版，舊版不受影響', as
   await page.getByRole('link', {name: '第 3 版（最新）'}).click()
   await expect(page).toHaveURL(new RegExp(`/docs/${seed.rules.id}\\?v=3$`))
   await expect(page.getByLabel('文件內容')).toContainText(upload.marker)
+  await expect(page.getByRole('button', {name: '重新抓取'})).toHaveCount(0) // 沒有 Google 連結可以抓
   await expect(page.getByRole('link', {name: '第 3 版（最新）'})).toHaveAttribute('aria-current', 'page')
 
   // 分享者顯示填的「小芳」，收錄者是登入的 alice，兩個都看得到。
@@ -93,9 +94,11 @@ test('上傳試算表：打開就是有底色的表格；搜尋結果停在那�
   await expect(page.getByText('e2e-schedule.xlsx')).toBeVisible()
   await pick(page, '群組', seed.rules.group)
   await pick(page, '來源', upload.source)
+  await page.getByLabel(/原連結/).fill('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz_-synthetic/edit')
   await page.getByRole('button', {name: '送出收錄'}).click()
   await page.getByRole('link', {name: '開啟這一版'}).click()
   await expect(page.getByRole('grid', {name: '工作表 說明'})).toContainText('這是自動測試產生的試算表')
+  await expect(page.getByRole('button', {name: '重新抓取'})).toBeVisible() // 只看有沒有；按下去會真的連到 Google
   const doc = new URL(page.url()).pathname.split('/').pop()!
 
   await page.goto(`/search?q=${encodeURIComponent(marker)}`)

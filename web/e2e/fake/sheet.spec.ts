@@ -51,6 +51,30 @@ for (const [name, viewport] of [['桌面', {width: 1280, height: 800}], ['手機
       await fullyVisible(page, 2, 30)
     })
 
+    test('重新抓取：按鈕在畫面內，抓到就換到新的一版；「回搜尋」直接回到搜尋', async ({page}) => {
+      await page.goto('/search?q=' + encodeURIComponent('配音'))
+      await page.getByRole('link', {name: '春季改版排程'}).click()
+      const button = page.getByRole('button', {name: '重新抓取'})
+      const at = (await button.boundingBox())!
+      const records = page.getByRole('button', {name: /^分享紀錄/})
+      expect((await records.boundingBox())!.y).toBe(at.y) // 頁首的按鈕排在同一行，不多占表格的高度
+      if (name === '手機') await records.click() // 手機的頁首放不下，下載在分享紀錄裡
+      await expect(page.getByRole('link', {name: '下載原檔'})).toHaveCount(1)
+      const download = (await page.getByRole('link', {name: '下載原檔'}).boundingBox())!
+      expect(download.height).toBeGreaterThanOrEqual(40)
+      if (name === '桌面') expect(download.y).toBe(at.y)
+      expect(at.height).toBeGreaterThanOrEqual(40)
+      expect(at.x + at.width).toBeLessThanOrEqual(viewport.width)
+      await button.click()
+      await expect(page.getByRole('status').filter({hasText: '抓到新的內容，收成第 3 版。'})).toBeVisible()
+      await expect(page).toHaveURL(/\/docs\/schedule\?v=3$/)
+      await expect(button).toBeFocused()
+      await expect(cell(page, 3, 1)).toBeVisible() // 多了一行說明，表格還是露得出來
+      expect(await page.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth])).toEqual([0, 0])
+      await page.getByRole('link', {name: '← 回搜尋'}).click()
+      await expect(page).toHaveURL(/\/search\?q=/)
+    })
+
     test('整列內容裡的連結開在新分頁，表格留在原位', async ({page, context}) => {
       await context.route('https://example.invalid/**', (route) => route.fulfill({contentType: 'text/html; charset=utf-8', body: '<p>別的網站</p>'}))
       await page.goto(url('甘特圖', 'B6'))

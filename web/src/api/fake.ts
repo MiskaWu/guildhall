@@ -2,7 +2,7 @@ import {searchToParams, withDefaults, type SearchQuery} from '../core/search.ts'
 import {problemError} from './client.ts'
 import {scheduleBook, scheduleV1Book, textOf} from './fakeSheets.ts'
 import {createFakeTracker} from './tracker/fake.ts'
-import type {Api, CaptureInput, DiscordLink, Group, LinkInput, Page, Result, SearchResult, Sharing, Version, Workbook} from './types.ts'
+import type {Api, CaptureInput, DiscordLink, Group, LinkInput, Page, RefetchInput, Result, SearchResult, Sharing, Version, Workbook} from './types.ts'
 import {wait} from './wait.ts'
 
 // 假資料只放「固定的回應」：給什麼請求，就回事先寫好的那一份，沒有任何搜尋、過濾、去重或權限規則。
@@ -37,24 +37,33 @@ const scheduleSharing1: Sharing = {id: sid('7'), group: planning, source: 'drive
 const scheduleSharing2: Sharing = {id: sid('8'), group: planning, source: 'discord', channel: '排程', sharedBy: '小安', sharedOn: '2026-12-18', url: 'https://example.invalid/sheets/schedule', version: 2, recordedBy: {subject: 'demo', name: '示範使用者'}, recorded: '2026-12-18T03:00:00Z'}
 const scheduleV1: Version = {n: 1, digest: digest('8'), title: '春季改版排程', author: '', name: 'schedule.xlsx', text: textOf(scheduleV1Book), captured: '2026-12-10T03:00:00Z'}
 const scheduleV2: Version = {n: 2, digest: digest('9'), title: '春季改版排程', author: '', name: 'schedule.xlsx', text: textOf(scheduleBook), captured: '2026-12-18T03:00:00Z'}
-const schedulePage = (version: Version): Page => ({doc: 'schedule', version, versions: [1, 2], sharings: [scheduleSharing2, scheduleSharing1], missing: false, restored: false, checked: '2026-12-18T03:00:00Z'})
-const books: Record<string, Workbook> = {'schedule@1': scheduleV1Book, 'schedule@2': scheduleBook}
+const schedulePage = (version: Version): Page => ({doc: 'schedule', version, versions: [1, 2], sharings: [scheduleSharing2, scheduleSharing1], missing: false, restored: false, checked: '2026-12-18T03:00:00Z', refetchable: true})
+// 按過「重新抓取」才有的第 3 版：分享沿用第 2 版那次，收錄的人是按的人。
+const scheduleSharing3: Sharing = {...scheduleSharing2, id: sid('9'), sharedOn: '2026-12-28', version: 3, recorded: '2026-12-28T03:00:00Z'}
+const scheduleV3: Version = {...scheduleV2, n: 3, digest: digest('0'), captured: '2026-12-28T03:00:00Z'}
+const refetchedPage = (version: number | null): Page => ({
+  ...schedulePage(version === 1 ? scheduleV1 : version === 2 ? scheduleV2 : scheduleV3),
+  versions: [1, 2, 3],
+  sharings: [scheduleSharing3, scheduleSharing2, scheduleSharing1],
+  checked: '2026-12-28T03:00:00Z',
+})
+const books: Record<string, Workbook> = {'schedule@1': scheduleV1Book, 'schedule@2': scheduleBook, 'schedule@3': scheduleBook}
 
 const newV1: Version = {n: 1, digest: digest('e'), title: '新收錄的文件', author: '', name: 'new.md', text: '# 新收錄的文件\n', captured: '2026-12-18T01:00:00Z'}
 
 const ok = {missing: false, restored: false}
-const heroPage = (version: Version): Page => ({doc: 'hero', version, versions: [1, 2], sharings: [xiaoming, xiaofang], ...ok, checked: '2026-12-03T01:20:00Z'})
+const heroPage = (version: Version): Page => ({doc: 'hero', version, versions: [1, 2], sharings: [xiaoming, xiaofang], ...ok, checked: '2026-12-03T01:20:00Z', refetchable: false})
 const pages: Record<string, Page> = {
   'hero@latest': heroPage(heroV2),
   'hero@1': heroPage(heroV1),
   'hero@2': heroPage(heroV2),
-  'balance@latest': {doc: 'balance', version: balanceV1, versions: [1], sharings: [balanceSharing], missing: true, restored: false, checked: '2026-12-08T00:00:00Z'},
-  'legacy@latest': {doc: 'legacy', version: legacyV1, versions: [1], sharings: [legacySharing], missing: false, restored: true, checked: null},
-  'gap@latest': {doc: 'gap', version: gapV3, versions: [1, 3], sharings: [gapSharing1, gapSharing3], ...ok, checked: '2026-12-13T03:00:00Z'},
+  'balance@latest': {doc: 'balance', version: balanceV1, versions: [1], sharings: [balanceSharing], missing: true, restored: false, checked: '2026-12-08T00:00:00Z', refetchable: false},
+  'legacy@latest': {doc: 'legacy', version: legacyV1, versions: [1], sharings: [legacySharing], missing: false, restored: true, checked: null, refetchable: false},
+  'gap@latest': {doc: 'gap', version: gapV3, versions: [1, 3], sharings: [gapSharing1, gapSharing3], ...ok, checked: '2026-12-13T03:00:00Z', refetchable: true},
   'schedule@latest': schedulePage(scheduleV2),
   'schedule@2': schedulePage(scheduleV2),
   'schedule@1': schedulePage(scheduleV1),
-  'doc-100@latest': {doc: 'doc-100', version: newV1, versions: [1], sharings: [], ...ok, checked: '2026-12-18T01:00:00Z'},
+  'doc-100@latest': {doc: 'doc-100', version: newV1, versions: [1], sharings: [], ...ok, checked: '2026-12-18T01:00:00Z', refetchable: false},
 }
 pages['balance@1'] = pages['balance@latest']!
 pages['legacy@1'] = pages['legacy@latest']!
@@ -88,10 +97,11 @@ const searches = new Map<string, SearchResult>([
 ])
 
 /** 測試用：記下畫面送了什麼。 */
-export type FakeApi = Api & {calls: {capture: CaptureInput[]; captureLink: LinkInput[]; setAccess: {id: string; allowed: boolean}[]; setSharedBy: {id: string; sharing: string; sharedBy: string}[]; logout: number; startLink: string[]; unlink: number}}
+export type FakeApi = Api & {calls: {capture: CaptureInput[]; captureLink: LinkInput[]; refetch: ({id: string} & RefetchInput)[]; setAccess: {id: string; allowed: boolean}[]; setSharedBy: {id: string; sharing: string; sharedBy: string}[]; logout: number; startLink: string[]; unlink: number}}
 
 export function createFakeApi(delayMs = 120): FakeApi {
-  const calls: FakeApi['calls'] = {capture: [], captureLink: [], setAccess: [], setSharedBy: [], logout: 0, startLink: [], unlink: 0}
+  const calls: FakeApi['calls'] = {capture: [], captureLink: [], refetch: [], setAccess: [], setSharedBy: [], logout: 0, startLink: [], unlink: 0}
+  let refetched = false
   let links: DiscordLink[] = [{handle: 'demo_dc', linked: '2026-12-20T02:00:00Z'}]
   return {
     calls,
@@ -114,6 +124,7 @@ export function createFakeApi(delayMs = 120): FakeApi {
     },
     async page(id, version, signal) {
       await wait(delayMs, signal)
+      if (id === 'schedule' && refetched && (version ?? 3) <= 3) return refetchedPage(version)
       const page = pages[`${id}@${version ?? 'latest'}`]
       if (!page) throw problemError(404)
       return page
@@ -137,6 +148,15 @@ export function createFakeApi(delayMs = 120): FakeApi {
       if (!input.url.startsWith('https://docs.google.com/')) throw problemError(422, 'unsupported_link')
       if (input.url.includes('private')) throw problemError(422, 'not_public')
       return {doc: 'doc-100', version: 1, created: true, title: '新收錄的文件', textOnly: false}
+    },
+    async refetch(id, input, signal) {
+      await wait(delayMs, signal)
+      calls.refetch.push({id, ...input})
+      // 春季改版排程第一次抓到新的內容，之後就沒再改；缺號示範的連結已經不公開。
+      if (id !== 'schedule') throw problemError(422, id === 'gap' ? 'not_public' : 'unsupported_link')
+      const created = !refetched
+      refetched = true
+      return {version: 3, created, textOnly: false}
     },
     async setAccess(id, allowed, signal) {
       await wait(delayMs, signal)

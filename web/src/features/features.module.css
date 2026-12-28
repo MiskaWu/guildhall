@@ -80,6 +80,7 @@
 .noticemissing { border-color: var(--color-danger); }
 .noticerestored { border-color: var(--color-wait); }
 .hint { padding: 10px 14px; background: var(--color-surface-2); font-size: .9rem; }
+.refetched { padding: 10px 14px; background: var(--color-surface-2); font-size: .9rem; }
 .compare { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .compare > * { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .paneLabel { font-family: var(--font-mono); font-size: .85rem; color: var(--color-muted); }
@@ -105,6 +106,8 @@
 .wideActions { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .wideNotes { flex: none; padding: 0 var(--space-4) var(--space-2); display: flex; flex-direction: column; gap: var(--space-2); }
 .wideNotes .hint { padding: 0 14px; }
+.wideNotes .refetched { padding: 6px 14px; }
+.narrowOnly { display: none; }
 .wideAside { display: flex; gap: var(--space-2); align-items: center; justify-content: space-between; }
 
 /* 收錄頁 */
@@ -132,6 +135,8 @@
   .wideHead > p { flex: 1 1 100%; }
   .wideActions { margin: 4px 0 0; gap: 6px; }
   .wideActions :global(button), .wideActions .linkButton { padding: 0 10px; font-size: 14px; }
+  .wideOnly { display: none; }
+  .narrowOnly { display: inline-flex; }
   .shell:has(.wide) .headerSearch { display: none; }
   .meName { display: none; }
   /* 多了功能選單與通知，頁首還是只有一行：品牌只留標誌（名稱只給輔助工具讀），帳號選單只留頭像。 */

@@ -20,7 +20,7 @@ export const linkReasons: Record<LinkReason, string> = {
   too_large: '檔案太大，收不了。',
   unsupported_format: '雲端硬碟裡這個檔案的格式還不收。收的是 Markdown、純文字、CSV、PPTX、XLSX。',
   unreadable: '打得開，但裡面沒有讀得出來的文字。',
-  source_unavailable: 'Google 暫時沒有回應，等一下再送一次。',
+  source_unavailable: 'Google 暫時沒有回應，等一下再試一次。',
 }
 
 export function isLinkReason(code: unknown): code is LinkReason {

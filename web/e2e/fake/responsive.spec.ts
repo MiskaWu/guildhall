@@ -52,6 +52,15 @@ test('文件頁：版本按鈕、固定連結、被分享過的地方都在畫�
   await expect(page.getByRole('heading', {name: '這份文件被分享過的地方'})).toBeVisible()
 })
 
+test('文件頁抓不到新內容：按鈕與原因都在畫面內', async ({page}) => {
+  await page.goto('/docs/gap')
+  const button = page.getByRole('button', {name: '重新抓取'})
+  await expectTapTarget(page, button)
+  await button.tap()
+  await expectTapTarget(page, page.getByRole('alert').filter({hasText: '這裡的副本還在'}))
+  await noHorizontalScroll(page)
+})
+
 test('收錄頁：欄位都在畫面內', async ({page}) => {
   await page.goto('/capture')
   await noHorizontalScroll(page)
