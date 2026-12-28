@@ -55,4 +55,16 @@ describe('接口的錯誤', () => {
     const file = (await sent!.formData()).get('file') as File
     expect([file.name, file.type]).toEqual(['截圖 1.png', 'image/png'])
   })
+
+  it('排序與範圍放進查詢字串；標已讀說清楚是哪張單、到哪個事件為止', async () => {
+    const sent: Request[] = []
+    const api = makeRealTracker(async (input, init) => {
+      sent.push(new Request(input, init))
+      return new Response(null, {status: 204})
+    })
+    await api.tickets({scope: 'late', sort: '-due'}, '游標')
+    await api.readTicket(7, 11)
+    expect(new URL(sent[0]!.url).search).toBe(`?scope=late&sort=-due&after=${encodeURIComponent('游標')}`)
+    expect([sent[1]!.method, new URL(sent[1]!.url).pathname, await sent[1]!.json()]).toEqual(['POST', '/api/tracker/tickets/7/read', {upTo: 11}])
+  })
 })

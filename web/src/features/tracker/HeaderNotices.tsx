@@ -2,15 +2,16 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {useNavigate, useRouter} from '@tanstack/react-router'
 import {useEffect, useId, useRef, useState, type MouseEvent} from 'react'
-import type {TrackerNotice} from '../../api/index.ts'
 import {formatCapturedAt} from '../../core/time.ts'
 import {noticeText, unreadBadge} from '../../core/tracker/lists.ts'
+import {groupNotices, groupSize, type NoticeGroup} from '../../core/tracker/listTools.ts'
 import {Button} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {useMe} from '../queries.ts'
 import styles from './HeaderNotices.module.css'
 import {LoadState} from './LoadState.tsx'
 import {trackerKey} from './queries.ts'
+import {useMarkTicketRead} from './useReadTicket.ts'
 
 export function HeaderNotices() {
   const me = useMe()
@@ -29,11 +30,11 @@ function Notices({subject}: {subject: string}) {
   // 和其他頁面共用同一份「我」；分頁開著時每分鐘看一次有沒有新通知。
   const mine = useQuery({queryKey: trackerKey(subject, 'me'), queryFn: ({signal}) => tracker.me(signal), refetchInterval: 60_000})
   const list = useQuery({queryKey: trackerKey(subject, 'notices'), queryFn: ({signal}) => tracker.notices(signal), enabled: open, staleTime: 0})
-  const read = useMutation({
-    mutationFn: (ids: {from?: number; upTo: number}) => tracker.readNotices(ids),
-    onSettled: () =>
-      Promise.all([qc.invalidateQueries({queryKey: trackerKey(subject, 'me')}), qc.invalidateQueries({queryKey: trackerKey(subject, 'notices')})]),
+  const readAll = useMutation({
+    mutationFn: (upTo: number) => tracker.readNotices({upTo}),
+    onSettled: () => Promise.all(['me', 'notices', 'home'].map((what) => qc.invalidateQueries({queryKey: trackerKey(subject, what)}))),
   })
+  const readTicket = useMarkTicketRead(subject)
   const unread = mine.data?.unread ?? 0
 
   useEffect(() => {
@@ -55,14 +56,18 @@ function Notices({subject}: {subject: string}) {
   }, [open])
 
   // 真的到了那張單才標已讀：被「還有沒送出的內容」攔下來時，通知要留著。
-  const go = async (e: MouseEvent, n: TrackerNotice) => {
+  const go = async (e: MouseEvent, {latest, unread, upTo}: NoticeGroup) => {
+    const id = latest.ticket
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return // 開新分頁照瀏覽器的做法
     e.preventDefault()
-    const to = {to: '/tracker/$id', params: {id: String(n.ticket)}} as const
+    const to = {to: '/tracker/$id', params: {id: String(id)}} as const
     await navigate(to)
-    if (router.state.location.pathname !== `/tracker/${n.ticket}`) return
+    if (router.state.location.pathname !== `/tracker/${id}`) return
     setOpen(false)
-    if (!n.read) read.mutate({from: n.id, upTo: n.id}) // 只有這一則：更早的還沒看過
+    if (!unread) return
+    // 內頁自己也會標；但人可能本來就在那張單上，畫面還是舊的，所以這裡標一次，並讓那張單重新讀。
+    readTicket.mutate({id, upTo})
+    void qc.invalidateQueries({queryKey: trackerKey(subject, 'ticket', id)})
   }
 
   const notices = list.data?.notices ?? []
@@ -92,19 +97,22 @@ function Notices({subject}: {subject: string}) {
             notices.length ? (
               <>
                 {notices.some((n) => !n.read) ? (
-                  <Button onClick={() => read.mutate({upTo: Math.max(...notices.map((n) => n.id))})} disabled={read.isPending}>
+                  <Button onClick={() => readAll.mutate(Math.max(...notices.map((n) => n.id)))} disabled={readAll.isPending}>
                     全部標成已讀
                   </Button>
                 ) : null}
                 <ul className={styles.list}>
-                  {notices.map((n) => (
-                    <li key={n.id}>
-                      <a href={`/tracker/${n.ticket}`} className={n.read ? styles.item : `${styles.item} ${styles.unread}`} onClick={(e) => void go(e, n)}>
+                  {groupNotices(notices).map((g) => (
+                    <li key={g.latest.ticket}>
+                      <a href={`/tracker/${g.latest.ticket}`} className={g.unread ? `${styles.item} ${styles.unread}` : styles.item} onClick={(e) => void go(e, g)}>
                         <span className={styles.title}>
-                          {n.read ? null : <span className={styles.dot}>未讀</span>} #{n.ticket} {n.title}
+                          {g.unread ? <span className={styles.dot}>未讀</span> : null} #{g.latest.ticket} {g.latest.title}
                         </span>
-                        <span className={styles.what}>{noticeText(n)}</span>
-                        <span className={styles.what}>{formatCapturedAt(n.event.at, 'Asia/Taipei')}</span>
+                        <span className={styles.what}>{noticeText(g.latest)}</span>
+                        <span className={styles.what}>
+                          {formatCapturedAt(g.latest.event.at, 'Asia/Taipei')}
+                          {groupSize(g) ? <b className={styles.size}>{groupSize(g)}</b> : null}
+                        </span>
                       </a>
                     </li>
                   ))}

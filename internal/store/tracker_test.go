@@ -195,8 +195,15 @@ func TestTrackerTimeoutsAndCancellation(t *testing.T) {
 	ctx := context.Background()
 	s, pool, k := newTracker(t, store.WithStatementTimeout(250*time.Millisecond))
 	calls := map[string]func(context.Context) error{
-		"Person": func(ctx context.Context) error { _, err := s.Person(ctx, "bob"); return err },
-		"People": func(ctx context.Context) error { _, err := s.People(ctx); return err },
+		"Person":    func(ctx context.Context) error { _, err := s.Person(ctx, "bob"); return err },
+		"People":    func(ctx context.Context) error { _, err := s.People(ctx); return err },
+		"Counts":    func(ctx context.Context) error { _, err := s.Counts(ctx, []tracker.Filter{{}}); return err },
+		"LastMoves": func(ctx context.Context) error { _, err := s.LastMoves(ctx, []int64{k.ID}); return err },
+		"UnreadTickets": func(ctx context.Context) error {
+			_, err := s.UnreadTickets(ctx, "bob", []int64{k.ID})
+			return err
+		},
+		"ReadTicket": func(ctx context.Context) error { return s.ReadTicket(ctx, "bob", k.ID, 5, t0) },
 		"SeePerson": func(ctx context.Context) error {
 			_, err := s.SeePerson(ctx, tracker.Person{Subject: "x", Role: tracker.QA})
 			return err
@@ -363,11 +370,11 @@ func TestTrackerListsUseIndexes(t *testing.T) {
 		`SET LOCAL statement_timeout = 0`,
 		`INSERT INTO tracker_people (subject, name, active, first_seen, last_seen)
 			SELECT 'p' || i, 'p' || i, i NOT IN (3, 4), now(), now() FROM generate_series(0, 39) i`,
-		`INSERT INTO tracker_tickets (kind, state, title, body, rank, milestone, reporter, assignee, reviewer, created, updated, closed)
+		`INSERT INTO tracker_tickets (kind, state, title, body, rank, milestone, reporter, assignee, reviewer, due, created, updated, closed)
 			SELECT kind, state, 'synthetic ticket ' || i, 'word' || i % 997 || ' ' || substr(noise, 1 + i * 37 % 60000, 1500),
 				CASE WHEN kind = 'bug' THEN (ARRAY['V','S','A','B','C'])[1 + i % 5] ELSE '' END, 'M' || i / 1000,
 				'p' || i * 7 % 40, CASE WHEN state <> 'triage' THEN 'p' || i * 11 % 40 END, CASE WHEN state IN ('verify', 'review', 'done') THEN 'p' || i * 13 % 40 END,
-				at, at, CASE WHEN state IN ('done') THEN at END
+				CASE WHEN i % 3 > 0 THEN date '2026-01-01' + i / 20 END, at, at, CASE WHEN state IN ('done') THEN at END
 			FROM (SELECT i, timestamptz '2024-01-01' + i * interval '1 hour' AS at, kind,
 					CASE WHEN i % 20 > 0 THEN 'done' WHEN kind = 'bug' THEN (ARRAY['triage','ready','fixing','verify'])[1 + i / 20 % 4]
 						ELSE (ARRAY['todo','doing','review'])[1 + i / 20 % 3] END AS state
@@ -375,8 +382,10 @@ func TestTrackerListsUseIndexes(t *testing.T) {
 				(SELECT string_agg(md5(j::text), ' ') AS noise FROM generate_series(1, 2000) j) z`,
 		`INSERT INTO tracker_events (ticket, at, actor, kind, note)
 			SELECT t.id, t.created, t.reporter, 'created', '' FROM tracker_tickets t ORDER BY t.id`,
+		`INSERT INTO tracker_events (ticket, at, actor, kind, note)
+			SELECT t.id, t.created, t.reporter, k, 'x' FROM tracker_tickets t, unnest(ARRAY['moved', 'moved', 'commented']) k ORDER BY t.id`,
 		`INSERT INTO tracker_notices (person, event, reason, read)
-			SELECT 'p' || id % 40, id, 'watch', CASE WHEN id < 19000 THEN now() END FROM tracker_events ORDER BY id`,
+			SELECT 'p' || id % 40, id, 'watch', CASE WHEN id < 19000 THEN now() END FROM tracker_events WHERE kind = 'created' ORDER BY id`,
 		`ANALYZE tracker_people, tracker_tickets, tracker_events, tracker_notices`,
 	} {
 		if _, err := seed.Exec(ctx, sql); err != nil {
@@ -401,6 +410,12 @@ func TestTrackerListsUseIndexes(t *testing.T) {
 		active, review = append(active, ref(k, "todo", "doing")...), append(review, ref(k, "review")...)
 	}
 	open = slices.Concat(triage, active, review)
+	names := func(refs []tracker.StateRef) (list []string) {
+		for _, r := range refs {
+			list = append(list, r.String())
+		}
+		return list
+	}
 	var vacant []tracker.SeatRef
 	for _, st := range active {
 		vacant = append(vacant, tracker.SeatRef{StateRef: st, Seat: tracker.SeatAssignee})
@@ -437,7 +452,7 @@ func TestTrackerListsUseIndexes(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		plan := strings.Join(lines, "\n")
-		if regexp.MustCompile(`Seq Scan on \S*tracker_tickets`).MatchString(plan) {
+		if regexp.MustCompile(`Seq Scan on \S*tracker_(tickets|events|notices)`).MatchString(plan) {
 			t.Errorf("%s reads the whole table:\n%s", name, plan)
 		}
 		for _, line := range lines {
@@ -467,10 +482,18 @@ func TestTrackerListsUseIndexes(t *testing.T) {
 		{"a common word, every state", tracker.Filter{Words: []string{"synthetic"}}},
 		{"a word in the text, open", tracker.Filter{Words: []string{"word60 "}, States: open}},
 		{rareWord, tracker.Filter{Words: []string{"WORD500 "}}},
+		{"late", tracker.Filter{States: open, Open: true, DueBefore: "2026-12-24"}},
+		{"by state, open", tracker.Filter{States: open, Order: &tracker.Order{By: tracker.SortState, Values: names(open)}}},
+		{"by assignee, open, a page in the middle", tracker.Filter{States: open, Order: &tracker.Order{By: tracker.SortAssignee, Values: []string{"p1", "p10", "p11", "p20"}},
+			After: &tracker.Cursor{Updated: at, ID: 8784, Value: "p11"}}},
+		{"by due date, open", tracker.Filter{States: open, Order: &tracker.Order{By: tracker.SortDue, Desc: true}}},
 		{"a number, open", tracker.Filter{Words: []string{"12345"}, Number: 12345, States: open}},
 	} {
 		c.f.Limit = 51
-		sql, args := store.ListSQL(c.f)
+		sql, args, err := store.ListSQL(c.f)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if c.name != rareWord {
 			check("List: "+c.name, sql, args)
 		}
@@ -491,9 +514,24 @@ func TestTrackerListsUseIndexes(t *testing.T) {
 		check("Inbox: "+c.name, sql, args)
 		timed("Inbox: "+c.name, func() (int, error) { list, err := s.Inbox(ctx, c.q); return len(list), err })
 	}
+	counted := []tracker.Filter{{States: open, Open: true}, {States: review}, {States: open, Open: true, DueBefore: "2026-12-24"}, {States: open, Open: true, Ranks: []string{"V", "S"}}}
+	sql, args := store.CountsSQL(counted)
+	check("Counts", sql, args)
+	timed("Counts", func() (int, error) {
+		n, err := s.Counts(ctx, counted)
+		return slices.Min(append(n, 1<<30)), err
+	})
+	var home []int64 // as many tickets as Home holds
+	for i := range int64(300) {
+		home = append(home, 20000-i*40)
+	}
+	check("LastMoves", store.LastMovesSQL, []any{home})
+	timed("LastMoves", func() (int, error) { list, err := s.LastMoves(ctx, home); return len(list), err })
+	check("UnreadTickets", store.UnreadTicketsSQL, []any{"p0", home})
+	timed("UnreadTickets", func() (int, error) { list, err := s.UnreadTickets(ctx, "p0", home); return len(list), err })
 	var prepared int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_prepared_statements
-		WHERE name <> '' AND statement LIKE 'SELECT id, rev,%FROM tracker_tickets WHERE%'`).Scan(&prepared); err != nil || prepared != 0 {
+		WHERE name <> '' AND (statement LIKE 'SELECT id, rev,%FROM tracker_tickets WHERE%' OR statement LIKE 'SELECT ARRAY%')`).Scan(&prepared); err != nil || prepared != 0 {
 		t.Errorf("%d list statements are prepared (%v): their plan may stop looking at the arguments", prepared, err)
 	}
 	timed("Load", func() (int, error) { rec, err := s.Load(ctx, 12345); return len(rec.Events), err })

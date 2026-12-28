@@ -10,6 +10,7 @@
 .unread { background: var(--color-tint); box-shadow: inset 3px 0 var(--color-primary); }
 .title { font-weight: 700; overflow-wrap: anywhere; }
 .dot { font-size: .8rem; color: var(--color-link); }
+.size { margin-left: var(--space-2); color: var(--color-text); }
 .what { font-size: .85rem; color: var(--color-muted); margin: 0; }
 /* 手機上按鈕不在最右邊，面板改成貼著畫面兩側，才不會超出去。 */
 @media (max-width: 520px) {

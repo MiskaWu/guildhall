@@ -82,7 +82,9 @@ describe('工單頁', () => {
 
   it('首頁只有一種類型時不用篩選；有兩種以上才出現，選了只留那一種', async () => {
     const api = apiFor(true)
-    const home = await api.tracker.home()
+    const all = await api.tracker.home()
+    const home = {...all, mine: all.mine.filter((t) => t.kind === 'task')}
+    api.tracker.home = async () => home
     renderAt('/tracker', api)
     await screen.findByRole('link', {name: /#102/})
     expect(screen.queryByRole('combobox', {name: '工單類型'})).toBeNull()

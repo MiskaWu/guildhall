@@ -222,6 +222,17 @@ test('carol 退回一次，bob 重修，再通過', async ({as}) => {
   await carol.getByRole('button', {name: '送出並退回負責人'}).click()
   await expect(turn(carol)).toContainText('現在輪到bob')
 
+  // 首頁的列上就看得到退回的原因；還沒打開過，所以是未讀，打開之後就不是了。
+  const mine = await work(bob, '輪到我處理')
+  await expect(mine.getByRole('listitem')).toContainText(['退回：第二關還是會黑。'])
+  await expect(mine.getByRole('listitem')).toContainText(['未讀'])
+  await expect(bob.getByRole('tab', {name: '輪到我處理'})).toContainText('未讀 1')
+  await mine.getByRole('link', {name: new RegExp(bug)}).click()
+  await expect(turn(bob)).toBeVisible()
+  await expect(bob.getByRole('button', {name: '通知', exact: true})).toBeVisible()
+  await work(bob, '輪到我處理')
+  await expect(bob.getByRole('tab', {name: '輪到我處理'})).toContainText('未讀 0')
+
   await open(bob)
   await expect(timeline(bob).first()).toContainText('第二關還是會黑。')
   await turn(bob).getByRole('button', {name: '送驗'}).click()
@@ -241,7 +252,7 @@ test('carol 退回一次，bob 重修，再通過', async ({as}) => {
   await expect(carol.getByRole('list', {name: '符合的工單'}).getByRole('link')).toContainText([bug])
 })
 
-test('alice 看到通知，點了到那張單，只有那一則變成已讀', async ({as}) => {
+test('alice 看到通知：同一張單合成一則，點了到那張單，那張單的都變成已讀', async ({as}) => {
   const alice = await as('alice')
   await alice.goto('/')
   const bell = alice.getByRole('button', {name: /^通知/})
@@ -250,11 +261,33 @@ test('alice 看到通知，點了到那張單，只有那一則變成已讀', as
   expect(unread).toBeGreaterThan(1)
   await bell.click()
   const panel = alice.getByRole('region', {name: '通知清單'})
+  await expect(panel.getByRole('link')).toHaveCount(1)
   await expect(panel.getByRole('link').first()).toContainText('通過')
+  await expect(panel.getByRole('link').first()).toContainText(/共 \d+ 則/)
   await panel.getByRole('link').first().click()
   await expect(alice).toHaveURL(new RegExp(`/tracker/${id}$`))
   await expect(turn(alice)).toContainText('這張單已經結束')
-  await expect(bell).toHaveAccessibleName(`通知，${unread - 1} 則未讀`)
+  await expect(bell).toHaveAccessibleName('通知')
+})
+
+test('清單的數字、篩選和排序是伺服器算的', async ({as}) => {
+  const alice = await as('alice')
+  const made: number[] = []
+  for (const fields of [{title: '期限早就過了', due: '2026-01-02'}, {title: '期限還很久', due: '2099-01-02'}, {title: '沒有期限'}]) {
+    made.push((await (await post(alice, '/tickets', {kind: 'improvement', fields})).json()).id)
+  }
+  await alice.goto('/tracker/list')
+  const rows = alice.getByRole('list', {name: '符合的工單'}).getByRole('listitem')
+  const card = (name: string) => alice.getByRole('region', {name: '全部工單的數字'}).getByRole('button', {name: new RegExp(`^${name}`)})
+  await expect(card('未完成')).toHaveAccessibleName('未完成 3')
+  await expect(card('逾期')).toHaveAccessibleName('逾期 1')
+  const numbers = made.map((n) => new RegExp(`#${n} `))
+  await alice.getByRole('button', {name: /^期限/}).click()
+  await expect(rows).toHaveText([numbers[0]!, numbers[1]!, numbers[2]!])
+  await alice.getByRole('button', {name: /^期限/}).click()
+  await expect(rows).toHaveText([numbers[1]!, numbers[0]!, numbers[2]!]) // 沒有期限的還是最後
+  await card('逾期').click()
+  await expect(rows).toHaveText([numbers[0]!])
 })
 
 test('兩個分頁同時改同一張單：後送的看到別人改了什麼，打的字還在', async ({as}) => {

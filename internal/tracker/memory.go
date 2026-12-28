@@ -173,7 +173,10 @@ func (f Filter) matches(t Ticket) bool {
 	if !is(string(f.Kind), string(t.Kind)) || !is(f.Rank, t.Rank) || !is(f.Assignee, t.Assignee) || !is(f.Reporter, t.Reporter) || !is(f.Milestone, t.Milestone) {
 		return false
 	}
-	if f.After != nil && cmp.Or(t.Updated.Compare(f.After.Updated), cmp.Compare(t.ID, f.After.ID)) >= 0 {
+	if f.Open && !t.Closed.IsZero() || f.DueBefore != "" && (t.Due == "" || t.Due >= f.DueBefore) || f.Ranks != nil && !slices.Contains(f.Ranks, t.Rank) {
+		return false
+	}
+	if f.After != nil && f.compare(cursorAt(t, f.Order), *f.After) <= 0 {
 		return false
 	}
 	if f.Number != 0 && f.Number == t.ID {
@@ -188,6 +191,15 @@ func (f Filter) matches(t Ticket) bool {
 	return f.States == nil || slices.Contains(f.States, StateRef{t.Kind, t.State})
 }
 
+// compare is the order of List.
+func (f Filter) compare(a, b Cursor) int {
+	first := 0
+	if f.Order != nil {
+		first = cmp.Compare(f.Order.place(a.ID, a.Value), f.Order.place(b.ID, b.Value))
+	}
+	return cmp.Or(first, b.Updated.Compare(a.Updated), cmp.Compare(b.ID, a.ID))
+}
+
 func (m *Memory) List(_ context.Context, f Filter) ([]Ticket, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -198,7 +210,7 @@ func (m *Memory) List(_ context.Context, f Filter) ([]Ticket, error) {
 		}
 	}
 	slices.SortFunc(out, func(a, b Ticket) int {
-		return cmp.Or(b.Updated.Compare(a.Updated), cmp.Compare(b.ID, a.ID))
+		return f.compare(cursorAt(a, f.Order), cursorAt(b, f.Order))
 	})
 	return out[:min(len(out), max(0, f.Limit))], nil
 }

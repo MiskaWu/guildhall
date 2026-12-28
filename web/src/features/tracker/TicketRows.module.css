@@ -17,8 +17,12 @@
 .late { color: var(--color-danger); font-weight: 600; }
 
 /* 清單：電腦上七欄。 */
-.columns { display: grid; grid-template-columns: 84px minmax(0, 1fr) 112px 104px 104px 72px 176px; gap: var(--space-3); align-items: center; padding: 11px var(--space-4) 11px var(--space-3); }
+.columns { display: grid; grid-template-columns: 84px minmax(0, 1fr) 112px 104px 104px 92px 176px; gap: var(--space-3); align-items: center; padding: 11px var(--space-4) 11px var(--space-3); }
 .head { padding: 13px var(--space-4) 11px; background: var(--header-bg); color: var(--header-text); border-bottom: 3px solid var(--header-mark); font-weight: 700; }
+.sort { justify-self: start; min-height: 32px; margin: -6px -6px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.sort > span { color: var(--header-muted); }
+.sort:hover, .sorted { background: var(--header-control); }
+.sorted > span { color: var(--header-mark); }
 .title { display: flex; gap: var(--space-2); align-items: flex-start; min-width: 0; }
 .title > :first-child { flex: none; }
 .title > .link { flex: 1; }
@@ -28,6 +32,9 @@
 .high { color: var(--color-danger); font-weight: 700; }
 .none { color: var(--color-muted); }
 
+@media (pointer: coarse) {
+  .sort { min-height: var(--control-height); }
+}
 /* 放不下七欄就變卡片，順序不變，欄名寫在值的前面。 */
 @media (max-width: 1000px) {
   .card { overflow: visible; background: none; border: 0; border-radius: 0; box-shadow: none; }

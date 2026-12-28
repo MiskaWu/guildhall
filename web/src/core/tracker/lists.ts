@@ -21,6 +21,9 @@ export const homeTabs = [
 /** 網址沒指定時先開哪個分頁：手上沒有事、但有單等我驗收，就直接開驗收。 */
 export const firstTab = (home: Record<HomeTab, readonly unknown[]>): HomeTab => (!home.mine.length && home.review.length ? 'review' : 'mine')
 
+/** 這個分頁有幾張單還有沒讀的通知。 */
+export const unreadCount = (rows: readonly Pick<S['HomeRow'], 'unread'>[]): number => rows.filter((t) => t.unread).length
+
 /** 這些單各種類型有幾張，照第一次出現的順序。 */
 export function kindCounts(rows: readonly Pick<Row, 'kind'>[]): {kind: Row['kind']; count: number}[] {
   const counts = new Map<Row['kind'], number>()

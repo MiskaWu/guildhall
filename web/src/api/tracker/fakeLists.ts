@@ -3,9 +3,10 @@ import {wait} from '../wait.ts'
 import {trackerError} from './errors.ts'
 import {people, states, who} from './fakeData.ts'
 import {tickets} from './fakeTicket.ts'
-import type {TrackerApi, TrackerFlowKind, TrackerNotice, TrackerRow, TrackerTicket} from './types.ts'
+import type {TrackerApi, TrackerFlowKind, TrackerHomeRow, TrackerNotice, TrackerRow, TrackerTicket} from './types.ts'
 
 const reviewing: TrackerRow = tickets[101]!
+const returned: TrackerRow = tickets[115]!
 const mine: TrackerRow = {
   id: 102,
   kind: 'task',
@@ -71,7 +72,15 @@ const older: TrackerRow = {...mine, id: 99, state: states.todo, title: '示範�
 /** 清單的固定回應，以查詢條件（加上翻頁游標）當鍵；沒列到的條件就是沒有結果。 */
 const listed: Record<string, {tickets: TrackerRow[]; next: string | null}> = {
   '': {tickets: [waiting, reviewing, mine], next: 'more'},
-  'after=more': {tickets: [older], next: null},
+  'after=more': {tickets: [returned, older], next: null},
+  'scope=open': {tickets: [waiting, reviewing, mine, returned, older], next: null},
+  'category=review': {tickets: [reviewing], next: null},
+  'scope=late': {tickets: [returned, older], next: null},
+  'scope=severe': {tickets: [returned], next: null},
+  'sort=due': {tickets: [older, returned, reviewing], next: 'later'},
+  'after=later&sort=due': {tickets: [waiting, mine], next: null},
+  'sort=-due': {tickets: [reviewing, returned, older, waiting, mine], next: null},
+  'scope=late&sort=due': {tickets: [older, returned], next: null},
   'kind=bug': {tickets: [waiting, reviewing], next: null},
   'q=設定': {tickets: [waiting], next: null},
   'kind=bug&q=設定': {tickets: [waiting], next: null},
@@ -84,16 +93,23 @@ const listKey = (query: object, after?: string) =>
     .join('&')
 
 const comment: TrackerNotice['event'] = {id: 3, at: '2026-12-23T01:30:00Z', actor: who('amy'), kind: 'commented', note: '這邊有新的重現方式。', action: '', from: '', to: '', changes: []}
+// 伺服器把說明收成一行、最長 200 字；這一則接近上限，看得出列上只露兩行。
+const longHandoff =
+  '第二次進場仍會發生： 1. 離開房間 2. 再加入同一個房間 預期第二次進場也看到正確的血量，實際上血量停在離開之前的數字，要等到下一次受傷才會更新；房主換過一次武器之後一定會發生，沒有換過武器時大約三次會有一次，兩個平台都一樣，附上的影片從第四十秒開始看得最清楚。'
+const eventOf = (id: number, event: number) => tickets[id]!.events.find((e) => e.id === event)!
 const initialNotices: TrackerNotice[] = [
+  {id: 9, reason: 'turn', read: false, ticket: 115, title: returned.title, event: eventOf(115, 5)},
   {id: 8, reason: 'comment', read: false, ticket: 102, title: mine.title, event: comment},
-  {id: 7, reason: 'turn', read: false, ticket: 101, title: reviewing.title, event: tickets[101]!.events.at(-1)!},
+  {id: 7, reason: 'turn', read: false, ticket: 101, title: reviewing.title, event: eventOf(101, 2)},
+  {id: 6, reason: 'turn', read: false, ticket: 115, title: returned.title, event: eventOf(115, 3)},
 ]
 
-export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow' | 'people' | 'setPerson' | 'home' | 'tickets' | 'create' | 'notices' | 'readNotices'> {
+export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow' | 'people' | 'setPerson' | 'home' | 'counts' | 'tickets' | 'create' | 'notices' | 'readNotices' | 'readTicket'> {
   // 只有「已讀」和「人員改了什麼」會記住，讓畫面接得起來。
   let notices = initialNotices
   let everyone = people
   const unread = () => notices.filter((n) => !n.read).length
+  const onHome = (row: TrackerRow, handoff = ''): TrackerHomeRow => ({...row, handoff, unread: notices.some((n) => n.ticket === row.id && !n.read)})
   return {
     async me(signal) {
       await wait(delayMs, signal)
@@ -118,7 +134,15 @@ export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow'
     },
     async home(signal) {
       await wait(delayMs, signal)
-      return {mine: [mine], review: [reviewing], waiting: [waiting]}
+      return {
+        mine: [onHome(returned, longHandoff), onHome(mine)],
+        review: [onHome(reviewing, '改成先存檔再離開。')],
+        waiting: [onHome(waiting)],
+      }
+    },
+    async counts(signal) {
+      await wait(delayMs, signal)
+      return {open: 5, review: 1, late: 2, severe: 1}
     },
     async tickets(query, after, signal) {
       await wait(delayMs, signal)
@@ -174,6 +198,10 @@ export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow'
     async readNotices({from = 0, upTo}, signal) {
       await wait(delayMs, signal)
       notices = notices.map((n) => (from <= n.id && n.id <= upTo ? {...n, read: true} : n))
+    },
+    async readTicket(id, upTo, signal) {
+      await wait(delayMs, signal)
+      notices = notices.map((n) => (n.ticket === id && n.event.id <= upTo ? {...n, read: true} : n))
     },
   }
 }

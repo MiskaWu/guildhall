@@ -47,7 +47,8 @@ func RunModel(t *testing.T, open Open, size Size) {
 		run  func(*testing.T, Open)
 	}{
 		{"opening", openings}, {"values", values}, {"not text", notText}, {"files", files}, {"people", people}, {"inactive", inactive},
-		{"nobody left", nobodyLeft}, {"handing on", handingOn}, {"lists", lists}, {"notices", notices}, {"at once", atOnce},
+		{"nobody left", nobodyLeft}, {"handing on", handingOn}, {"lists", lists}, {"notices", notices},
+		{"handoffs", handoffs}, {"reading tickets", readTickets}, {"late", lateness}, {"at once", atOnce},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, open) })
 	}
@@ -530,6 +531,7 @@ func (p *play) lookAs(subject string) {
 	flow, err := p.svc.Flow(ctx, v)
 	p.fine(err, subject, "Flow")
 	p.same("Flow of "+subject, p.now.flow(subject), flow)
+	p.counts(subject)
 	p.list(subject, tracker.Query{})
 }
 
@@ -557,7 +559,7 @@ func (p *play) list(subject string, q tracker.Query) int {
 		q.After = l.Next
 	}
 	q.After = ""
-	want := p.now.list(subject, q, &p.ids)
+	want := p.now.list(subject, p.day(), q, &p.ids)
 	p.same(fmt.Sprintf("Tickets %+v", q), want, got)
 	return len(want)
 }
@@ -1053,6 +1055,9 @@ func inactive(t *testing.T, open Open) {
 		"People":       func() error { _, err := p.svc.People(ctx, v); return err },
 		"SetPerson":    func() error { _, err := p.svc.SetPerson(ctx, v, tracker.PersonChange{Subject: "nobody"}); return err },
 		"Home":         func() error { _, err := p.svc.Home(ctx, v); return err },
+		"Counts":       func() error { _, err := p.svc.Counts(ctx, v); return err },
+		"ReadTicket":   func() error { return p.svc.ReadTicket(ctx, v, id, 1) },
+		"ReadTicket 0": func() error { return p.svc.ReadTicket(ctx, v, 0, 1) },
 		"Tickets":      func() error { _, err := p.svc.Tickets(ctx, v, tracker.Query{Kind: "x"}); return err },
 		"Ticket":       func() error { _, err := p.svc.Ticket(ctx, v, id); return err },
 		"Ticket 0":     func() error { _, err := p.svc.Ticket(ctx, v, 0); return err },
@@ -1178,7 +1183,7 @@ func lists(t *testing.T, open Open) {
 		}
 		k := at([]string{"bug", "bug", "bug", "task", "improvement"}, i)
 		if k != "bug" {
-			set[tracker.Assignee], set[tracker.Reviewer] = at([]string{"dev", "rep", ""}, i), "pm"
+			set[tracker.Assignee], set[tracker.Reviewer] = at([]string{"dev", "rep", ""}, i), at([]string{"pm", "", "qa1", "admin"}, i/2)
 		}
 		p.must(call{op: opCreate, by: by, kind: tracker.Kind(k), set: set})
 	}
@@ -1189,9 +1194,10 @@ func lists(t *testing.T, open Open) {
 		case k == tracker.Bug && i%4 == 0:
 			p.must(call{op: opAct, by: "qa1", ticket: n, action: "dismiss", note: "重複"})
 		case k == tracker.Bug:
-			p.must(call{op: opEdit, by: "qa1", ticket: n, set: map[tracker.Field]string{tracker.Rank: at([]string{"C", "V", "A", "S", "B"}, i), tracker.Assignee: "dev"}, note: "定級"})
+			p.must(call{op: opEdit, by: "qa1", ticket: n, set: map[tracker.Field]string{tracker.Rank: at([]string{"C", "V", "A", "S", "B"}, i/3), tracker.Assignee: "dev"}, note: "定級"})
 		default:
-			p.must(call{op: opAct, by: "producer", ticket: n, action: "submit", note: "好了", set: map[tracker.Field]string{tracker.Assignee: "dev", tracker.Acceptance: "正常"}})
+			p.must(call{op: opAct, by: "producer", ticket: n, action: "submit", note: "好了", set: map[tracker.Field]string{
+				tracker.Assignee: "dev", tracker.Reviewer: at([]string{"pm", "qa1"}, i), tracker.Acceptance: "正常"}})
 		}
 	}
 	p.look()
@@ -1210,7 +1216,23 @@ func lists(t *testing.T, open Open) {
 	if some < 400 {
 		t.Fatalf("the case is wrong: only %d tickets in all lists", some)
 	}
-	for _, q := range []tracker.Query{{Kind: "story"}, {Category: "open"}, {State: "nonsense"}, {Rank: "D"}, {After: "x"}, {After: "1.2.3"}, {After: "99999999999999999999.1"},
+	for _, c := range []struct {
+		q    tracker.Query
+		more int
+	}{
+		{tracker.Query{}, 2 * tracker.PageSize}, {tracker.Query{Kind: tracker.Bug}, tracker.PageSize}, {tracker.Query{Category: tracker.Closed}, 1},
+		{tracker.Query{Text: "login"}, tracker.PageSize}, {tracker.Query{Scope: tracker.ScopeOpen}, 2 * tracker.PageSize},
+		{tracker.Query{Scope: tracker.ScopeLate}, 10}, {tracker.Query{Scope: tracker.ScopeSevere}, 5}, {tracker.Query{Scope: tracker.ScopeLate, Category: tracker.Review}, 1},
+	} {
+		if n := p.sorted("member", c.q); n <= c.more {
+			t.Fatalf("the case is wrong: only %d tickets in %+v", n, c.q)
+		}
+	}
+	p.list("member", tracker.Query{Scope: tracker.ScopeOpen, Category: tracker.Closed})
+	for _, q := range []tracker.Query{{Scope: "closed"}, {Sort: "title"}, {Sort: "-due"}, {Desc: true}, {After: "1.2.bug"},
+		{Sort: tracker.SortNumber, After: "1.2.2"}, {Sort: tracker.SortDue, After: "1.2.soon"}, {Sort: tracker.SortDue, After: "1.2.2026-2-3"},
+		{Sort: tracker.SortDue, After: "1.2.0000-01-01"}, {Sort: tracker.SortKind, After: "1.2.\x00"}, {Sort: tracker.SortKind, After: "1.2.\xff"},
+		{Sort: tracker.SortKind, After: "1.2."}, {Kind: "story"}, {Category: "open"}, {State: "nonsense"}, {Rank: "D"}, {After: "x"}, {After: "1.2.3"}, {After: "99999999999999999999.1"},
 		{After: "9223372036854775807.1"}, {Text: "a\x00b"}, {Text: "\xff"}, {Assignee: "\x00"}, {Reporter: "\x00"}, {Milestone: "\xff"}} {
 		_, err := p.svc.Tickets(t.Context(), p.visitor("member"), q)
 		if invalid := (*tracker.InvalidError)(nil); !errors.As(err, &invalid) || len(invalid.Fields) > 0 {
@@ -1379,7 +1401,11 @@ func walk(t *testing.T, open Open, seed uint64) {
 			}
 		default:
 			if p.now.active(c.by) {
-				p.markRead(c.by, r.IntN(50), r.IntN(2) == 0)
+				if t != nil && r.IntN(2) == 0 {
+					p.readTicket(c.by, n, r.IntN(len(t.events)))
+				} else {
+					p.markRead(c.by, r.IntN(50), r.IntN(2) == 0)
+				}
 			}
 			p.names[c.by] = one([]string{c.by + "-account", c.by + "-renamed"})
 			p.look()
@@ -1392,4 +1418,6 @@ func walk(t *testing.T, open Open, seed uint64) {
 		}
 	}
 	p.openAll()
+	p.sorted(subjects[0], tracker.Query{})
+	p.sorted(subjects[0], tracker.Query{Scope: tracker.ScopeLate})
 }

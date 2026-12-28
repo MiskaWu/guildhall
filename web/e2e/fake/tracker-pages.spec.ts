@@ -10,6 +10,7 @@ test('首頁：每列說得出是什麼、要做什麼、什麼時候到期；�
   const row = (id: number) => page.getByRole('tabpanel').getByRole('listitem').filter({has: page.getByRole('link', {name: new RegExp(`#${id} `)})})
   await expect(tab('輪到我處理')).toHaveAttribute('aria-selected', 'true')
   await expect(row(102)).toContainText('處理完成後可送驗')
+  await expect(row(102)).not.toContainText('退回：') // 沒被退回、也不是等驗收，就沒有說明
   await expect(row(102)).toContainText('依排程處理')
   // 方向鍵換分頁，焦點跟著走。
   await tab('輪到我處理').focus()
@@ -85,7 +86,7 @@ test('清單：條件寫在網址上、重新整理還在、可以載入更多',
   const rows = page.getByRole('list', {name: '符合的工單'}).getByRole('listitem')
   await expect(rows).toHaveCount(3)
   await page.getByRole('button', {name: '載入更多'}).click()
-  await expect(rows).toHaveCount(4)
+  await expect(rows).toHaveCount(5)
   await expect(page.getByRole('button', {name: '載入更多'})).toHaveCount(0)
 
   await page.getByRole('combobox', {name: '類型'}).click()
@@ -137,18 +138,103 @@ test('清單：次要的條件收在「更多條件」，用了幾個寫在按�
   await expect(page.getByRole('group', {name: '正在用的條件'})).toContainText('版本：v1.2')
 })
 
-test('通知：未讀數、點了到那張單，只有那一則變成已讀', async ({page}) => {
+test('首頁：退回與交付的說明直接寫在列上；沒看過的單有未讀，打開之後只有那一張變成已讀', async ({page}) => {
   await page.goto('/tracker')
-  await page.getByRole('button', {name: '通知，2 則未讀'}).click()
+  const tab = (name: string) => page.getByRole('tab', {name})
+  const row = (id: number) => page.getByRole('tabpanel').getByRole('listitem').filter({has: page.getByRole('link', {name: new RegExp(`#${id} `)})})
+  await expect(tab('輪到我處理')).toContainText('未讀 2')
+  await expect(tab('等我驗收')).toContainText('未讀 1')
+  await expect(tab('等別人')).toContainText('未讀 0')
+  await expect(row(115)).toContainText('退回：第二次進場仍會發生')
+  await expect(row(115)).toContainText('● 未讀')
+  // 說明再長也只露兩行。
+  const lines = await row(115).getByText('第二次進場仍會發生').evaluate((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))
+  expect(Math.round(lines)).toBe(2)
+  await row(115).getByRole('link').click()
+  await expect(page.getByRole('heading', {level: 1})).toContainText('多人連線')
+  await expect(page.getByRole('button', {name: '通知，2 則未讀'})).toBeVisible() // 這張單的兩則一起
+  await page.goBack()
+  await expect(tab('輪到我處理')).toContainText('未讀 1')
+  await expect(row(115)).not.toContainText('未讀')
+  await expect(row(102)).toContainText('未讀')
+  await tab('等我驗收').click()
+  await expect(row(101)).toContainText('交付：改成先存檔再離開。')
+  await expect(row(101)).toContainText('未讀')
+})
+
+test('清單：上方的數字就是篩選，再點一次取消，條件的標籤跟著變', async ({page}) => {
+  await page.goto('/tracker/list')
+  const numbers = page.getByRole('region', {name: '全部工單的數字'})
+  const card = (name: string) => numbers.getByRole('button', {name: new RegExp(`^${name}`)})
+  const rows = page.getByRole('list', {name: '符合的工單'}).getByRole('listitem')
+  const chips = page.getByRole('group', {name: '正在用的條件'})
+  for (const [name, n] of [['未完成', 5], ['待驗收', 1], ['逾期', 2], ['V／S 未結案', 1]] as const) {
+    await expect(card(name)).toHaveAccessibleName(`${name} ${n}`)
+    await card(name).click()
+    await expect(card(name)).toHaveAttribute('aria-pressed', 'true')
+    await expect(numbers.locator('[aria-pressed=true]')).toHaveCount(1)
+    await expect(rows).toHaveCount(n) // 數字就是點進去的張數
+  }
+  await expect(page).toHaveURL(/\?scope=severe$/)
+  await card('逾期').click()
+  await expect(chips.getByRole('button')).toHaveText([/只看逾期/, '清除條件'])
+  await page.reload()
+  await expect(card('逾期')).toHaveAttribute('aria-pressed', 'true')
+  await page.goBack()
+  await expect(card('V／S 未結案')).toHaveAttribute('aria-pressed', 'true')
+  await card('V／S 未結案').click()
+  await expect(page).toHaveURL(/\/tracker\/list$/)
+  await expect(numbers.locator('[aria-pressed=true]')).toHaveCount(0)
+  await card('逾期').click()
+  await chips.getByRole('button', {name: /^只看逾期/}).click()
+  await expect(page).toHaveURL(/\/tracker\/list$/)
+})
+
+test('清單：按欄位標題排序，寫在網址上，下一頁接著同一個順序；焦點留在標題上', async ({page}) => {
+  await page.goto('/tracker/list')
+  const rows = page.getByRole('list', {name: '符合的工單'}).getByRole('listitem')
+  const due = page.getByRole('group', {name: '排序'}).getByRole('button', {name: /^期限/})
+  await expect(page.getByRole('combobox', {name: '排序'})).toBeHidden() // 有欄位標題時不用選單
+  await due.focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\?sort=due$/)
+  await expect(rows).toHaveCount(3)
+  await expect(rows.first()).toContainText('#99')
+  await expect(due).toHaveAccessibleName('期限，目前近到遠，再按一下改成遠到近')
+  await expect(due).toBeFocused()
+  await page.getByRole('button', {name: '載入更多'}).click()
+  await expect(rows.last()).toContainText('#102')
+  await expect(rows).toHaveCount(5)
+  await due.click()
+  await expect(rows.first()).toContainText('#101')
+  await expect(page).toHaveURL(/\?sort=-due$/)
+  await page.goBack()
+  await expect(rows.first()).toContainText('#99')
+  await page.reload()
+  await expect(rows.first()).toContainText('#99')
+  // 清除條件不動排序。
+  await page.getByRole('button', {name: /^逾期/}).click()
+  await expect(page).toHaveURL(/scope=late/)
+  await expect(rows).toHaveCount(2)
+  await page.getByRole('button', {name: '清除條件'}).click()
+  await expect(page).toHaveURL(/\?sort=due$/)
+  await due.click()
+  await due.click()
+  await expect(page).toHaveURL(/\/tracker\/list$/)
+})
+
+test('通知：同一張單合成一則，點了到那張單，只有那一張的變成已讀', async ({page}) => {
+  await page.goto('/tracker')
+  await page.getByRole('button', {name: '通知，4 則未讀'}).click()
   const panel = page.getByRole('region', {name: '通知清單'})
-  await expect(panel.getByRole('link')).toHaveCount(2)
-  // 點比較新的那一則；比它舊的還沒看過，不能跟著變成已讀。
-  await panel.getByRole('link', {name: /#102/}).click()
-  await expect(page).toHaveURL(/\/tracker\/102$/)
+  await expect(panel.getByRole('link')).toHaveText([/未讀 #115.*共 2 則/, /未讀 #102/, /未讀 #101/])
+  await panel.getByRole('link', {name: /#115/}).click()
+  await expect(page).toHaveURL(/\/tracker\/115$/)
   await expect(panel).toHaveCount(0)
-  await page.getByRole('button', {name: '通知，1 則未讀'}).click()
+  await page.getByRole('button', {name: '通知，2 則未讀'}).click()
+  await expect(panel.getByRole('link', {name: /未讀 #102/})).toBeVisible()
   await expect(panel.getByRole('link', {name: /未讀 #101/})).toBeVisible()
-  await expect(panel.getByRole('link', {name: /未讀 #102/})).toHaveCount(0)
+  await expect(panel.getByRole('link', {name: /未讀 #115/})).toHaveCount(0)
   await panel.getByRole('button', {name: '全部標成已讀'}).click()
   await expect(page.getByRole('button', {name: '通知', exact: true})).toBeVisible()
   await page.keyboard.press('Escape')
@@ -194,6 +280,7 @@ test.describe('手機寬度', () => {
     ['首頁：等我驗收', '/tracker?tab=review', '示範工單：按下返回鍵後畫面全黑'],
     ['清單', '/tracker/list', '示範工單：整理測試清單'],
     ['清單：有條件', '/tracker/list?kind=bug&rank=S&milestone=v1.2', '清除條件'],
+    ['清單：只看逾期、有排序', '/tracker/list?scope=late&sort=due', '示範工單：更新安裝說明'],
     ['開單', '/tracker/new?kind=bug', '重現步驟'],
     ['人員', '/tracker/people', '帳號 ben'],
   ] as const) {
@@ -203,6 +290,18 @@ test.describe('手機寬度', () => {
       await fits(page)
     })
   }
+
+  test('清單：沒有欄位標題，用選單排序', async ({page}) => {
+    await page.goto('/tracker/list')
+    await expect(page.getByRole('group', {name: '排序'})).toBeHidden()
+    await page.getByRole('combobox', {name: '排序'}).tap()
+    await page.getByRole('option', {name: '期限：遠到近'}).tap()
+    await expect(page).toHaveURL(/\?sort=-due$/)
+    await expect(page.getByRole('list', {name: '符合的工單'}).getByRole('listitem').first()).toContainText('#101')
+    await page.getByRole('combobox', {name: '排序'}).tap()
+    await page.getByRole('option', {name: '最近更新的在前'}).tap()
+    await expect(page).toHaveURL(/\/tracker\/list$/)
+  })
 
   test('通知面板整個在畫面內', async ({page}) => {
     await page.goto('/tracker')

@@ -73,6 +73,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tracker/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many tickets there are in each scope and in category review, of all tickets */
+        get: operations["trackerCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tracker/tickets": {
         parameters: {
             query?: never;
@@ -80,7 +97,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List and search tickets, latest change first, 50 a page */
+        /** List and search tickets, latest change first unless sort says otherwise, 50 a page */
         get: operations["trackerTickets"];
         put?: never;
         /** Open a ticket; I become its reporter */
@@ -169,6 +186,25 @@ export interface paths {
          *     reason forbidden, as for removing one.
          */
         post: operations["trackerAddFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tracker/tickets/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["TicketID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark my notices of this ticket read, up to and including those of one of its events */
+        post: operations["trackerReadTicket"];
         delete?: never;
         options?: never;
         head?: never;
@@ -293,6 +329,19 @@ export interface components {
         Role: "member" | "qa" | "pm" | "producer" | "admin";
         /** @enum {string} */
         Rank: "V" | "S" | "A" | "B" | "C";
+        /**
+         * @description Only tickets that are not closed: open is all of them, late those due before today in Asia/Taipei, severe those of rank V or S
+         * @enum {string}
+         */
+        Scope: "open" | "late" | "severe";
+        /**
+         * @description What the list goes by, the other way round with a minus: kind, state,
+         *     assignee and reviewer in the order of the flow and of the names,
+         *     priority from high to low, due from the earliest. Tickets without a
+         *     value come last both ways; the same value goes by latest change.
+         * @enum {string}
+         */
+        Sort: "kind" | "-kind" | "number" | "-number" | "state" | "-state" | "assignee" | "-assignee" | "reviewer" | "-reviewer" | "priority" | "-priority" | "due" | "-due";
         /** @enum {string} */
         Field: "title" | "body" | "steps" | "actual" | "expected" | "acceptance" | "rank" | "priority" | "project" | "milestone" | "foundVersion" | "fixedVersion" | "due" | "assignee" | "reviewer";
         /**
@@ -415,6 +464,12 @@ export interface components {
             reviewer: components["schemas"]["Who"] | null;
             /** Format: date-time */
             updated: string;
+        };
+        HomeRow: components["schemas"]["TicketRow"] & {
+            /** @description In a state of category review or returned: the note of the action that brought it there, on one line, cut short; otherwise empty */
+            handoff: string;
+            /** @description I have a notice of this ticket that I have not read */
+            unread: boolean;
         };
         Ticket: components["schemas"]["TicketRow"] & {
             rev: number;
@@ -664,11 +719,37 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @description My turn to act */
-                        mine: components["schemas"]["TicketRow"][];
+                        mine: components["schemas"]["HomeRow"][];
                         /** @description Waiting for my review */
-                        review: components["schemas"]["TicketRow"][];
+                        review: components["schemas"]["HomeRow"][];
                         /** @description I take part, but it is somebody else's turn */
-                        waiting: components["schemas"]["TicketRow"][];
+                        waiting: components["schemas"]["HomeRow"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description As many as the list finds with only that scope, or category review */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        open: number;
+                        review: number;
+                        late: number;
+                        severe: number;
                     };
                 };
             };
@@ -688,7 +769,9 @@ export interface operations {
                 assignee?: string;
                 reporter?: string;
                 milestone?: string;
-                /** @description next of the previous page */
+                scope?: components["schemas"]["Scope"];
+                sort?: components["schemas"]["Sort"];
+                /** @description next of the previous page, which had the same sort */
                 after?: string;
             };
             header?: never;
@@ -888,6 +971,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["File"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerReadTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["TicketID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description ID of the latest event I have seen; notices of later ones stay unread */
+                    upTo: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Marked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

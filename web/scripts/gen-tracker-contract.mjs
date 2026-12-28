@@ -24,6 +24,8 @@ const out = {
   categories: list('Category'),
   roles: list('Role'),
   ranks: list('Rank'),
+  scopes: list('Scope'),
+  sorts: list('Sort'),
   priorities: need(fields.priority?.enum, 'priority 的 enum').filter((v) => v !== ''),
   fields: list('Field'),
   // 只有自由填寫的欄位有上限；等級、優先順序、期限與人員是用選的。

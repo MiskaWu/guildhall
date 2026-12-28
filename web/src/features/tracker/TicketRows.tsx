@@ -4,8 +4,12 @@ import type {ReactNode} from 'react'
 import type {TrackerRow} from '../../api/index.ts'
 import {priorityLabels} from '../../core/tracker/labels.ts'
 import {isLate} from '../../core/tracker/lists.ts'
+import type {ListQuery} from '../../core/tracker/listQuery.ts'
+import {directionOf, nextSort, sortColumns, sortHint} from '../../core/tracker/listTools.ts'
 import {KindTag, PersonName, RankBadge, ReasonTags, StateBadge} from './parts.tsx'
 import styles from './TicketRows.module.css'
+
+type Sort = NonNullable<ListQuery['sort']>
 
 /** 一列的外框：色條平常看得出是哪一種單，過期的單換成紅色並加粗。過期另外有標籤寫出來，不只靠顏色。 */
 export function rowFrame(t: TrackerRow, now: Date, columns: string | undefined) {
@@ -32,19 +36,29 @@ function Cell({name, children}: {name: string; children: ReactNode}) {
   )
 }
 
-export function TicketRows({rows, label}: {rows: readonly TrackerRow[]; label: string}) {
+const arrows = {up: '↑', down: '↓', none: '↕'}
+
+/** 欄位標題就是排序的按鈕。欄名在每一列自己有寫，這一排對輔助工具來說是「排序」。 */
+function SortHead({sort, onSort}: {sort: Sort | undefined; onSort: (sort: Sort | '') => void}) {
+  return (
+    <div className={`${styles.columns} ${styles.head}`} role="group" aria-label="排序">
+      {sortColumns.map((c) => {
+        const now = directionOf(sort, c.key)
+        return (
+          <button key={c.key} type="button" className={now ? `${styles.sort} ${styles.sorted}` : styles.sort} aria-label={sortHint(c, sort)} title={sortHint(c, sort)} onClick={() => onSort(nextSort(sort, c.key))}>
+            {c.title} <span aria-hidden="true">{arrows[now ?? 'none']}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+export function TicketRows({rows, label, sort, onSort}: {rows: readonly TrackerRow[]; label: string; sort: Sort | undefined; onSort: (sort: Sort | '') => void}) {
   const now = new Date()
   return (
     <div className={styles.card}>
-      <div className={`${styles.columns} ${styles.head}`} aria-hidden="true">
-        <span>類型</span>
-        <span>工單</span>
-        <span>狀態</span>
-        <span>負責人</span>
-        <span>驗收人</span>
-        <span>優先順序</span>
-        <span>期限</span>
-      </div>
+      <SortHead sort={sort} onSort={onSort} />
       <ul className={styles.rows} aria-label={label}>
         {rows.map((t) => (
           <li key={t.id} {...rowFrame(t, now, styles.columns)}>

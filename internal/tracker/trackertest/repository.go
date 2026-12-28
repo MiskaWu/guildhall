@@ -51,6 +51,9 @@ func RunRepository(t *testing.T, open func(t *testing.T) tracker.Repository) {
 		{"inbox matches the reference", (*repoSuite).inboxReference},
 		{"states in use", (*repoSuite).statesInUse},
 		{"notices", (*repoSuite).notices},
+		{"counts", (*repoSuite).counts},
+		{"last moves", (*repoSuite).lastMoves},
+		{"reading a ticket", (*repoSuite).readTicket},
 		{"no shared memory", (*repoSuite).noSharedMemory},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -860,9 +863,12 @@ func (s *repoSuite) random(r *rand.Rand, n int) (list []tracker.Ticket, body map
 		t := tracker.Ticket{Kind: st.Kind, State: st.State, Values: tracker.Values{
 			Title: repoPick(r, "Red", "red Blue", "green"), Body: repoPick(r, "", "blue", "RED green"),
 			Steps: "s", Actual: "a", Expected: "e", Acceptance: "c",
-			Rank: repoPick(r, "", "V", "A"), Milestone: repoPick(r, "", "M1", "m1", "M1 "), Due: repoPick(r, "", "2027-01-02"),
+			Rank: repoPick(r, "", "V", "A"), Milestone: repoPick(r, "", "M1", "m1", "M1 "), Due: repoPick(r, "", "2026-12-31", "2027-01-02"), Priority: repoPick(r, "", "high", "low"),
 			Assignee: repoPick(r, "", "alice", "bob", "carol"), Reviewer: repoPick(r, "", "bob", "dave")},
 			Reporter: repoPick(r, "alice", "bob", "dave"), Created: repoT0, Updated: repoAt(r.Intn(8))}
+		if st.State == "done" {
+			t.Closed = t.Updated
+		}
 		t.ID, t.Rev = s.open(t), 1
 		body[t.ID] = t.Body
 		t.Body, t.Steps, t.Actual, t.Expected, t.Acceptance = "", "", "", "", ""
@@ -876,40 +882,55 @@ func repoListOrder(a, b tracker.Ticket) int {
 	return cmp.Or(b.Updated.Compare(a.Updated), cmp.Compare(b.ID, a.ID))
 }
 
-// listReference compares List with the sentences of tracker.Filter written
-// out in Go, for many filters, page by page.
+// randomFilter is a filter that finds some of the tickets random stores.
+func randomFilter(r *rand.Rand, number int64) (f tracker.Filter) {
+	if r.Intn(3) == 0 {
+		f.Words = repoSome(r, []string{"red", "BLUE", "gree"})
+	}
+	if r.Intn(2) == 0 {
+		f.States = repoSome(r, repoStates)
+	}
+	if r.Intn(4) == 0 {
+		f.Number = number
+	}
+	if r.Intn(4) == 0 {
+		f.Kind = repoPick(r, tracker.Kinds()...)
+	}
+	if r.Intn(4) == 0 {
+		f.Rank = repoPick(r, "V", "A", "C")
+	}
+	if r.Intn(4) == 0 {
+		f.Assignee = repoPick(r, "alice", "bob", "dave")
+	}
+	if r.Intn(4) == 0 {
+		f.Reporter = repoPick(r, "alice", "bob")
+	}
+	if r.Intn(4) == 0 {
+		f.Milestone = repoPick(r, "M1", "m1")
+	}
+	f.Open = r.Intn(4) == 0
+	if r.Intn(4) == 0 {
+		f.DueBefore = repoPick(r, "2026-12-31", "2027-01-01", "2027-01-03")
+	}
+	if r.Intn(4) == 0 {
+		f.Ranks = repoSome(r, []string{"V", "S", "A"})
+	}
+	return f
+}
+
+// listReference compares List with the sentences of tracker.Filter and
+// tracker.Order written out in Go, for many of them, page by page.
 func (s *repoSuite) listReference() {
 	r := rand.New(rand.NewSource(1))
 	all, body := s.random(r, 80)
 	nonempty := 0
-	for range 400 {
-		var f tracker.Filter
-		if r.Intn(3) == 0 {
-			f.Words = repoSome(r, []string{"red", "BLUE", "gree"})
-		}
-		if r.Intn(2) == 0 {
-			f.States = repoSome(r, repoStates)
-		}
-		if r.Intn(4) == 0 {
-			f.Number = repoPick(r, all...).ID
-		}
-		if r.Intn(4) == 0 {
-			f.Kind = repoPick(r, tracker.Kinds()...)
-		}
-		if r.Intn(4) == 0 {
-			f.Rank = repoPick(r, "V", "A", "C")
-		}
-		if r.Intn(4) == 0 {
-			f.Assignee = repoPick(r, "alice", "bob", "dave")
-		}
-		if r.Intn(4) == 0 {
-			f.Reporter = repoPick(r, "alice", "bob")
-		}
-		if r.Intn(4) == 0 {
-			f.Milestone = repoPick(r, "M1", "m1")
+	for range 800 {
+		f := randomFilter(r, repoPick(r, all...).ID)
+		if r.Intn(3) > 0 {
+			f.Order = randomOrder(r)
 		}
 		want := []tracker.Ticket{}
-		for _, t := range all {
+		for _, t := range inOrder(all, f.Order) {
 			found := true
 			for _, w := range f.Words {
 				w = strings.ToLower(w)
@@ -923,7 +944,8 @@ func (s *repoSuite) listReference() {
 			}
 			if found && (f.Kind == "" || f.Kind == t.Kind) && (f.Rank == "" || f.Rank == t.Rank) &&
 				(f.Assignee == "" || f.Assignee == t.Assignee) && (f.Reporter == "" || f.Reporter == t.Reporter) &&
-				(f.Milestone == "" || f.Milestone == t.Milestone) {
+				(f.Milestone == "" || f.Milestone == t.Milestone) && (!f.Open || t.Closed.IsZero()) &&
+				(f.DueBefore == "" || t.Due != "" && t.Due < f.DueBefore) && (f.Ranks == nil || slices.Contains(f.Ranks, t.Rank)) {
 				want = append(want, t)
 			}
 		}
@@ -943,13 +965,16 @@ func (s *repoSuite) listReference() {
 			}
 			last := page[len(page)-1]
 			f.After = &tracker.Cursor{Updated: last.Updated, ID: last.ID}
+			if f.Order != nil {
+				f.After.Value = orderValue(last, f.Order.By)
+			}
 		}
 		if !reflect.DeepEqual(got, want) {
 			s.Fatalf("List %+v in pages of %d:\n got %v\nwant %v", f, f.Limit, got, want)
 		}
 	}
 	if nonempty < 100 {
-		s.Errorf("only %d of 400 filters found anything", nonempty)
+		s.Errorf("only %d of 800 filters found anything", nonempty)
 	}
 	s.equal("List with limit 0", len(s.list(tracker.Filter{})), 0)
 }

@@ -2,7 +2,6 @@ package tracker
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -154,14 +153,7 @@ func (s *service) People(ctx context.Context, v Visitor) ([]Person, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Person, 0, len(sc.people))
-	for _, p := range sc.people {
-		out = append(out, p)
-	}
-	slices.SortFunc(out, func(a, b Person) int {
-		return cmp.Or(cmp.Compare(a.Name(), b.Name()), cmp.Compare(a.Subject, b.Subject))
-	})
-	return out, nil
+	return sc.byName(), nil
 }
 
 func (s *service) SetPerson(ctx context.Context, v Visitor, c PersonChange) (Person, error) {
@@ -210,16 +202,16 @@ func (s *service) Home(ctx context.Context, v Visitor) (Home, error) {
 		return Home{}, err
 	}
 	slices.SortFunc(list, urgency)
-	var h Home
+	var mine, review, waiting []Row
 	for _, r := range sc.rows(list) {
-		to := &h.Waiting
+		to := &waiting
 		switch {
 		case r.Turn == nil: // it was closed since
 			continue
 		case r.Turn.Mine && r.Turn.Seat == SeatReviewer:
-			to = &h.Review
+			to = &review
 		case r.Turn.Mine:
-			to = &h.Mine
+			to = &mine
 		case !r.Ticket.takesPart(v.Subject):
 			continue
 		}
@@ -227,7 +219,12 @@ func (s *service) Home(ctx context.Context, v Visitor) (Home, error) {
 			*to = append(*to, r)
 		}
 	}
-	return h, nil
+	rows, err := s.homeRows(ctx, sc, slices.Concat(mine, review, waiting))
+	if err != nil {
+		return Home{}, err
+	}
+	m, r := len(mine), len(mine)+len(review)
+	return Home{Mine: rows[:m:m], Review: rows[m:r:r], Waiting: rows[r:]}, nil
 }
 
 func (s *service) Tickets(ctx context.Context, v Visitor, q Query) (TicketPage, error) {
@@ -235,7 +232,7 @@ func (s *service) Tickets(ctx context.Context, v Visitor, q Query) (TicketPage, 
 	if err != nil {
 		return TicketPage{}, err
 	}
-	f, ok := s.filter(q)
+	f, ok := s.filter(sc, q)
 	if !ok {
 		return TicketPage{}, &InvalidError{}
 	}
@@ -246,15 +243,14 @@ func (s *service) Tickets(ctx context.Context, v Visitor, q Query) (TicketPage, 
 	var page TicketPage
 	if len(list) > PageSize {
 		list = list[:PageSize]
-		last := list[PageSize-1]
-		page.Next = Cursor{last.Updated, last.ID}.String()
+		page.Next = cursorAt(list[PageSize-1], f.Order).String()
 	}
 	page.Tickets = sc.rows(list)
 	return page, nil
 }
 
 // filter translates q; false if some part of it cannot be.
-func (s *service) filter(q Query) (Filter, bool) {
+func (s *service) filter(sc *scene, q Query) (Filter, bool) {
 	f := Filter{Words: strings.Fields(q.Text), Kind: q.Kind, States: []StateRef{}, Rank: q.Rank,
 		Assignee: q.Assignee, Reporter: q.Reporter, Milestone: q.Milestone, Limit: PageSize + 1}
 	for _, text := range []string{q.Text, q.Assignee, q.Reporter, q.Milestone} {
@@ -282,25 +278,22 @@ func (s *service) filter(q Query) (Filter, bool) {
 	if q.State != "" && !known {
 		return f, false
 	}
+	if !sc.narrow(&f, q.Scope) {
+		return f, false
+	}
+	order, ok := sc.order(q)
+	if !ok {
+		return f, false
+	}
+	f.Order = order
 	if q.After != "" {
-		after, ok := parseCursor(q.After)
+		after, ok := parseCursor(q.After, order)
 		if !ok {
 			return f, false
 		}
 		f.After = &after
 	}
 	return f, true
-}
-
-func (c Cursor) String() string { return fmt.Sprintf("%d.%d", c.Updated.UnixMicro(), c.ID) }
-
-func parseCursor(s string) (Cursor, bool) {
-	at, id, _ := strings.Cut(s, ".")
-	micro, err := strconv.ParseInt(at, 10, 64)
-	n, err2 := strconv.ParseInt(id, 10, 64)
-	c := Cursor{time.UnixMicro(micro).UTC(), n}
-	// One this program gave out reads back the same, and is a time the database knows.
-	return c, err == nil && err2 == nil && micro >= 0 && c.Updated.Year() < 10000 && n > 0 && c.String() == s
 }
 
 func (s *service) Ticket(ctx context.Context, v Visitor, id int64) (Detail, error) {

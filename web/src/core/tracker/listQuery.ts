@@ -19,6 +19,8 @@ export function parseListQuery(raw: Record<string, unknown>): ListQuery {
     assignee: text(raw.assignee, 200),
     reporter: text(raw.reporter, 200),
     milestone: text(raw.milestone, trackerContract.maxLength.milestone),
+    scope: oneOf(trackerContract.scopes, raw.scope),
+    sort: oneOf(trackerContract.sorts, raw.sort),
   }
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined))
 }

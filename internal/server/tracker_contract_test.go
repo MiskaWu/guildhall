@@ -43,7 +43,7 @@ func TestTrackerContractConformance(t *testing.T) {
 			t.Errorf("%s %s：%d %s", r.method, r.path, resp.StatusCode, body)
 		}
 	}
-	for _, path := range []string{"/api/tracker/tickets/8", "/api/tracker/tickets?q=x&kind=task&category=todo&state=s&rank=V&assignee=a&reporter=r&milestone=m&after=c"} {
+	for _, path := range []string{"/api/tracker/tickets/8", "/api/tracker/tickets?q=x&kind=task&category=todo&state=s&rank=V&assignee=a&reporter=r&milestone=m&scope=severe&sort=-priority&after=c"} {
 		f.get(t, client, "GET", path)
 	}
 	f.withHeader(t, client, "GET", "/api/tracker/files/"+fakeFileID+"/raw", map[string]string{"Range": "bytes=1-2"}) // 206

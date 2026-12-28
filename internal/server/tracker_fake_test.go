@@ -154,7 +154,15 @@ func (f *fakeTracker) SetPerson(_ context.Context, v tracker.Visitor, c tracker.
 }
 
 func (f *fakeTracker) Home(_ context.Context, v tracker.Visitor) (tracker.Home, error) {
-	return tracker.Home{Mine: []tracker.Row{fakeRow()}, Review: []tracker.Row{fakeBareRow()}}, f.called("Home", v)
+	return tracker.Home{Mine: []tracker.HomeRow{{Row: fakeRow(), Handoff: "還會發生", Unread: true}}, Review: []tracker.HomeRow{{Row: fakeBareRow()}}}, f.called("Home", v)
+}
+
+func (f *fakeTracker) Counts(_ context.Context, v tracker.Visitor) (tracker.Counts, error) {
+	return tracker.Counts{Open: 31, Review: 12, Late: 3, Severe: 4}, f.called("Counts", v)
+}
+
+func (f *fakeTracker) ReadTicket(_ context.Context, v tracker.Visitor, id, upTo int64) error {
+	return f.called("ReadTicket", v, id, upTo)
 }
 
 func (f *fakeTracker) Tickets(_ context.Context, v tracker.Visitor, q tracker.Query) (tracker.TicketPage, error) {

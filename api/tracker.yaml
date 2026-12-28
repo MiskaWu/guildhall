@@ -105,14 +105,32 @@ paths:
                 type: object
                 required: [mine, review, waiting]
                 properties:
-                  mine: { type: array, items: { $ref: "#/components/schemas/TicketRow" }, description: "My turn to act" }
-                  review: { type: array, items: { $ref: "#/components/schemas/TicketRow" }, description: "Waiting for my review" }
-                  waiting: { type: array, items: { $ref: "#/components/schemas/TicketRow" }, description: "I take part, but it is somebody else's turn" }
+                  mine: { type: array, items: { $ref: "#/components/schemas/HomeRow" }, description: "My turn to act" }
+                  review: { type: array, items: { $ref: "#/components/schemas/HomeRow" }, description: "Waiting for my review" }
+                  waiting: { type: array, items: { $ref: "#/components/schemas/HomeRow" }, description: "I take part, but it is somebody else's turn" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/tracker/counts:
+    get:
+      operationId: trackerCounts
+      summary: How many tickets there are in each scope and in category review, of all tickets
+      responses:
+        "200":
+          description: As many as the list finds with only that scope, or category review
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [open, review, late, severe]
+                properties:
+                  open: { type: integer }
+                  review: { type: integer }
+                  late: { type: integer }
+                  severe: { type: integer }
         default: { $ref: "#/components/responses/Problem" }
   /api/tracker/tickets:
     get:
       operationId: trackerTickets
-      summary: List and search tickets, latest change first, 50 a page
+      summary: List and search tickets, latest change first unless sort says otherwise, 50 a page
       parameters:
         - { name: q, in: query, schema: { type: string, maxLength: 200 }, description: "Words in the title or body, or a number" }
         - { name: kind, in: query, schema: { $ref: "#/components/schemas/Kind" } }
@@ -122,7 +140,9 @@ paths:
         - { name: assignee, in: query, schema: { type: string, maxLength: 200 } }
         - { name: reporter, in: query, schema: { type: string, maxLength: 200 } }
         - { name: milestone, in: query, schema: { type: string, maxLength: 100 } }
-        - { name: after, in: query, schema: { type: string, maxLength: 200 }, description: "next of the previous page" }
+        - { name: scope, in: query, schema: { $ref: "#/components/schemas/Scope" } }
+        - { name: sort, in: query, schema: { $ref: "#/components/schemas/Sort" } }
+        - { name: after, in: query, schema: { type: string, maxLength: 300 }, description: "next of the previous page, which had the same sort" }
       responses:
         "200":
           description: One page
@@ -269,6 +289,25 @@ paths:
           description: The file
           content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
         default: { $ref: "#/components/responses/Problem" }
+  /api/tracker/tickets/{id}/read:
+    parameters:
+      - $ref: "#/components/parameters/TicketID"
+    post:
+      operationId: trackerReadTicket
+      summary: Mark my notices of this ticket read, up to and including those of one of its events
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [upTo]
+              properties:
+                upTo: { type: integer, minimum: 1, description: "ID of the latest event I have seen; notices of later ones stay unread" }
+      responses:
+        "204": { description: Marked }
+        default: { $ref: "#/components/responses/Problem" }
   /api/tracker/files/{file}:
     parameters:
       - $ref: "#/components/parameters/FileID"
@@ -392,6 +431,18 @@ components:
     Category: { type: string, enum: [todo, doing, review, returned, closed] }
     Role: { type: string, enum: [member, qa, pm, producer, admin] }
     Rank: { type: string, enum: [V, S, A, B, C] }
+    Scope:
+      type: string
+      description: "Only tickets that are not closed: open is all of them, late those due before today in Asia/Taipei, severe those of rank V or S"
+      enum: [open, late, severe]
+    Sort:
+      type: string
+      description: |
+        What the list goes by, the other way round with a minus: kind, state,
+        assignee and reviewer in the order of the flow and of the names,
+        priority from high to low, due from the earliest. Tickets without a
+        value come last both ways; the same value goes by latest change.
+      enum: [kind, -kind, number, -number, state, -state, assignee, -assignee, reviewer, -reviewer, priority, -priority, due, -due]
     Field:
       type: string
       enum: [title, body, steps, actual, expected, acceptance, rank, priority, project, milestone, foundVersion, fixedVersion, due, assignee, reviewer]
@@ -511,6 +562,14 @@ components:
         assignee: { anyOf: [{ $ref: "#/components/schemas/Who" }, { type: "null" }] }
         reviewer: { anyOf: [{ $ref: "#/components/schemas/Who" }, { type: "null" }] }
         updated: { type: string, format: date-time }
+    HomeRow:
+      allOf:
+        - $ref: "#/components/schemas/TicketRow"
+        - type: object
+          required: [handoff, unread]
+          properties:
+            handoff: { type: string, maxLength: 200, description: "In a state of category review or returned: the note of the action that brought it there, on one line, cut short; otherwise empty" }
+            unread: { type: boolean, description: I have a notice of this ticket that I have not read }
     Ticket:
       allOf:
         - $ref: "#/components/schemas/TicketRow"

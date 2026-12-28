@@ -1,9 +1,9 @@
 import {useQuery} from '@tanstack/react-query'
 import {getRouteApi, Link} from '@tanstack/react-router'
 import {useRef, useState, type KeyboardEvent} from 'react'
-import type {TrackerHome, TrackerRow} from '../../api/index.ts'
+import type {TrackerHome, TrackerHomeRow} from '../../api/index.ts'
 import type {HomeTab} from '../../core/tracker/listQuery.ts'
-import {firstTab, homeTabs, kindCounts} from '../../core/tracker/lists.ts'
+import {firstTab, homeTabs, kindCounts, unreadCount} from '../../core/tracker/lists.ts'
 import {SelectField} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {useSession} from '../session.tsx'
@@ -62,7 +62,8 @@ function Work({home}: {home: TrackerHome}) {
             {title}{' '}
             <span className={styles.count}>
               共 <b>{home[key].length}</b> 筆
-            </span>
+            </span>{' '}
+            <UnreadCount n={unreadCount(home[key])} />
           </button>
         ))}
       </div>
@@ -73,13 +74,19 @@ function Work({home}: {home: TrackerHome}) {
   )
 }
 
-function Panel({rows, label}: {rows: readonly TrackerRow[]; label: string}) {
+const UnreadCount = ({n}: {n: number}) => (
+  <span className={n ? `${styles.unreadCount} ${styles.some}` : styles.unreadCount}>
+    未讀 <b>{n}</b>
+  </span>
+)
+
+function Panel({rows, label}: {rows: readonly TrackerHomeRow[]; label: string}) {
   const flow = useTrackerFlow().data
   const [picked, setPicked] = useState('')
   if (!rows.length) return <p className={styles.empty}>現在沒有事。</p>
   const counts = kindCounts(rows)
   const kind = counts.some((c) => c.kind === picked) ? picked : '' // 選的那一種可能剛好做完了
-  const nameOf = (k: TrackerRow['kind']) => flow?.find((f) => f.kind === k)?.name
+  const nameOf = (k: TrackerHomeRow['kind']) => flow?.find((f) => f.kind === k)?.name
   return (
     <>
       {flow && counts.length > 1 ? (

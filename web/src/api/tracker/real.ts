@@ -17,6 +17,7 @@ export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
     people: async (signal) => (await call(() => http.GET('/api/tracker/people', {signal}))).people,
     setPerson: (body, signal) => request(() => http.PUT('/api/tracker/people', {body, signal}), personError),
     home: (signal) => call(() => http.GET('/api/tracker/home', {signal})),
+    counts: (signal) => call(() => http.GET('/api/tracker/counts', {signal})),
     tickets: (query, after, signal) => call(() => http.GET('/api/tracker/tickets', {params: {query: {...query, ...(after ? {after} : {})}}, signal})),
     create: (body, signal) => call(() => http.POST('/api/tracker/tickets', {body, signal})),
     ticket: (id, signal) => call(() => http.GET('/api/tracker/tickets/{id}', {params: ticket(id), signal})),
@@ -48,6 +49,9 @@ export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
     qualityOverview: (signal) => call(() => http.GET('/api/tracker/overview/quality', {signal})),
     readNotices: async (ids, signal) => {
       await call(() => http.POST('/api/tracker/notices/read', {body: ids, signal}))
+    },
+    readTicket: async (id, upTo, signal) => {
+      await call(() => http.POST('/api/tracker/tickets/{id}/read', {params: ticket(id), body: {upTo}, signal}))
     },
   }
 }

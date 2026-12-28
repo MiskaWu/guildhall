@@ -161,6 +161,28 @@ import (
 //     Due is a date; people read it, and every time, in Asia/Taipei. Updated
 //     is the time of the ticket's latest event of any kind.
 //
+// Home and the list, continued
+//
+//  30. On Home a ticket in a state of category review or returned comes with
+//     its handoff: the note of the move that brought it there, on one line and
+//     cut to MaxHandoff. It says what was delivered or what did not pass.
+//  31. A ticket is unread to me while I have an unread notice of it. Opening
+//     its page reads the notices of that ticket up to the latest event the
+//     page showed; those of other tickets, and of what happened since, stay
+//     unread.
+//  32. A scope narrows the list to open tickets: all of them, those whose due
+//     date is before today in Asia/Taipei (late), or those of rank V or S
+//     (severe). It holds for a ticket found by its number, too. Counts says
+//     how many tickets there are in each scope and in category review, of all
+//     tickets, whatever else the list is narrowed to.
+//  33. The list can be ordered by one of Sorts, up or down: kind, in the order
+//     of Kinds; number; state, by category as in Categories, then kind, then
+//     its place in the flow; assignee and reviewer, by name as in People;
+//     priority, the most urgent first; due date. Tickets without a value come
+//     last both ways, and those with the same one keep the usual order: the
+//     latest Updated first, then the higher number. The order is that of the
+//     whole list, not of one page.
+//
 // Team overview (the interfaces are in overview.go)
 //
 //  50. Whoever may use the module sees the overview, deactivated people
@@ -331,6 +353,7 @@ const (
 	MaxHome        = 100     // tickets in one list of Home
 	PageSize       = 50      // tickets in one TicketPage
 	MaxNotices     = 50      // notices NoticeList holds
+	MaxHandoff     = 200     // characters of a HomeRow's Handoff
 )
 
 // FileTypes lists the accepted types of a file.
@@ -627,8 +650,48 @@ type KindInfo struct {
 	CreateNeeds   []Need  // what I have to; the title always, which is not a Need
 }
 
+// HomeRow is a ticket on Home.
+type HomeRow struct {
+	Row
+	Handoff string // rule 30; empty when there is none
+	Unread  bool   // rule 31
+}
+
 // Home is rule 21. A list holds the first MaxHome.
-type Home struct{ Mine, Review, Waiting []Row }
+type Home struct{ Mine, Review, Waiting []HomeRow }
+
+// Scope is a choice of open tickets (rule 32).
+type Scope string
+
+const (
+	ScopeOpen   Scope = "open"
+	ScopeLate   Scope = "late"
+	ScopeSevere Scope = "severe"
+)
+
+// Scopes lists every scope.
+func Scopes() []Scope { return []Scope{ScopeOpen, ScopeLate, ScopeSevere} }
+
+// Counts is how many tickets there are in each scope and in category review.
+type Counts struct{ Open, Review, Late, Severe int }
+
+// Sort is what a list is ordered by (rule 33).
+type Sort string
+
+const (
+	SortKind     Sort = "kind"
+	SortNumber   Sort = "number"
+	SortState    Sort = "state"
+	SortAssignee Sort = "assignee"
+	SortReviewer Sort = "reviewer"
+	SortPriority Sort = "priority"
+	SortDue      Sort = "due"
+)
+
+// Sorts lists every sort, in the order of the list's columns.
+func Sorts() []Sort {
+	return []Sort{SortKind, SortNumber, SortState, SortAssignee, SortReviewer, SortPriority, SortDue}
+}
 
 // Query selects tickets. Empty fields do not filter, except that without a
 // Category and a State closed tickets are left out.
@@ -644,11 +707,13 @@ type Query struct {
 	Assignee  string // subject
 	Reporter  string // subject
 	Milestone string // the same, exactly
-	After     string // Next of the previous page
+	Scope     Scope
+	Sort      Sort   // empty: latest Updated first, then the higher number
+	Desc      bool   // the other way round; only with a Sort
+	After     string // Next of the previous page, which had the same Sort and Desc
 }
 
-// TicketPage is the next PageSize tickets, latest Updated first, then the
-// higher number.
+// TicketPage is the next PageSize tickets in the order the Query asks for.
 type TicketPage struct {
 	Tickets []Row
 	Next    string // empty on the last page
@@ -692,6 +757,7 @@ type Service interface {
 	Home(ctx context.Context, v Visitor) (Home, error)
 	// Tickets: ErrInvalid for a filter or cursor that cannot be.
 	Tickets(ctx context.Context, v Visitor, q Query) (TicketPage, error)
+	Counts(ctx context.Context, v Visitor) (Counts, error)
 	// Ticket: ErrNotFound.
 	Ticket(ctx context.Context, v Visitor, id int64) (Detail, error)
 	// Create opens a ticket whose reporter is v. key names the request (rule
@@ -718,6 +784,9 @@ type Service interface {
 	// ReadNotices marks v's notices with an ID of from up to and including upTo
 	// as read: a single one when the two are equal, all up to upTo when from is 0.
 	ReadNotices(ctx context.Context, v Visitor, from, upTo int64) error
+	// ReadTicket marks v's notices of a ticket's events with an ID up to and
+	// including upTo as read (rule 31). ErrNotFound.
+	ReadTicket(ctx context.Context, v Visitor, id, upTo int64) error
 }
 
 // StateRef names a state of the flow: keys are unique only within a kind.
@@ -752,14 +821,32 @@ type Filter struct {
 	Kind                                Kind
 	States                              []StateRef // nil is every state, empty is none
 	Rank, Assignee, Reporter, Milestone string
-	After                               *Cursor // only what comes after it in the order of List
+	Open                                bool     // only those that are not closed
+	DueBefore                           string   // YYYY-MM-DD: only those with an earlier due date
+	Ranks                               []string // only those with one of these ranks; nil is any
+	Order                               *Order   // nil is latest Updated first, then the higher ID
+	After                               *Cursor  // only what comes after it in the order of List
 	Limit                               int
 }
+
+// Order is what List goes by before the latest Updated and the higher ID.
+type Order struct {
+	By Sort
+	// Values are those of By in the order wanted; a ticket with another one, or
+	// with none, comes after all of these. A state is written as StateRef.String.
+	// Not for number and due date, which have an order of their own.
+	Values []string
+	Desc   bool // only for number and due date; a ticket without a due date comes last all the same
+}
+
+// String is kind/state.
+func (r StateRef) String() string { return string(r.Kind) + "/" + r.State }
 
 // Cursor is the place of a ticket in the order of Repository.List.
 type Cursor struct {
 	Updated time.Time
 	ID      int64
+	Value   string // the ticket's value of Order.By, empty without an Order and by number
 }
 
 // Inbox selects tickets for Repository.Inbox; it is enough that one holds.
@@ -822,11 +909,17 @@ type Repository interface {
 	Ticket(ctx context.Context, id int64) (Ticket, error)
 	// Load: ErrNotFound.
 	Load(ctx context.Context, id int64) (Record, error)
-	// List returns the first f.Limit matching tickets, latest Updated first,
-	// then the higher ID, without long texts.
+	// List returns the first f.Limit matching tickets in f.Order, then latest
+	// Updated first, then the higher ID, without long texts.
 	List(ctx context.Context, f Filter) ([]Ticket, error)
+	// Counts returns how many tickets match each filter, all counted at one
+	// moment. Order, After and Limit do not matter.
+	Counts(ctx context.Context, filters []Filter) ([]int, error)
 	// Inbox returns every matching ticket once, in any order, without long texts.
 	Inbox(ctx context.Context, q Inbox) ([]Ticket, error)
+	// LastMoves returns the latest event of kind Moved of each of tickets that
+	// has one, in any order.
+	LastMoves(ctx context.Context, tickets []int64) ([]Event, error)
 
 	// Create stores a new ticket with Rev 1, its first event and the notices
 	// of it, and returns it as Load would. IDs and Event.Ticket are assigned
@@ -865,4 +958,10 @@ type Repository interface {
 	// ReadNotices marks person's unread notices with an ID of from up to and
 	// including upTo as read at at.
 	ReadNotices(ctx context.Context, person string, from, upTo int64, at time.Time) error
+	// UnreadTickets returns those of tickets person has an unread notice of,
+	// each once, in any order.
+	UnreadTickets(ctx context.Context, person string, tickets []int64) ([]int64, error)
+	// ReadTicket marks person's unread notices of the events of ticket with an
+	// ID up to and including upTo as read at at.
+	ReadTicket(ctx context.Context, person string, ticket, upTo int64, at time.Time) error
 }

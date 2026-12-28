@@ -165,7 +165,7 @@ func opens(k tracker.Kind, by tracker.Role) (string, []tracker.Need) {
 const (
 	seen    tracker.EventKind = "seen"    // subject made a request as account
 	settled tracker.EventKind = "settled" // subject was given a role, name and active flag
-	read    tracker.EventKind = "read"    // subject read the notices of facts from from up to upTo
+	read    tracker.EventKind = "read"    // subject read the notices of facts from from up to upTo, of ticket if given
 )
 
 // fact is one thing that happened.
@@ -243,7 +243,7 @@ func (w *world) happen(f fact) int {
 		return i
 	case read:
 		for j := range w.notices[f.subject] {
-			if n := &w.notices[f.subject][j]; n.fact >= f.from && n.fact <= f.upTo {
+			if n := &w.notices[f.subject][j]; n.fact >= f.from && n.fact <= f.upTo && (f.ticket == 0 || f.ticket == n.ticket) {
 				n.read = true
 			}
 		}
@@ -807,9 +807,9 @@ func (w *world) detail(subject string, t *history, ids *ids) tracker.Detail {
 	return d
 }
 
-// home is rule 21.
+// home is rules 21, 30 and 31.
 func (w *world) home(subject string, ids *ids) tracker.Home {
-	urgency := func(r tracker.Row) string {
+	urgency := func(r tracker.HomeRow) string {
 		due := r.Ticket.Due
 		if due == "" {
 			due = "9999-99-99"
@@ -822,7 +822,7 @@ func (w *world) home(subject string, ids *ids) tracker.Home {
 		if stageOf(t.Kind, t.State).category == tracker.Closed {
 			continue
 		}
-		r := shortened(w.row(subject, t, ids))
+		r := tracker.HomeRow{Row: shortened(w.row(subject, t, ids)), Handoff: handoff(t), Unread: w.unread(subject, t)}
 		switch {
 		case r.Turn.Mine && r.Turn.Seat == tracker.SeatReviewer:
 			h.Review = append(h.Review, r)
@@ -832,19 +832,19 @@ func (w *world) home(subject string, ids *ids) tracker.Home {
 			h.Waiting = append(h.Waiting, r)
 		}
 	}
-	for _, list := range []*[]tracker.Row{&h.Mine, &h.Review, &h.Waiting} {
-		slices.SortFunc(*list, func(a, b tracker.Row) int { return strings.Compare(urgency(a), urgency(b)) })
+	for _, list := range []*[]tracker.HomeRow{&h.Mine, &h.Review, &h.Waiting} {
+		slices.SortFunc(*list, func(a, b tracker.HomeRow) int { return strings.Compare(urgency(a), urgency(b)) })
 		*list = (*list)[:min(len(*list), 100)]
 	}
 	return h
 }
 
-// list is every ticket q selects, all pages together. q has no After.
-func (w *world) list(subject string, q tracker.Query, ids *ids) (out []tracker.Row) {
+// list is every ticket q selects on day, all pages together. q has no After.
+func (w *world) list(subject, day string, q tracker.Query, ids *ids) (out []tracker.Row) {
 	for _, t := range w.tickets {
 		s, id := stageOf(t.Kind, t.State), ids.ticket[t.n-1]
 		is := func(want, have string) bool { return want == "" || want == have }
-		if !is(string(q.Kind), string(t.Kind)) || !is(q.Rank, t.Rank) || !is(q.Assignee, t.Assignee) || !is(q.Reporter, t.Reporter) || !is(q.Milestone, t.Milestone) {
+		if !is(string(q.Kind), string(t.Kind)) || !is(q.Rank, t.Rank) || !is(q.Assignee, t.Assignee) || !is(q.Reporter, t.Reporter) || !is(q.Milestone, t.Milestone) || !inScope(t, q.Scope, day) {
 			continue
 		}
 		inState := is(string(q.Category), string(s.category)) && is(q.State, s.key) && (q.Category != "" || q.State != "" || s.category != tracker.Closed)
@@ -857,7 +857,7 @@ func (w *world) list(subject string, q tracker.Query, ids *ids) (out []tracker.R
 		}
 	}
 	slices.SortFunc(out, func(a, b tracker.Row) int {
-		return cmp.Or(b.Ticket.Updated.Compare(a.Ticket.Updated), cmp.Compare(b.Ticket.ID, a.Ticket.ID))
+		return w.compare(q, a.Ticket, b.Ticket)
 	})
 	return out
 }

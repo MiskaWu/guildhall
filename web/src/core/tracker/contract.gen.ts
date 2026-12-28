@@ -26,6 +26,27 @@ export const trackerContract = {
     "B",
     "C"
   ],
+  "scopes": [
+    "open",
+    "late",
+    "severe"
+  ],
+  "sorts": [
+    "kind",
+    "-kind",
+    "number",
+    "-number",
+    "state",
+    "-state",
+    "assignee",
+    "-assignee",
+    "reviewer",
+    "-reviewer",
+    "priority",
+    "-priority",
+    "due",
+    "-due"
+  ],
   "priorities": [
     "high",
     "normal",

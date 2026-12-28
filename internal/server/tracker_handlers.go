@@ -193,10 +193,10 @@ func (s *Server) trackerHome(w http.ResponseWriter, r *http.Request, v tracker.V
 		return err
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Mine    []ticketRowJSON `json:"mine"`
-		Review  []ticketRowJSON `json:"review"`
-		Waiting []ticketRowJSON `json:"waiting"`
-	}{each(home.Mine, toTicketRow), each(home.Review, toTicketRow), each(home.Waiting, toTicketRow)})
+		Mine    []homeRowJSON `json:"mine"`
+		Review  []homeRowJSON `json:"review"`
+		Waiting []homeRowJSON `json:"waiting"`
+	}{each(home.Mine, toHomeRow), each(home.Review, toHomeRow), each(home.Waiting, toHomeRow)})
 	return nil
 }
 
@@ -205,13 +205,14 @@ func (s *Server) trackerTickets(w http.ResponseWriter, r *http.Request, v tracke
 	q := tracker.Query{
 		Text: p.Get("q"), Kind: tracker.Kind(p.Get("kind")), Category: tracker.Category(p.Get("category")),
 		State: p.Get("state"), Rank: p.Get("rank"), Assignee: p.Get("assignee"), Reporter: p.Get("reporter"),
-		Milestone: p.Get("milestone"), After: p.Get("after"),
+		Milestone: p.Get("milestone"), Scope: tracker.Scope(p.Get("scope")), After: p.Get("after"),
 	}
+	q.Sort, q.Desc = sortOf(p.Get("sort"))
 	// 契約的 maxLength。有哪些值可以選由 Service 判斷。
 	for _, limit := range []struct {
 		value string
 		max   int
-	}{{q.Text, 200}, {q.State, 40}, {q.Assignee, 200}, {q.Reporter, 200}, {q.Milestone, 100}, {q.After, 200}} {
+	}{{q.Text, 200}, {q.State, 40}, {q.Assignee, 200}, {q.Reporter, 200}, {q.Milestone, 100}, {q.After, 300}} {
 		if utf8.RuneCountInString(limit.value) > limit.max {
 			return badRequest()
 		}

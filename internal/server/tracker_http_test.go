@@ -51,6 +51,8 @@ func trackerRequests(t *testing.T) map[string]trackerRequest {
 			`{"rev":3,"fields":{"title":"t"},"note":"why"}`},
 		"POST /api/tracker/tickets/{id}/actions/{action}": {"POST", "/api/tracker/tickets/7/actions/submit", js, `{"rev":3}`},
 		"POST /api/tracker/tickets/{id}/comments":         {"POST", "/api/tracker/tickets/7/comments", js, `{"text":"hi"}`},
+		"GET /api/tracker/counts":                         {"GET", "/api/tracker/counts", "", ""},
+		"POST /api/tracker/tickets/{id}/read":             {"POST", "/api/tracker/tickets/7/read", js, `{"upTo":11}`},
 		"POST /api/tracker/tickets/{id}/files":            {"POST", "/api/tracker/tickets/7/files", uploadType, upload},
 		"DELETE /api/tracker/files/{file}":                {"DELETE", "/api/tracker/files/" + fakeFileID, "", ""},
 		"GET /api/tracker/files/{file}/raw":               {"GET", "/api/tracker/files/" + fakeFileID + "/raw", "", ""},
@@ -225,9 +227,15 @@ func TestTrackerArguments(t *testing.T) {
 			trackerCall{"SetPerson", []any{m, tracker.PersonChange{Rev: 5, Subject: "u-bob", Role: tracker.QA, DisplayName: "小波"}}}},
 		{"首頁", member, trackerRequest{"GET", "/api/tracker/home", "", ""}, 200, trackerCall{"Home", []any{m}}},
 		{"沒有篩選", member, trackerRequest{"GET", "/api/tracker/tickets", "", ""}, 200, trackerCall{"Tickets", []any{m, tracker.Query{}}}},
-		{"全部篩選", member, trackerRequest{"GET", "/api/tracker/tickets?q=%E5%8D%A1+%237&kind=bug&category=doing&state=fixing&rank=S&assignee=a1&reporter=r1&milestone=m1&after=c1", "", ""}, 200,
+		{"全部篩選", member, trackerRequest{"GET", "/api/tracker/tickets?q=%E5%8D%A1+%237&kind=bug&category=doing&state=fixing&rank=S&assignee=a1&reporter=r1&milestone=m1&scope=late&sort=due&after=c1", "", ""}, 200,
 			trackerCall{"Tickets", []any{m, tracker.Query{Text: "卡 #7", Kind: tracker.Bug, Category: tracker.Doing, State: "fixing",
-				Rank: "S", Assignee: "a1", Reporter: "r1", Milestone: "m1", After: "c1"}}}},
+				Rank: "S", Assignee: "a1", Reporter: "r1", Milestone: "m1", Scope: tracker.ScopeLate, Sort: tracker.SortDue, After: "c1"}}}},
+		{"反過來排", member, trackerRequest{"GET", "/api/tracker/tickets?sort=-number", "", ""}, 200,
+			trackerCall{"Tickets", []any{m, tracker.Query{Sort: tracker.SortNumber, Desc: true}}}},
+		{"只有減號由 Service 拒絕", member, trackerRequest{"GET", "/api/tracker/tickets?sort=-", "", ""}, 200,
+			trackerCall{"Tickets", []any{m, tracker.Query{Desc: true}}}},
+		{"四個數字", member, trackerRequest{"GET", "/api/tracker/counts", "", ""}, 200, trackerCall{"Counts", []any{m}}},
+		{"讀過一張單", member, trackerRequest{"POST", "/api/tracker/tickets/7/read", js, `{"upTo":11}`}, 204, trackerCall{"ReadTicket", []any{m, int64(7), int64(11)}}},
 		{"看一張", member, trackerRequest{"GET", "/api/tracker/tickets/7", "", ""}, 200, trackerCall{"Ticket", []any{m, int64(7)}}},
 		{"開單", member, trackerRequest{"POST", "/api/tracker/tickets", js, `{"kind":"improvement","fields":{"title":"t","body":"b\n2","due":null,"assignee":null,"reviewer":"u-c","priority":""}}`}, 201,
 			trackerCall{"Create", []any{m, tracker.Improvement, tracker.Changes{"title": "t", "body": "b\n2", "due": "", "assignee": "", "reviewer": "u-c", "priority": ""}, ""}}},
@@ -288,7 +296,8 @@ func TestTrackerResponses(t *testing.T) {
 		"GET /api/tracker/flow":                           `{"kinds":[{"kind":"bug","name":"Bug","reviewerRoles":["qa"],"createFields":["title","steps"],"createNeeds":["rank"],"states":[` + doing + `,` + done + `]},{"kind":"task","name":"工作任務","reviewerRoles":[],"createFields":[],"createNeeds":[],"states":[]}]}`,
 		"GET /api/tracker/people":                         `{"people":[` + person + `,{"rev":1,"subject":"u-dan","name":"dan","account":"dan","role":"member","active":false,"lastSeen":` + at + `}]}`,
 		"PUT /api/tracker/people":                         person,
-		"GET /api/tracker/home":                           `{"mine":[` + row + `],"review":[` + bareRow + `],"waiting":[]}`,
+		"GET /api/tracker/home":                           `{"mine":[{` + rowFields + `,"handoff":"還會發生","unread":true}],"review":[` + strings.TrimSuffix(bareRow, "}") + `,"handoff":"","unread":false}],"waiting":[]}`,
+		"GET /api/tracker/counts":                         `{"open":31,"review":12,"late":3,"severe":4}`,
 		"GET /api/tracker/tickets":                        `{"tickets":[` + row + `,` + bareRow + `],"next":"游標"}`,
 		"POST /api/tracker/tickets":                       ticket,
 		"GET /api/tracker/tickets/{id}":                   ticket,
@@ -335,6 +344,7 @@ func TestTrackerRefusesBadBodies(t *testing.T) {
 		act      = "POST /api/tracker/tickets/{id}/actions/{action}"
 		comments = "POST /api/tracker/tickets/{id}/comments"
 		read     = "POST /api/tracker/notices/read"
+		opened   = "POST /api/tracker/tickets/{id}/read"
 	)
 	requests := trackerRequests(t)
 	person := `{"rev":5,"subject":"u","role":"qa","displayName":"","active":true`
@@ -368,6 +378,7 @@ func TestTrackerRefusesBadBodies(t *testing.T) {
 		{comments, `{}`, nil}, {comments, `{"text":null}`, nil}, {comments, `{"text":["a"]}`, nil}, {comments, `{"text":"a","actor":"u-x"}`, nil},
 		{read, `{}`, nil}, {read, `{"upTo":0}`, nil}, {read, `{"upTo":"9"}`, nil}, {read, `{"upTo":1,"all":true}`, nil},
 		{read, `{"from":0,"upTo":1}`, nil}, {read, `{"from":null,"upTo":1}`, nil}, {read, `{"from":1}`, nil},
+		{opened, `{}`, nil}, {opened, `{"upTo":0}`, nil}, {opened, `{"upTo":null}`, nil}, {opened, `{"upTo":"9"}`, nil}, {opened, `{"from":1,"upTo":1}`, nil},
 	} {
 		r := requests[tc.route]
 		r.body = tc.body
@@ -381,7 +392,7 @@ func TestTrackerRefusesBadBodies(t *testing.T) {
 		}
 	}
 	// 太大的本文。
-	for _, route := range []string{people, create, edit, act, comments, read} {
+	for _, route := range []string{people, create, edit, act, comments, read, opened} {
 		r := requests[route]
 		r.body = `{"x":"` + strings.Repeat("a", maxTrackerBody) + `"}`
 		resp, body := f.do(t, client, r)
@@ -449,6 +460,7 @@ func TestTrackerRefusesBadPaths(t *testing.T) {
 			trackerRequest{"PATCH", base, js, `{"rev":1,"fields":{},"note":"n"}`},
 			trackerRequest{"POST", base + "/actions/submit", js, `{"rev":1}`},
 			trackerRequest{"POST", base + "/comments", js, `{"text":"x"}`},
+			trackerRequest{"POST", base + "/read", js, `{"upTo":1}`},
 			trackerRequest{"POST", base + "/files", js, ``})
 	}
 	for _, action := range []string{"Submit", "1st", "_x", "a-b", strings.Repeat("a", 41)} {

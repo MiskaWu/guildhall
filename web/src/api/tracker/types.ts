@@ -18,6 +18,7 @@ export type TrackerNeed = S['Need']
 export type TrackerFields = S['Fields']
 export type TrackerFlowKind = S['FlowKind']
 export type TrackerRow = S['TicketRow']
+export type TrackerHomeRow = S['HomeRow']
 export type TrackerTicket = S['Ticket']
 export type TrackerFile = S['File']
 export type TrackerEvent = S['Event']
@@ -26,6 +27,7 @@ export type TrackerNotice = S['Notice']
 export type TrackerMe = Ok<'trackerMe', 200>
 export type TrackerHome = Ok<'trackerHome', 200>
 export type TrackerPage = Ok<'trackerTickets', 200>
+export type TrackerCounts = Ok<'trackerCounts', 200>
 export type TrackerNotices = Ok<'trackerNotices', 200>
 export type TrackerPeopleOverview = Ok<'trackerProgress', 200>
 export type TrackerQualityOverview = Ok<'trackerQuality', 200>
@@ -44,6 +46,8 @@ export interface TrackerApi {
   people(signal?: AbortSignal): Promise<TrackerPerson[]>
   setPerson(input: TrackerPersonInput, signal?: AbortSignal): Promise<TrackerPerson>
   home(signal?: AbortSignal): Promise<TrackerHome>
+  /** 清單上方的四個數字，算的是全部工單。 */
+  counts(signal?: AbortSignal): Promise<TrackerCounts>
   /** after 是上一頁的 next。 */
   tickets(query: ListQuery, after?: string, signal?: AbortSignal): Promise<TrackerPage>
   create(input: TrackerCreateInput, signal?: AbortSignal): Promise<TrackerTicket>
@@ -59,6 +63,8 @@ export interface TrackerApi {
   notices(signal?: AbortSignal): Promise<TrackerNotices>
   /** 把編號從 from（不給就是最早的）到 upTo 的通知標成已讀。 */
   readNotices(ids: {from?: number; upTo: number}, signal?: AbortSignal): Promise<void>
+  /** 把這張單的通知標成已讀，到編號 upTo 的事件為止；之後才發生的還是未讀。 */
+  readTicket(id: number, upTo: number, signal?: AbortSignal): Promise<void>
   /** 團隊總覽：人員進度與品質分析。 */
   peopleOverview(signal?: AbortSignal): Promise<TrackerPeopleOverview>
   qualityOverview(signal?: AbortSignal): Promise<TrackerQualityOverview>

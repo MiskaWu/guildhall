@@ -11,6 +11,12 @@
 .clear { min-height: 32px; margin-left: auto; padding: 0 var(--space-2); border: 0; border-radius: 6px; background: none; color: var(--color-link); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .clear:hover { text-decoration: underline; }
 .empty { padding: 28px var(--space-4); border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: var(--shadow-card); color: var(--color-muted); text-align: center; }
+/* 列拆成卡片之後沒有欄位標題可以按，改用選單排序。 */
+.sort { display: none; }
+.stale { opacity: .6; }
+@media (max-width: 1000px) {
+  .sort { display: block; }
+}
 @media (max-width: 800px) {
   .more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

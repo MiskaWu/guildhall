@@ -20,6 +20,7 @@ import {ChangeNotice, TicketChangeForm, type ChangeInput} from './TicketChangeFo
 import {EventTime, PlainText, TicketBody, TicketFacts, TicketFiles, TicketTimeline, type TimelineView} from './TicketContent.tsx'
 import {useDraft, useFileIntake, useNameOf, useTicket, useTicketCache, useUploads} from './ticketHooks.ts'
 import styles from './ticket.module.css'
+import {useReadTicket} from './useReadTicket.ts'
 
 const route = getRouteApi('/tracker/$id')
 
@@ -30,6 +31,7 @@ export function TicketPage() {
 
 function Loader({id}: {id: number}) {
   const ticket = useTicket(id)
+  useReadTicket(ticket.data)
   if (ticket.data) return <TicketView ticket={ticket.data} reload={async () => (await ticket.refetch()).data} />
   if (ticket.isPending) return <p className={styles.muted}>載入中…</p>
   if (ticket.error instanceof ApiError && ticket.error.status === 404) return <p>找不到這張工單。</p>

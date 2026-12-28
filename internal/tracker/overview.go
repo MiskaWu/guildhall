@@ -8,7 +8,6 @@ import (
 	"context"
 	"slices"
 	"time"
-	_ "time/tzdata" // the image that runs this need not have the time zones
 )
 
 // TimeZone is where days begin and end (rules 29 and 51).
@@ -19,14 +18,6 @@ const (
 	Weeks       = 4  // weeks of opened and closed bugs
 	MaxSentBack = 10 // bugs in the list of those sent back
 )
-
-var taipei = func() *time.Location {
-	zone, err := time.LoadLocation(TimeZone)
-	if err != nil {
-		panic(err) // cannot happen: the zones are part of the program
-	}
-	return zone
-}()
 
 // Date is the calendar date of t in TimeZone, as midnight UTC, so that two of
 // them are whole days apart.

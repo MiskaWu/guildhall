@@ -10,7 +10,7 @@ import {spawn} from 'node:child_process'
 import assert from 'node:assert/strict'
 
 const dir=mkdtempSync(join(tmpdir(),'guildhall-tracker-'))
-const sources=Object.fromEntries(['service','rules','flow'].map(name=>[name,readFileSync(resolve(`internal/tracker/${name}.go`),'utf8')]))
+const sources=Object.fromEntries(['service','rules','flow','lists'].map(name=>[name,readFileSync(resolve(`internal/tracker/${name}.go`),'utf8')]))
 const run=(test,overlay)=>new Promise((done,fail)=>{
   const args=['test','-count=1','-failfast','-vet=off','-parallel=4','-run',test]
   if(overlay)args.push('-overlay='+overlay)
@@ -54,6 +54,18 @@ const mutations=[
   ['removed files can still be opened','service','!f.Removed.IsZero()','false'],
   ['people can deactivate themselves','service',' || c.Subject == v.Subject && !c.Active',''],
   ['tickets without a due date come first','rules','cmp.Or(t.Due, "~")','t.Due'],
+  ['a handoff shows whatever the state','lists','r.State.Category == Review || r.State.Category == Returned','r.State.Category != ""'],
+  ['the whole note is on the row','lists','len(all) > limit','false'],
+  ['one unread ticket marks them all','lists','slices.Contains(unread, r.Ticket.ID)','len(unread) > 0'],
+  ['opening a ticket reads what happened since','lists','s.repo.ReadTicket(ctx, v.Subject, id, upTo, sc.now)','s.repo.ReadTicket(ctx, v.Subject, id, 1<<62, sc.now)'],
+  ['a ticket that does not exist can be read','lists','_, err := s.repo.Ticket(ctx, id); err != nil','_, err := s.repo.Ticket(ctx, id); err != nil && false'],
+  ['late goes by the day in UTC','lists','sc.now.In(taipei)','sc.now'],
+  ['closed tickets are late, too','lists','\tf.Open = true\n',''],
+  ['A counts as severe','lists','[]string{"V", "S"}','[]string{"V", "S", "A"}'],
+  ['descending is ascending','lists','slices.Reverse(o.Values)',''],
+  ['people are ordered by account, not by name','lists','cmp.Compare(a.Name(), b.Name()), ',''],
+  ['states are ordered by kind first','lists','if st.Category == c {','if c == Todo {'],
+  ['the next page forgets where the order was','lists','c.Value = t.valueOf(o.By)',''],
   ['a flow file lets a ticket be done without a review','flow','to.Outcome == outcomeDone && s.Category != Review','s.Category == ""',FLOW],
   ['a flow file lets others than the reviewer pass','flow','to.Outcome == outcomeDone && !slices.Equal(a.Who, []string{string(SeatReviewer)})','false',FLOW],
   ['a flow file has a state nobody can reach','flow','!reached[s.Key] && !s.Retired','false',FLOW],

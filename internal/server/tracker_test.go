@@ -222,7 +222,13 @@ func TestTrackerListsMatchContract(t *testing.T) {
 	if n := len(property("Problem", "reason").Enum); n != len(reasons) {
 		t.Errorf("契約有 %d 種原因，port.go 有 %d 種錯誤", n, len(reasons))
 	}
+	sorts := []string{}
+	for _, s := range tracker.Sorts() {
+		sorts = append(sorts, string(s), "-"+string(s))
+	}
 	for name, pair := range map[string][2][]string{
+		"Scope":      {enum(schemas["Scope"].Value), strs(tracker.Scopes())},
+		"Sort":       {enum(schemas["Sort"].Value), sorts},
 		"Kind":       {enum(schemas["Kind"].Value), strs(tracker.Kinds())},
 		"Category":   {enum(schemas["Category"].Value), strs(tracker.Categories())},
 		"Role":       {enum(schemas["Role"].Value), strs(tracker.Roles())},

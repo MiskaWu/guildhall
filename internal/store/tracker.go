@@ -340,12 +340,15 @@ func (s *TrackerStore) List(ctx context.Context, f tracker.Filter) ([]tracker.Ti
 	if f.Limit <= 0 {
 		return nil, nil
 	}
-	sql, args := listSQL(f)
+	sql, args, err := listSQL(f)
+	if err != nil {
+		return nil, err
+	}
 	return all(ctx, s, "list tickets", scanTicket, sql, planned(args)...)
 }
 
-func listSQL(f tracker.Filter) (string, []any) {
-	var a trackerArgs
+// matches is the condition that a ticket is one of f, After aside.
+func (a *trackerArgs) matches(f tracker.Filter) string {
 	var found []string // what Number is an exception to
 	for _, w := range f.Words {
 		// COLLATE "C": only ASCII letters match in either case, whatever the
@@ -371,11 +374,38 @@ func listSQL(f tracker.Filter) (string, []any) {
 			where = append(where, eq.column+` = `+a.add(eq.value))
 		}
 	}
-	if f.After != nil {
-		where = append(where, fmt.Sprintf(`(updated, id) < (%s, %s)`, a.add(f.After.Updated), a.add(f.After.ID)))
+	if f.Open {
+		where = append(where, `closed IS NULL`)
 	}
-	return `SELECT ` + ticketBrief + ` FROM tracker_tickets WHERE ` + strings.Join(where, ` AND `) +
-		` ORDER BY updated DESC, id DESC LIMIT ` + a.add(f.Limit), a
+	if f.DueBefore != "" {
+		where = append(where, `due < `+a.add(f.DueBefore)+`::text::date`)
+	}
+	if f.Ranks != nil {
+		where = append(where, `rank = ANY(`+a.add(f.Ranks)+`)`)
+	}
+	return strings.Join(where, ` AND `)
+}
+
+func listSQL(f tracker.Filter) (string, []any, error) {
+	var a trackerArgs
+	where, order := a.matches(f), ``
+	var place, at string
+	if f.Order != nil {
+		var err error
+		if place, at, err = a.place(*f.Order, f.After); err != nil {
+			return "", nil, err
+		}
+		order = place + `, `
+	}
+	if f.After != nil {
+		after := fmt.Sprintf(`(updated, id) < (%s, %s)`, a.add(f.After.Updated), a.add(f.After.ID))
+		if f.Order != nil {
+			after = fmt.Sprintf(`(%s > %s OR %[1]s = %[2]s AND %s)`, place, at, after)
+		}
+		where += ` AND ` + after
+	}
+	return `SELECT ` + ticketBrief + ` FROM tracker_tickets WHERE ` + where +
+		` ORDER BY ` + order + `updated DESC, id DESC LIMIT ` + a.add(f.Limit), a, nil
 }
 
 // Inbox implements tracker.Repository.

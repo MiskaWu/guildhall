@@ -31,6 +31,12 @@ export function nextStep({turn, state}: Pick<Row, 'turn' | 'state'>): string {
   return `等${who}開始處理`
 }
 
+/** 直接寫在列上的說明是哪一種。伺服器只在等驗收和被退回時給說明；沒有就不寫。 */
+export function handoffTitle({handoff, state}: Pick<S['HomeRow'], 'handoff' | 'state'>): string {
+  if (!handoff) return ''
+  return state.category === 'review' ? '交付' : '退回'
+}
+
 export type Reason = {tone: 'late' | 'severe' | 'today'; text: string}
 
 /** 兩個 YYYY-MM-DD 差幾天。 */
