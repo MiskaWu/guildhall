@@ -100,3 +100,9 @@
 }
 :root[data-area='tracker'] body { font-size: 14px; }
 :root[data-area='tracker'] ::placeholder { color: var(--color-muted); opacity: 1; }
+
+/* 團隊總覽的圖表：兩個色相，淺色深色各驗過色覺辨認與對比；每一條旁邊都寫名稱與數字。 */
+:root[data-area='tracker'] { --chart-1: #2a78d6; --chart-2: #eb6834; }
+@media (prefers-color-scheme: dark) {
+  :root[data-area='tracker'] { --chart-1: #3987e5; --chart-2: #d95926; }
+}

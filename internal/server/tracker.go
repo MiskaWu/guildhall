@@ -34,6 +34,7 @@ func (s *Server) registerTracker() {
 	s.tracking("GET /api/tracker/files/{file}/raw", s.trackerFileRaw)
 	s.tracking("GET /api/tracker/notices", s.trackerNotices)
 	s.tracking("POST /api/tracker/notices/read", s.trackerReadNotices)
+	s.registerOverview()
 }
 
 // trackerHandler 讀請求、呼叫 Service、寫回應；失敗就回傳錯誤，由 trackerFail 照工單自己的對照表寫出去。

@@ -16,6 +16,9 @@ function Inside() {
         <Link to="/tracker" activeOptions={{exact: true, includeSearch: false}} className={styles.tab}>
           我的工作
         </Link>
+        <Link to="/tracker/overview" className={styles.tab}>
+          團隊總覽
+        </Link>
         <Link to="/tracker/list" className={styles.tab}>
           清單
         </Link>

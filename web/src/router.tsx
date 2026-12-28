@@ -8,6 +8,7 @@ import {Layout} from './features/Layout.tsx'
 import {SearchPage} from './features/search/SearchPage.tsx'
 import {ListPage} from './features/tracker/ListPage.tsx'
 import {NewPage} from './features/tracker/NewPage.tsx'
+import {OverviewPage} from './features/tracker/overview/OverviewPage.tsx'
 import {PeoplePage} from './features/tracker/PeoplePage.tsx'
 import {TicketPage} from './features/tracker/TicketPage.tsx'
 import {TrackerHomePage} from './features/tracker/TrackerHomePage.tsx'
@@ -27,6 +28,7 @@ const trackerRoutes = [
   createRoute({getParentRoute: () => trackerRoute, path: '/list', validateSearch: strictly(searchRules.trackerList), component: ListPage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/new', validateSearch: strictly(searchRules.trackerNew), component: NewPage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/people', component: PeoplePage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/overview', validateSearch: strictly(searchRules.trackerOverview), component: OverviewPage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/$id', component: TicketPage}),
 ] as const
 

@@ -28,6 +28,8 @@ type Storage struct {
 	Links    auth.LinkStore
 	// Tracker 是工單的服務；設定沒有 tracker 這一段時是 nil。
 	Tracker tracker.Service
+	// Overview 是團隊總覽；和 Tracker 一起開。
+	Overview tracker.Overview
 	// Close 釋放儲存（關閉連線池）。
 	Close func()
 }
@@ -75,13 +77,13 @@ func OpenStorage(ctx context.Context, cfg Config, logger *slog.Logger) (Storage,
 			repo.Close()
 			return Storage{}, fmt.Errorf("帳號連結儲存: %w", err)
 		}
-		tickets, err := openTracker(ctx, flow, repo.Tracker())
+		tickets, overview, err := openTracker(ctx, flow, repo.Tracker())
 		if err != nil {
 			repo.Close()
 			return Storage{}, err
 		}
 		logger.Info("儲存：PostgreSQL（知識庫與工作階段共用同一個連線池）")
-		return Storage{Library: knowledge.NewLibrary(repo), Sessions: sessions, Links: links, Tracker: tickets, Close: repo.Close}, nil
+		return Storage{Library: knowledge.NewLibrary(repo), Sessions: sessions, Links: links, Tracker: tickets, Overview: overview, Close: repo.Close}, nil
 	case StorageMemory:
 		if cfg.Database.URL != "" {
 			return Storage{}, errors.New("storage: memory 不能設 database.url")
@@ -101,11 +103,11 @@ func OpenStorage(ctx context.Context, cfg Config, logger *slog.Logger) (Storage,
 		}
 		logger.Warn("已套用開發用 seed", "file", cfg.Seed, "events", n)
 	}
-	tickets, err := openTracker(ctx, flow, tracker.NewMemory())
+	tickets, overview, err := openTracker(ctx, flow, tracker.NewMemory())
 	if err != nil {
 		return Storage{}, err
 	}
-	return Storage{Library: lib, Sessions: auth.NewMemoryStore(), Links: auth.NewMemoryLinks(), Tracker: tickets, Close: func() {}}, nil
+	return Storage{Library: lib, Sessions: auth.NewMemoryStore(), Links: auth.NewMemoryLinks(), Tracker: tickets, Overview: overview, Close: func() {}}, nil
 }
 
 // SeedRecorder 是 seed 檔所有收錄的收錄者：種子資料不是哪個人收錄的，事後查得到它是種子。

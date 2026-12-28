@@ -56,13 +56,19 @@ func (t *Tracker) flow() (*tracker.Flow, error) {
 }
 
 // openTracker 在 repo 上開工單的服務；沒有流程（設定沒有 tracker 這一段）就回 nil，連資料庫都不看。
-func openTracker(ctx context.Context, flow *tracker.Flow, repo tracker.Repository) (tracker.Service, error) {
+func openTracker(ctx context.Context, flow *tracker.Flow, repo trackerStore) (tracker.Service, tracker.Overview, error) {
 	if flow == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	svc, err := tracker.NewService(ctx, repo, flow)
 	if err != nil {
-		return nil, fmt.Errorf("開啟 Team Tracker 失敗: %w", err)
+		return nil, nil, fmt.Errorf("開啟 Team Tracker 失敗: %w", err)
 	}
-	return svc, nil
+	return svc, tracker.NewOverview(svc, repo, repo, flow, nil), nil
+}
+
+// trackerStore 是工單要用的儲存：存取，加上總覽的彙總。
+type trackerStore interface {
+	tracker.Repository
+	tracker.OverviewRepository
 }

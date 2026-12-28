@@ -1,0 +1,63 @@
+/* 團隊總覽。顏色只用 ui/area-tracker.css 的變數。 */
+.tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--color-border); }
+.tab { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--space-4); border-bottom: 3px solid transparent; color: var(--color-muted); font-weight: 700; text-decoration: none; }
+.tab[aria-current='page'] { color: var(--color-link); border-bottom-color: var(--color-primary); background: var(--color-tint); }
+.lead, .idle, .empty { margin: 0; color: var(--color-muted); }
+.headline { margin: 0; font-size: 18px; font-weight: 800; }
+
+.table { width: 100%; border-collapse: collapse; background: var(--color-surface); border: 1px solid var(--color-border); }
+.table th, .table td { padding: 6px 10px; border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: middle; }
+.table thead th { background: var(--color-surface-2); color: var(--color-muted); font-size: 12px; white-space: nowrap; }
+.name { margin-right: 6px; overflow-wrap: anywhere; }
+.count { display: inline-flex; align-items: center; justify-content: flex-start; min-width: 32px; min-height: 32px; margin-right: 4px; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.zero .count { color: var(--color-muted); font-weight: 400; }
+.soon .count, .late .count { justify-content: center; padding: 0 6px; border: 1px solid; border-radius: 6px; }
+.soon .count { background: var(--reason-today); color: var(--reason-today-text); border-color: var(--reason-today-line); }
+.late .count { background: var(--reason-late); color: var(--reason-late-text); border-color: var(--reason-late-line); }
+.longest { width: 30%; }
+.ticket { display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 32px; text-decoration: none; }
+.ticketTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.days { flex: none; font-weight: 700; color: var(--color-text); }
+
+.how { color: var(--color-muted); }
+.how summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 700; color: var(--color-link); }
+.how dl { margin: 0; }
+.how dl div { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); }
+.how dt { flex: 0 0 5em; font-weight: 700; color: var(--color-text); }
+.how dd { flex: 1 1 14em; margin: 0; }
+
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+.card { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-4); border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); box-shadow: var(--shadow-card); }
+.card h2 { margin: 0; font-size: 16px; }
+.bars, .stays, .weeks, .back { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bars li, .weeks li { display: grid; grid-template-columns: 5em minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); }
+.bars .count { justify-content: flex-end; }
+.stays li { display: grid; grid-template-columns: 5em minmax(0, 1fr); align-items: center; gap: 2px var(--space-2); }
+.stays .figure { grid-column: 2; }
+.weeks li { grid-template-columns: 5em minmax(0, 1fr); padding-bottom: 6px; border-bottom: 1px solid var(--color-border); }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 4.5em; align-items: center; gap: 2px var(--space-2); }
+.label { font-weight: 700; white-space: nowrap; }
+.figure { color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.track { display: block; height: 12px; min-width: 0; }
+.fill, .fill2 { display: block; height: 100%; min-width: 0; border-radius: 0 4px 4px 0; background: var(--chart-1); }
+.fill2 { background: var(--chart-2); }
+.back li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); border-bottom: 1px solid var(--color-border); }
+.back .ticket { flex: 1 1 14em; }
+
+@media (pointer: coarse), (max-width: 800px) {
+  .count { min-width: 44px; min-height: 44px; }
+  .ticket { min-height: 44px; }
+}
+
+@media (max-width: 800px) {
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  /* 表格的每一列變成一張卡片，欄名寫在數字前面。 */
+  .table, .table tbody, .table tr, .table th, .table td { display: block; }
+  .table { border: 0; background: none; }
+  .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: var(--space-3); padding: var(--space-2); border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); }
+  .table th, .table td { border: 0; padding: 2px 6px; }
+  .table tbody th, .table .longest { grid-column: 1 / -1; width: auto; min-width: 0; }
+  .table td::before { content: attr(data-label); display: inline-block; min-width: 4.5em; color: var(--color-muted); font-size: 12px; font-weight: 700; }
+  .table .longest::before { display: block; }
+}

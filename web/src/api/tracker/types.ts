@@ -27,6 +27,8 @@ export type TrackerMe = Ok<'trackerMe', 200>
 export type TrackerHome = Ok<'trackerHome', 200>
 export type TrackerPage = Ok<'trackerTickets', 200>
 export type TrackerNotices = Ok<'trackerNotices', 200>
+export type TrackerPeopleOverview = Ok<'trackerProgress', 200>
+export type TrackerQualityOverview = Ok<'trackerQuality', 200>
 export type TrackerPersonInput = Body<'trackerSetPerson'>
 export type TrackerCreateInput = Body<'trackerCreate'>
 export type TrackerEditInput = Body<'trackerEdit'>
@@ -57,4 +59,7 @@ export interface TrackerApi {
   notices(signal?: AbortSignal): Promise<TrackerNotices>
   /** 把編號從 from（不給就是最早的）到 upTo 的通知標成已讀。 */
   readNotices(ids: {from?: number; upTo: number}, signal?: AbortSignal): Promise<void>
+  /** 團隊總覽：人員進度與品質分析。 */
+  peopleOverview(signal?: AbortSignal): Promise<TrackerPeopleOverview>
+  qualityOverview(signal?: AbortSignal): Promise<TrackerQualityOverview>
 }

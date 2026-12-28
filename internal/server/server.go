@@ -47,6 +47,8 @@ type Server struct {
 	// apiFallback 是「/api 底下沒有對應路由」的處理：沒登入 401、登入後 404。
 	// 路徑不乾淨（/api、/api/../x）時 ServeMux 會先轉址，所以 apiEdge 直接交給它，不讓轉址洩漏任何事。
 	apiFallback http.Handler
+
+	overview tracker.Overview // 團隊總覽；見 UseOverview
 }
 
 func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, logger *slog.Logger) *Server {

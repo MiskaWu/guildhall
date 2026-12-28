@@ -127,6 +127,7 @@ func serve(ctx context.Context, cfg server.Config, logger *slog.Logger, out outs
 	app.FetchGoogle(out.google)
 	if storage.Tracker != nil {
 		app.UseTracker(storage.Tracker)
+		app.UseOverview(storage.Overview)
 	}
 	if cfg.Discord != nil {
 		// 比資料庫先停：進行中的收錄還要寫資料庫。

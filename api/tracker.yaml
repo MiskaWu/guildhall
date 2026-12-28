@@ -330,6 +330,51 @@ paths:
       responses:
         "204": { description: Marked }
         default: { $ref: "#/components/responses/Problem" }
+  /api/tracker/overview/people:
+    get:
+      operationId: trackerProgress
+      summary: The team overview, progress by person (port.go rules 50 to 52)
+      responses:
+        "200":
+          description: Who holds what; by name, the row of the tickets nobody holds last
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [people, idle]
+                properties:
+                  people: { type: array, items: { $ref: "#/components/schemas/Progress" } }
+                  idle: { type: array, items: { $ref: "#/components/schemas/Who" }, description: "Active people who hold no open ticket" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/tracker/overview/quality:
+    get:
+      operationId: trackerQuality
+      summary: The team overview, quality of the bugs (port.go rules 53 and 54)
+      responses:
+        "200":
+          description: Quality
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ranks, stays, weeks, sentBack]
+                properties:
+                  ranks:
+                    type: object
+                    description: Open bugs by rank; none is those without one
+                    additionalProperties: false
+                    required: [V, S, A, B, C, none]
+                    properties:
+                      V: { type: integer }
+                      S: { type: integer }
+                      A: { type: integer }
+                      B: { type: integer }
+                      C: { type: integer }
+                      none: { type: integer }
+                  stays: { type: array, items: { $ref: "#/components/schemas/Stay" }, description: "Every open category, in order" }
+                  weeks: { type: array, items: { $ref: "#/components/schemas/Week" }, description: "The last four, oldest first" }
+                  sentBack: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/SentBack" } }
+        default: { $ref: "#/components/responses/Problem" }
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: guildhall_session }
@@ -529,3 +574,48 @@ components:
         ticket: { type: integer }
         title: { type: string }
         event: { $ref: "#/components/schemas/Event" }
+    Progress:
+      type: object
+      required: [who, inactive, todo, doing, review, returned, dueSoon, overdue, longest]
+      properties:
+        who:
+          oneOf: [{ $ref: "#/components/schemas/Who" }, { type: "null" }]
+          description: null is the row of the tickets nobody holds
+        inactive: { type: boolean }
+        todo: { type: integer }
+        doing: { type: integer }
+        review: { type: integer, description: "Waiting for this person to review" }
+        returned: { type: integer }
+        dueSoon: { type: integer, description: "Due today or in the three days after" }
+        overdue: { type: integer }
+        longest:
+          type: object
+          description: The ticket longest in its state
+          required: [id, title, days]
+          properties:
+            id: { type: integer }
+            title: { type: string }
+            days: { type: integer }
+    Stay:
+      type: object
+      required: [category, count, median, worst]
+      properties:
+        category: { $ref: "#/components/schemas/Category" }
+        count: { type: integer }
+        median: { type: integer, description: "Days" }
+        worst: { type: integer, description: "Days" }
+    Week:
+      type: object
+      required: [start, opened, closed]
+      properties:
+        start: { type: string, format: date, description: "The Monday, in Asia/Taipei" }
+        opened: { type: integer }
+        closed: { type: integer }
+    SentBack:
+      type: object
+      required: [id, title, state, times]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        state: { $ref: "#/components/schemas/State" }
+        times: { type: integer }

@@ -56,6 +56,8 @@ func trackerRequests(t *testing.T) map[string]trackerRequest {
 		"GET /api/tracker/files/{file}/raw":               {"GET", "/api/tracker/files/" + fakeFileID + "/raw", "", ""},
 		"GET /api/tracker/notices":                        {"GET", "/api/tracker/notices", "", ""},
 		"POST /api/tracker/notices/read":                  {"POST", "/api/tracker/notices/read", js, `{"upTo":21}`},
+		"GET /api/tracker/overview/people":                {"GET", "/api/tracker/overview/people", "", ""},
+		"GET /api/tracker/overview/quality":               {"GET", "/api/tracker/overview/quality", "", ""},
 	}
 }
 

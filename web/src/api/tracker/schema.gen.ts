@@ -247,6 +247,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tracker/overview/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The team overview, progress by person (port.go rules 50 to 52) */
+        get: operations["trackerProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tracker/overview/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The team overview, quality of the bugs (port.go rules 53 and 54) */
+        get: operations["trackerQuality"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -442,6 +476,48 @@ export interface components {
             ticket: number;
             title: string;
             event: components["schemas"]["Event"];
+        };
+        Progress: {
+            /** @description null is the row of the tickets nobody holds */
+            who: components["schemas"]["Who"] | null;
+            inactive: boolean;
+            todo: number;
+            doing: number;
+            /** @description Waiting for this person to review */
+            review: number;
+            returned: number;
+            /** @description Due today or in the three days after */
+            dueSoon: number;
+            overdue: number;
+            /** @description The ticket longest in its state */
+            longest: {
+                id: number;
+                title: string;
+                days: number;
+            };
+        };
+        Stay: {
+            category: components["schemas"]["Category"];
+            count: number;
+            /** @description Days */
+            median: number;
+            /** @description Days */
+            worst: number;
+        };
+        Week: {
+            /**
+             * Format: date
+             * @description The Monday, in Asia/Taipei
+             */
+            start: string;
+            opened: number;
+            closed: number;
+        };
+        SentBack: {
+            id: number;
+            title: string;
+            state: components["schemas"]["State"];
+            times: number;
         };
     };
     responses: {
@@ -917,6 +993,67 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Who holds what; by name, the row of the tickets nobody holds last */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        people: components["schemas"]["Progress"][];
+                        /** @description Active people who hold no open ticket */
+                        idle: components["schemas"]["Who"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerQuality: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quality */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Open bugs by rank; none is those without one */
+                        ranks: {
+                            V: number;
+                            S: number;
+                            A: number;
+                            B: number;
+                            C: number;
+                            none: number;
+                        };
+                        /** @description Every open category, in order */
+                        stays: components["schemas"]["Stay"][];
+                        /** @description The last four, oldest first */
+                        weeks: components["schemas"]["Week"][];
+                        sentBack: components["schemas"]["SentBack"][];
+                    };
+                };
             };
             default: components["responses"]["Problem"];
         };

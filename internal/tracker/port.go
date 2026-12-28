@@ -160,6 +160,33 @@ import (
 //  29. Times are UTC in whole microseconds, which is what the database keeps.
 //     Due is a date; people read it, and every time, in Asia/Taipei. Updated
 //     is the time of the ticket's latest event of any kind.
+//
+// Team overview (the interfaces are in overview.go)
+//
+//  50. Whoever may use the module sees the overview, deactivated people
+//     excepted (rule 4). It only reads tickets; a first visit still makes the
+//     person's record (rule 2).
+//  51. Days are calendar dates in Asia/Taipei. A ticket has been in its state
+//     for today's date less the date of its latest created or moved event;
+//     comments, edits and files do not count. An open ticket is overdue when
+//     Due is before today and due soon when Due is today or one of the three
+//     days after it. A closed ticket is neither.
+//  52. Progress by person counts every open ticket exactly once: in a state of
+//     category review for its reviewer, else for its assignee, and on the row
+//     of nobody when that seat is empty. A row has the number in each open
+//     category, the number due soon and overdue, and of its tickets the one
+//     longest in its state, the lowest number of equals. Everybody who holds a
+//     ticket has a row, deactivated people too; active people who hold none
+//     are only named. Both are by name, the row of nobody last: the overview
+//     ranks no one.
+//  53. Quality is about bugs only. It counts the open ones by rank, and for
+//     each open category how many are in it, the median number of days they
+//     have been in their state (the lower of the two middle ones) and the most.
+//  54. It also counts, for each of the last four weeks, Monday to Sunday in
+//     Asia/Taipei and this one included, the bugs opened then and the closed
+//     bugs whose Closed is then: a reopened bug is not among them. And it lists
+//     up to MaxSentBack bugs, open or closed, that have been moved into a state
+//     of category returned, the most often first, then the lower number.
 
 // Kind is what a ticket is about. The set is fixed; the flow file says how
 // each one moves.
