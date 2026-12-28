@@ -22,12 +22,15 @@ type Memory struct {
 	raw     map[string][]byte
 	notices []memoryNotice      // like tickets
 	opened  map[[2]string]int64 // the ticket a reporter opened with a key
+	dailies []Daily             // the one with ID n is at n-1
 }
 
 type memoryNotice struct {
 	person string
 	reason Reason
-	event  int64
+	event  int64     // 0 when it is about a daily report
+	daily  int64     // its ID
+	at     time.Time // when it was sent, for a daily report
 	read   time.Time // zero while unread
 }
 
@@ -375,7 +378,10 @@ func (m *Memory) Notices(_ context.Context, person string, limit int) ([]StoredN
 		if len(out) >= limit {
 			break
 		}
-		if n.person == person {
+		if n.person == person && n.daily != 0 {
+			d := m.dailies[n.daily-1]
+			out = append(out, StoredNotice{ID: int64(i + 1), Reason: n.reason, Read: !n.read.IsZero(), Daily: &DailyNotice{Author: d.Author, Day: d.Day, At: n.at}})
+		} else if n.person == person {
 			e := m.events[n.event-1]
 			t := m.tickets[e.Ticket-1]
 			out = append(out, StoredNotice{ID: int64(i + 1), Reason: n.reason, Read: !n.read.IsZero(), Kind: t.Kind, Title: t.Title, Event: e.clone()})

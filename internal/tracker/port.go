@@ -183,6 +183,8 @@ import (
 //     latest Updated first, then the higher number. The order is that of the
 //     whole list, not of one page.
 //
+// Rules 40 to 49 are those of the daily reports, in daily_port.go.
+//
 // Team overview (the interfaces are in overview.go)
 //
 //  50. Whoever may use the module sees the overview, deactivated people
@@ -563,10 +565,11 @@ const (
 	ReasonTurn    Reason = "turn"
 	ReasonComment Reason = "comment"
 	ReasonWatch   Reason = "watch"
+	ReasonHelp    Reason = "help" // about a daily report (rule 47), the others about an event
 )
 
 // Reasons lists every reason.
-func Reasons() []Reason { return []Reason{ReasonTurn, ReasonComment, ReasonWatch} }
+func Reasons() []Reason { return []Reason{ReasonTurn, ReasonComment, ReasonWatch, ReasonHelp} }
 
 // What a Service returns: tickets as one person sees them.
 
@@ -728,13 +731,16 @@ type PersonChange struct {
 	Active      bool
 }
 
-// Notice tells a person about an event.
+// Notice tells a person about an event, or, when Daily is set, about a daily
+// report; Title and Event are then empty.
 type Notice struct {
 	ID     int64
 	Reason Reason
 	Read   bool
 	Title  string // of the ticket, now
 	Event  EventView
+	Daily  *DailyNotice
+	By     Who // Daily's Author
 }
 
 // NoticeList is a person's latest MaxNotices, newest first. Unread counts all of them.
@@ -881,6 +887,7 @@ type StoredNotice struct {
 	Kind   Kind   // of the ticket
 	Title  string // of the ticket, now
 	Event  Event
+	Daily  *DailyNotice // set when it is about a daily report; Kind, Title and Event are then empty
 }
 
 // Repository stores tickets; it holds no rules. Every write is stored whole

@@ -19,6 +19,8 @@ const fields = need(schemas.Fields?.properties, 'Fields 的欄位')
 const upload = need(spec.paths?.['/api/tracker/tickets/{id}/files']?.post?.requestBody?.content?.['multipart/form-data']?.schema?.properties?.file, '附件的欄位')
 const q = need(spec.paths?.['/api/tracker/tickets']?.get?.parameters, '清單參數').find((p) => p.name === 'q')
 
+const daily = need(schemas.DailySave?.properties, 'DailySave 的欄位')
+
 const out = {
   kinds: list('Kind'),
   categories: list('Category'),
@@ -36,6 +38,10 @@ const out = {
   queryMax: need(q?.schema?.maxLength, '清單參數 q 的 maxLength'),
   fileMaxBytes: need(upload['x-max-bytes'], '附件的 x-max-bytes'),
   fileTypes: need(schemas.File?.properties?.type?.enum, 'File.type 的 enum'),
+  attendances: list('Attendance'),
+  healths: list('Health'),
+  dailyTextMax: max(daily, 'plan'),
+  dailyTicketsMax: need(daily.tickets?.maxItems, 'DailySave.tickets 的 maxItems'),
 }
 
 const text = `// 由 scripts/gen-tracker-contract.mjs 從 api/tracker.yaml 產生，請勿手改（在 web 目錄執行 corepack pnpm run gen:api）。\nexport const trackerContract = ${JSON.stringify(out, null, 2)} as const\n`

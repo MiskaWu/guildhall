@@ -23,6 +23,9 @@ export type TrackerTicket = S['Ticket']
 export type TrackerFile = S['File']
 export type TrackerEvent = S['Event']
 export type TrackerNotice = S['Notice']
+export type TrackerDaily = S['Daily']
+export type TrackerDailyTicket = S['DailyTicket']
+export type TrackerTeamEntry = S['TeamDailyEntry']
 
 export type TrackerMe = Ok<'trackerMe', 200>
 export type TrackerHome = Ok<'trackerHome', 200>
@@ -31,6 +34,9 @@ export type TrackerCounts = Ok<'trackerCounts', 200>
 export type TrackerNotices = Ok<'trackerNotices', 200>
 export type TrackerPeopleOverview = Ok<'trackerProgress', 200>
 export type TrackerQualityOverview = Ok<'trackerQuality', 200>
+export type TrackerMyDaily = Ok<'trackerDaily', 200>
+export type TrackerTeamDaily = Ok<'trackerTeamDaily', 200>
+export type TrackerDailyInput = Body<'trackerSaveDaily'>
 export type TrackerPersonInput = Body<'trackerSetPerson'>
 export type TrackerCreateInput = Body<'trackerCreate'>
 export type TrackerEditInput = Body<'trackerEdit'>
@@ -68,4 +74,9 @@ export interface TrackerApi {
   /** 團隊總覽：人員進度與品質分析。 */
   peopleOverview(signal?: AbortSignal): Promise<TrackerPeopleOverview>
   qualityOverview(signal?: AbortSignal): Promise<TrackerQualityOverview>
+  /** 我今天的日報與過去的；before 是上一頁的 next。日報被拒絕時，有問題的欄位在 ApiError.daily。 */
+  daily(before?: string, signal?: AbortSignal): Promise<TrackerMyDaily>
+  saveDaily(input: TrackerDailyInput, signal?: AbortSignal): Promise<TrackerDaily>
+  /** 大家某一天已提交的日報；不給日期就是今天。 */
+  teamDaily(day?: string, signal?: AbortSignal): Promise<TrackerTeamDaily>
 }

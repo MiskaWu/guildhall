@@ -13,20 +13,26 @@ function Inside() {
   return (
     <div className={styles.page}>
       <nav className={styles.nav} aria-label="Team Tracker">
-        <Link to="/tracker" activeOptions={{exact: true, includeSearch: false}} className={styles.tab}>
-          我的工作
-        </Link>
-        <Link to="/tracker/overview" className={styles.tab}>
-          團隊總覽
-        </Link>
-        <Link to="/tracker/list" className={styles.tab}>
-          清單
-        </Link>
-        {me.data?.canManagePeople ? (
-          <Link to="/tracker/people" className={styles.tab}>
-            人員
+        {/* 分頁自己捲，右邊的「開單」才一直看得到。要加分頁就加在這一層裡，順序照文件。 */}
+        <div className={styles.tabs}>
+          <Link to="/tracker" activeOptions={{exact: true, includeSearch: false}} className={styles.tab}>
+            我的工作
           </Link>
-        ) : null}
+          <Link to="/tracker/daily" className={styles.tab}>
+            我的日報
+          </Link>
+          <Link to="/tracker/overview" className={styles.tab}>
+            團隊總覽
+          </Link>
+          <Link to="/tracker/list" className={styles.tab}>
+            清單
+          </Link>
+          {me.data?.canManagePeople ? (
+            <Link to="/tracker/people" className={styles.tab}>
+              人員
+            </Link>
+          ) : null}
+        </div>
         <Link to="/tracker/new" className={styles.add}>
           ＋ 開單
         </Link>

@@ -48,7 +48,7 @@ it('網址上的範圍與排序：不認得的當成沒給', () => {
 
 describe('通知合併', () => {
   const notice = (id: number, ticket: number, event: number, read = false): Notice => ({
-    id, ticket, read, reason: 'turn', title: `單 ${ticket}`,
+    id, ticket, read, reason: 'turn', title: `單 ${ticket}`, daily: null,
     event: {id: event, at: '2026-12-22T03:00:00Z', actor: {subject: 'b', name: '示範工程師'}, kind: 'commented', note: '', action: '', from: '', to: '', changes: []},
   })
   it('同一張單一則，照最新的排，標已讀到最新的事件為止', () => {
@@ -56,6 +56,10 @@ describe('通知合併', () => {
     expect(groups.map((g) => [g.latest.id, g.count, g.unread, g.upTo])).toEqual([[9, 2, 1, 90], [8, 1, 1, 80], [6, 1, 0, 60]])
     expect(groups.map(groupSize)).toEqual(['共 2 則，1 則未讀', '', ''])
     expect(groupNotices([])).toEqual([])
+  })
+  it('日報的通知各自一則，不和別份日報或工單併在一起', () => {
+    const daily = (id: number): Notice => ({id, reason: 'help', read: false, ticket: null, title: '', event: null, daily: {author: {subject: 'c', name: '示範企劃'}, day: '2026-12-22', at: '2026-12-22T03:00:00Z'}})
+    expect(groupNotices([daily(9), notice(8, 2, 80), daily(7)]).map((g) => [g.latest.id, g.count, g.upTo])).toEqual([[9, 1, 0], [8, 1, 80], [7, 1, 0]])
   })
   it('全部未讀或全部讀過就只說共幾則', () => {
     expect([groupSize({count: 3, unread: 3}), groupSize({count: 3, unread: 0})]).toEqual(['共 3 則', '共 3 則'])

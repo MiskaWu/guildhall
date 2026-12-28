@@ -57,6 +57,9 @@ func trackerRequests(t *testing.T) map[string]trackerRequest {
 		"DELETE /api/tracker/files/{file}":                {"DELETE", "/api/tracker/files/" + fakeFileID, "", ""},
 		"GET /api/tracker/files/{file}/raw":               {"GET", "/api/tracker/files/" + fakeFileID + "/raw", "", ""},
 		"GET /api/tracker/notices":                        {"GET", "/api/tracker/notices", "", ""},
+		"GET /api/tracker/daily":                          {"GET", "/api/tracker/daily", "", ""},
+		"PUT /api/tracker/daily":                          {"PUT", "/api/tracker/daily", js, dailyBody},
+		"GET /api/tracker/daily/team":                     {"GET", "/api/tracker/daily/team", "", ""},
 		"POST /api/tracker/notices/read":                  {"POST", "/api/tracker/notices/read", js, `{"upTo":21}`},
 		"GET /api/tracker/overview/people":                {"GET", "/api/tracker/overview/people", "", ""},
 		"GET /api/tracker/overview/quality":               {"GET", "/api/tracker/overview/quality", "", ""},
@@ -305,7 +308,7 @@ func TestTrackerResponses(t *testing.T) {
 		"POST /api/tracker/tickets/{id}/actions/{action}": ticket,
 		"POST /api/tracker/tickets/{id}/comments":         event,
 		"POST /api/tracker/tickets/{id}/files":            file,
-		"GET /api/tracker/notices":                        `{"unread":9,"notices":[{"id":21,"reason":"turn","read":true,"ticket":7,"title":"標題","event":` + event + `}]}`,
+		"GET /api/tracker/notices":                        `{"unread":9,"notices":[{"id":21,"reason":"turn","read":true,"ticket":7,"title":"標題","event":` + event + `,"daily":null}]}`,
 	} {
 		resp, body := f.do(t, client, requests[pattern])
 		var got, exp any

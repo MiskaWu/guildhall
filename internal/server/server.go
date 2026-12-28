@@ -36,10 +36,11 @@ type Server struct {
 	lib     knowledge.Library
 	version string
 	logger  *slog.Logger
-	google  gdocs.Fetcher   // 抓 Google 文件的內容
-	tracker tracker.Service // 工單；沒開時是 nil，見 UseTracker
-	origin  string          // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
-	hsts    bool            // 公開的 https 網站才送 Strict-Transport-Security
+	google  gdocs.Fetcher        // 抓 Google 文件的內容
+	tracker tracker.Service      // 工單；沒開時是 nil，見 UseTracker
+	daily   tracker.DailyService // 日報，和 tracker 一起有
+	origin  string               // 允許的 Origin；設定不合法時為空，改狀態請求一律拒絕
+	hsts    bool                 // 公開的 https 網站才送 Strict-Transport-Security
 	admins  map[string]bool
 	names   map[string]string // 群組 ID → 顯示名稱，來自設定
 	mux     *http.ServeMux

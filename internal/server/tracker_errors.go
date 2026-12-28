@@ -31,6 +31,7 @@ var trackerRules = []trackerRule{
 	{err: tracker.ErrForbidden, status: http.StatusForbidden, reason: "forbidden"},
 	{err: tracker.ErrInvalid, status: http.StatusUnprocessableEntity, reason: "invalid"},
 	{err: tracker.ErrSelfReview, status: http.StatusUnprocessableEntity, reason: "self_review"},
+	{err: tracker.ErrNotToday, status: http.StatusConflict, reason: "not_today"},
 	{err: tracker.ErrMissing, status: http.StatusUnprocessableEntity, reason: "missing"},
 	{err: tracker.ErrFileTooLarge, status: http.StatusRequestEntityTooLarge},
 	{err: tracker.ErrFileType, status: http.StatusUnsupportedMediaType},
@@ -40,11 +41,12 @@ var trackerRules = []trackerRule{
 	{err: store.ErrTimeout, status: http.StatusServiceUnavailable, detail: "busy; try again shortly", retryAfter: 1},
 }
 
-// trackerProblem 是 api/tracker.yaml 的 Problem：多了缺哪些、哪些欄位不合法。
+// trackerProblem 是 api/tracker.yaml 的 Problem：多了缺哪些、哪些欄位不合法；日報的另外放在 daily。
 type trackerProblem struct {
 	problem.Body
-	Missing []tracker.Need  `json:"missing,omitempty"`
-	Invalid []tracker.Field `json:"invalid,omitempty"`
+	Missing []tracker.Need       `json:"missing,omitempty"`
+	Invalid []tracker.Field      `json:"invalid,omitempty"`
+	Daily   []tracker.DailyField `json:"daily,omitempty"`
 }
 
 // trackerFail 是工單路由的失敗唯一的出口。表裡沒有的錯誤一律 500、說明留白，原始錯誤只進紀錄。
@@ -72,6 +74,9 @@ func (s *Server) trackerFail(w http.ResponseWriter, r *http.Request, err error) 
 	}
 	if invalid := (*tracker.InvalidError)(nil); errors.As(err, &invalid) {
 		out.Invalid = invalid.Fields
+	}
+	if daily := (*tracker.DailyError)(nil); errors.As(err, &daily) {
+		out.Daily = daily.Fields
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/problem+json")

@@ -1,7 +1,7 @@
 // 每一種「現在不能做」都說得出為什麼、那要怎麼做。
 import {describe, expect, it} from 'vitest'
 import type {components} from '../../api/tracker/schema.gen.ts'
-import {barredReviewer, createNote, fileProblem, fileWhy, lockedInEdit, peopleNotMine, reviewerHint, seatClash, whyNot, type ReviewCase} from './whyNot.ts'
+import {barredReviewer, createNote, dailyWhy, fileProblem, fileWhy, lockedInEdit, peopleNotMine, type ReviewCase, reviewerHint, seatClash, whyNot} from './whyNot.ts'
 
 type S = components['schemas']
 type Ticket = S['Ticket']
@@ -120,5 +120,15 @@ describe('附件與人員', () => {
     const p = (name: string, role: S['Role'], active = true): S['Person'] => ({rev: 1, subject: name, name, account: name, role, active, lastSeen: ''})
     expect(peopleNotMine([p('小甲', 'admin'), p('小乙', 'pm'), p('小丙', 'admin', false), p('小丁', 'admin')])).toContain('請找：小甲、小丁。')
     expect(peopleNotMine([])).toContain('請找網站的管理者。')
+  })
+})
+
+describe('日報', () => {
+  it('每一句都說了接下來怎麼辦，或字還在不在', () => {
+    expect(dailyWhy.noWayBack).toContain('更新日報')
+    expect(dailyWhy.notToday).toContain('字還在')
+    expect(dailyWhy.unsure).toContain('再按一次')
+    expect(dailyWhy.future).toContain('請選今天或更早')
+    expect(dailyWhy.nobodyToAsk).toContain('登入過一次')
   })
 })

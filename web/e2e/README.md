@@ -28,7 +28,7 @@ corepack pnpm run e2e           # 預設：啟動 Vite 假資料模式再跑
 node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真的登入、跑 e2e/real/、一定關掉行程
 ```
 
-它起兩台伺服器：知識庫的測試用記憶體儲存加種子資料；工單的測試（`40-tracker.spec.ts`）用空的 PostgreSQL，需要 podman，或用 `GUILDHALL_PG_DSN` 指定一台。
+它起兩台伺服器：知識庫的測試用記憶體儲存加種子資料；工單與日報的測試（`40-tracker.spec.ts`、`50-tracker-daily.spec.ts`）用空的 PostgreSQL，需要 podman，或用 `GUILDHALL_PG_DSN` 指定一台。
 
 `run.mjs` 用隨機本機埠，不佔 8000／8080；結束（含失敗、被中斷）都會關掉它起的行程。後面的參數會原樣交給 `playwright test`
 （例如 `node web/e2e/real/run.mjs -g 登出`）。`tools/checks/web.mjs` 的最後一步就是它。
@@ -101,7 +101,7 @@ node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真�
    (export E2E_BASE_URL=http://127.0.0.1:8080 E2E_STATE_DIR="$PWD/.local/e2e/states" E2E_IDP_URL=http://127.0.0.1:9000; cd web && corepack pnpm exec playwright test 00- 10- 20- 30- 90-)
    ```
 
-   工單的測試（40-）要另一台空的 PostgreSQL 伺服器與四個帳號的登入狀態，用 `node web/e2e/real/run.mjs 40-tracker` 跑。
+   工單與日報的測試（40-、50-）要另一台空的 PostgreSQL 伺服器與四個帳號的登入狀態，用 `node web/e2e/real/run.mjs 40-tracker 50-tracker` 跑。
 
 合成帳號（devidp 不驗密碼）：alice（全體、企劃組）、bob（全體、美術組）、carol（全體、企劃組、美術組）、dave（全體、管理者，`admin: true`）。
 

@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch'
 import {call as request} from '../client.ts'
-import {fileError, personError, removeFileError, trackerError} from './errors.ts'
+import {dailyError, fileError, personError, removeFileError, trackerError} from './errors.ts'
 import type {paths} from './schema.gen.ts'
 import type {TrackerApi} from './types.ts'
 
@@ -53,5 +53,8 @@ export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
     readTicket: async (id, upTo, signal) => {
       await call(() => http.POST('/api/tracker/tickets/{id}/read', {params: ticket(id), body: {upTo}, signal}))
     },
+    daily: (before, signal) => request(() => http.GET('/api/tracker/daily', {params: {query: before ? {before} : {}}, signal}), dailyError),
+    saveDaily: (body, signal) => request(() => http.PUT('/api/tracker/daily', {body, signal}), dailyError),
+    teamDaily: (day, signal) => request(() => http.GET('/api/tracker/daily/team', {params: {query: day ? {day} : {}}, signal}), dailyError),
   }
 }

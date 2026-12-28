@@ -1,5 +1,5 @@
 import {isTrackerReason, trackerReasons} from '../../core/tracker/reasons.ts'
-import {fileWhy, peopleWhy} from '../../core/tracker/whyNot.ts'
+import {dailyWhy, fileWhy, peopleWhy} from '../../core/tracker/whyNot.ts'
 import {ApiError, problemError} from '../client.ts'
 import type {components} from './schema.gen.ts'
 
@@ -28,3 +28,11 @@ const saying = (forbidden: string) => (status: number, body?: unknown) => {
 }
 export const removeFileError = saying(fileWhy.refusedRemove)
 export const personError = saying(peopleWhy.forbidden)
+
+/** 日報的錯誤：同樣的原因代碼，說的是日報，不是工單；缺的與不合法的欄位在 daily。 */
+export function dailyError(status: number, body?: unknown): ApiError {
+  const e = trackerError(status, body)
+  const {daily} = (body ?? {}) as Problem
+  const said: Record<string, string> = {conflict: dailyWhy.conflict, unavailable_action: dailyWhy.noWayBack, not_today: dailyWhy.notToday, missing: dailyWhy.missing, invalid: daily?.includes('day') ? dailyWhy.future : dailyWhy.invalid}
+  return new ApiError(e.status, e.code, said[e.code] ?? e.message, {daily})
+}

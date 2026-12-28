@@ -43,10 +43,10 @@ export function changeQuery(query: ListQuery, patch: Partial<Record<keyof ListQu
   return Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined && String(v).trim() !== '')) as ListQuery
 }
 
-const noticeVerb: Record<S['Notice']['reason'], string> = {turn: '輪到你了', comment: '有新留言', watch: '有進度'}
+export const noticeVerb: Record<S['Notice']['reason'], string> = {turn: '輪到你了', comment: '有新留言', watch: '有進度', help: '請你幫忙'}
 
 /** 通知的第二行：誰做了什麼。 */
-export function noticeText({reason, event}: Pick<S['Notice'], 'reason' | 'event'>): string {
+export function noticeText({reason, event}: {reason: S['Notice']['reason']; event: S['Event']}): string {
   const did: Record<S['Event']['kind'], string> = {
     created: '開了這張單',
     commented: '留言',

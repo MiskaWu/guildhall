@@ -575,6 +575,10 @@ func (s *service) Notices(ctx context.Context, v Visitor) (NoticeList, error) {
 	}
 	out := NoticeList{Unread: unread}
 	for _, n := range list {
+		if n.Daily != nil {
+			out.Notices = append(out.Notices, Notice{ID: n.ID, Reason: n.Reason, Read: n.Read, Daily: n.Daily, By: sc.who(n.Daily.Author)})
+			continue
+		}
 		out.Notices = append(out.Notices, Notice{ID: n.ID, Reason: n.Reason, Read: n.Read, Title: n.Title, Event: sc.event(n.Kind, n.Event)})
 	}
 	return out, nil

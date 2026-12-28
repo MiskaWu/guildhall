@@ -136,6 +136,24 @@ export function fileProblem(file: {name: string; size: number; type: string}): s
 
 export const createUnsure = '沒有收到結果，不確定有沒有建立成功。內容不要改，再按一次剛才的按鈕就好：如果剛才其實建立好了，會接回那一張，不會多開。'
 
+// ---- 日報 ----
+
+export const dailyWhy = {
+  draft: '草稿只有你看得到，別人只會看到你還沒交。',
+  /** 提交後就沒有「儲存草稿」了。 */
+  noWayBack: '已經提交的日報不能收回成草稿。要改的話，改好再按「更新日報」。',
+  notToday: '已經過了台北時間的午夜，前一天的日報不能再存。你打的字還在這裡。',
+  past: '過去的日報只能看，不能改。',
+  conflict: '這份日報剛在別的分頁或裝置存過，所以這次沒有存。',
+  missing: '還有必填的內容沒寫。',
+  invalid: '有內容不合規定，請檢查標出來的地方。',
+  unsure: '沒有收到結果，不確定有沒有存好。你打的字還在，再按一次剛才的按鈕就好。',
+  nobodyToAsk: '現在沒有別人在用 Team Tracker，所以沒有人能選。同事登入過一次，就會出現在這裡。',
+  helper: '提交後會通知這位同事。',
+  notifiedOnce: '改了內容再送，不會重複通知同一個人。',
+  future: '還沒到的日子沒有日報，請選今天或更早的日期。',
+} as const
+
 // ---- 人員 ----
 
 export const peopleWhy = {

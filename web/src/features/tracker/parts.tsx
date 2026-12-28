@@ -3,13 +3,14 @@ import type {ReactNode} from 'react'
 import type {TrackerField, TrackerKind, TrackerRow, TrackerState, TrackerWho} from '../../api/index.ts'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {fieldLabels, priorityLabels} from '../../core/tracker/labels.ts'
+import type {Health} from '../../core/tracker/daily.ts'
 import {reasons} from '../../core/tracker/rowText.ts'
 import {barredReviewer, reviewerHint, type ReviewCase} from '../../core/tracker/whyNot.ts'
 import {SelectField, TextArea, TextField, type Option} from '../../ui/index.ts'
 import {useTrackerFlow, useTrackerPeople} from './queries.ts'
 import styles from './tracker.module.css'
 
-export type TagTone = `state-${TrackerState['category']}` | `kind-${TrackerKind}` | `reason-${'late' | 'severe' | 'today'}`
+export type TagTone = `state-${TrackerState['category']}` | `kind-${TrackerKind}` | `reason-${'late' | 'severe' | 'today'}` | `health-${Health}`
 
 /** 有底色的小標籤。顏色照 ui/area-tracker.css 的同名變數（底、字、框），沒給就是中性的灰。 */
 export function Tag({tone, children}: {tone?: TagTone; children: ReactNode}) {

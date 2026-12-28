@@ -1,7 +1,7 @@
 /*
  * 工單區的外觀。Layout 在工單各頁把 <html data-area="tracker"> 掛上，這裡換掉同名的變數，元件本身不用改。
  * 彈出的選單掛在 body 底下，所以要掛在 <html>，不能只掛在頁面的外框。
- * 有意義的顏色（等級、類型、狀態、優先原因）一律寫成「底、字、框」三個一組；旁邊一定有字，不只靠顏色分辨。
+ * 有意義的顏色（等級、類型、狀態、優先原因、工作狀況）一律寫成「底、字、框」三個一組；旁邊一定有字，不只靠顏色分辨。
  */
 :root[data-area='tracker'] {
   --color-primary: #087c78;
@@ -48,6 +48,10 @@
   --reason-severe: #f1e7fa; --reason-severe-text: #65347e; --reason-severe-line: #b18bc7;
   --reason-today: #fff2d8; --reason-today-text: #715006; --reason-today-line: #bfa158;
 
+  --health-normal: #e6f2ea; --health-normal-text: #2f6040; --health-normal-line: #b4d2bf;
+  --health-risk: #fff2d8; --health-risk-text: #715006; --health-risk-line: #bfa158;
+  --health-blocked: #fff0f2; --health-blocked-text: #9b1830; --health-blocked-line: #d68a98;
+
   --part-steps: #167f78;
   --part-actual: #b84e38;
   --part-expected: #346da8;
@@ -87,6 +91,10 @@
     --reason-late: #652d38; --reason-late-text: #ffd6d9; --reason-late-line: #cf8294;
     --reason-severe: #49356a; --reason-severe-text: #f0e1ff; --reason-severe-line: #ac8ed2;
     --reason-today: #62451e; --reason-today-text: #ffe8bd; --reason-today-line: #c7a261;
+
+    --health-normal: #2b493e; --health-normal-text: #d9efe4; --health-normal-line: #789f8d;
+    --health-risk: #62451e; --health-risk-text: #ffe8bd; --health-risk-line: #c7a261;
+    --health-blocked: #652d38; --health-blocked-text: #ffd6d9; --health-blocked-line: #cf8294;
 
     --part-steps: #77d8cb;
     --part-actual: #ffab98;

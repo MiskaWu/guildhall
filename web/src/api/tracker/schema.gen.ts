@@ -317,6 +317,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tracker/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My report of today and my earlier ones, 20 a page, latest first; drafts included */
+        get: operations["trackerDaily"];
+        /**
+         * Save my report of today, as a draft or for everybody
+         * @description rev is that of the report it is based on, 0 when there was none. A day
+         *     other than today is 409 with reason not_today, a draft of a report that
+         *     was submitted already 409 with reason unavailable_action. What is
+         *     missing or invalid is named in daily of the Problem.
+         */
+        put: operations["trackerSaveDaily"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tracker/daily/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everybody's submitted reports of one day, blocked and at risk first, those without one last */
+        get: operations["trackerTeamDaily"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -364,11 +405,14 @@ export interface components {
              *     whoever did that or was the assignee right before it.
              *     forbidden (403): this person may not do this.
              *     inactive (403): this person has been deactivated.
+             *     not_today (409): only today's daily report can be written.
              * @enum {string}
              */
-            reason?: "conflict" | "unavailable_action" | "missing" | "invalid" | "self_review" | "forbidden" | "inactive";
+            reason?: "conflict" | "unavailable_action" | "missing" | "invalid" | "self_review" | "forbidden" | "inactive" | "not_today";
             missing?: components["schemas"]["Need"][];
             invalid?: components["schemas"]["Field"][];
+            /** @description The parts of a daily report that are missing or invalid, as reason says */
+            daily?: components["schemas"]["DailyField"][];
         };
         Who: {
             subject: string;
@@ -523,14 +567,83 @@ export interface components {
                 after: string;
             }[];
         };
+        /** @description About a ticket (ticket and event are set) or about a daily report (daily is set). */
         Notice: {
             id: number;
-            /** @enum {string} */
-            reason: "turn" | "comment" | "watch";
+            /**
+             * @description help is about a daily report, the others about a ticket
+             * @enum {string}
+             */
+            reason: "turn" | "comment" | "watch" | "help";
             read: boolean;
-            ticket: number;
+            ticket: number | null;
+            /** @description Of the ticket, else empty */
             title: string;
-            event: components["schemas"]["Event"];
+            event: components["schemas"]["Event"] | null;
+            daily: components["schemas"]["DailyNotice"] | null;
+        };
+        /** @description author asks me for help in their report of day */
+        DailyNotice: {
+            author: components["schemas"]["Who"];
+            /** Format: date */
+            day: string;
+            /** Format: date-time */
+            at: string;
+        };
+        /** @enum {string} */
+        Attendance: "present" | "no_meeting" | "leave";
+        /** @enum {string} */
+        Health: "normal" | "risk" | "blocked";
+        /** @enum {string} */
+        DailyField: "day" | "attendance" | "health" | "yesterday" | "plan" | "blockers" | "helper" | "tickets";
+        DailySave: {
+            /** Format: date */
+            day: string;
+            rev: number;
+            /** @description false saves a draft only I can see */
+            submit: boolean;
+            attendance: components["schemas"]["Attendance"];
+            health: components["schemas"]["Health"];
+            yesterday: string;
+            plan: string;
+            /** @description Empty when health is normal */
+            blockers: string;
+            /** @description Subject; empty is nobody, as it has to be when health is normal */
+            helper: string;
+            tickets: number[];
+        };
+        Daily: {
+            /** Format: date */
+            day: string;
+            rev: number;
+            attendance: components["schemas"]["Attendance"];
+            health: components["schemas"]["Health"];
+            yesterday: string;
+            plan: string;
+            blockers: string;
+            helper: components["schemas"]["Who"] | null;
+            tickets: components["schemas"]["DailyTicket"][];
+            /**
+             * Format: date-time
+             * @description The first time; null is a draft
+             */
+            submitted: string | null;
+            /** Format: date-time */
+            updated: string;
+        };
+        /** @description A linked ticket, with its title and state now */
+        DailyTicket: {
+            id: number;
+            kind: components["schemas"]["Kind"];
+            title: string;
+            state: components["schemas"]["State"];
+        };
+        TeamDailyEntry: {
+            who: components["schemas"]["Who"];
+            /** @description Counts among those who should report that day; false for deactivated people who did */
+            expected: boolean;
+            /** @description Null when nothing was submitted, whether or not there is a draft */
+            daily: components["schemas"]["Daily"] | null;
         };
         Progress: {
             /** @description null is the row of the tickets nobody holds */
@@ -1163,6 +1276,96 @@ export interface operations {
                         /** @description The last four, oldest first */
                         weeks: components["schemas"]["Week"][];
                         sentBack: components["schemas"]["SentBack"][];
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerDaily: {
+        parameters: {
+            query?: {
+                /** @description next of the previous page */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mine */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date
+                         * @description The day in Asia/Taipei now
+                         */
+                        today: string;
+                        /** @description Today's report; null when there is none yet */
+                        mine: components["schemas"]["Daily"] | null;
+                        past: components["schemas"]["Daily"][];
+                        /** Format: date */
+                        next: string | null;
+                    };
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerSaveDaily: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DailySave"];
+            };
+        };
+        responses: {
+            /** @description The report now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Daily"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerTeamDaily: {
+        parameters: {
+            query?: {
+                /** @description Left out: today */
+                day?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The day */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date */
+                        day: string;
+                        /** Format: date */
+                        today: string;
+                        people: components["schemas"]["TeamDailyEntry"][];
                     };
                 };
             };

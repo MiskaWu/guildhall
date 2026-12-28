@@ -7,6 +7,7 @@ import {firstTab, homeTabs, kindCounts, unreadCount} from '../../core/tracker/li
 import {SelectField} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {useSession} from '../session.tsx'
+import {DailyStatus} from './daily/DailyStatus.tsx'
 import {HomeRows} from './HomeRows.tsx'
 import {LoadState} from './LoadState.tsx'
 import {trackerKey, useTrackerFlow} from './queries.ts'
@@ -22,6 +23,7 @@ export function TrackerHomePage() {
   return (
     <>
       <h1>我的工作</h1>
+      <DailyStatus />
       {home.data ? <Work home={home.data} /> : <LoadState error={home.error} retry={() => void home.refetch()} />}
       <Entries />
     </>

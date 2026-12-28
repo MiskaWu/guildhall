@@ -12,6 +12,7 @@ export const trackerReasons: Record<TrackerReason, string> = {
   self_review: '誰做的、誰送驗的，都不能當這次的驗收人。請選另一位。',
   forbidden: '你現在不能做這件事：可能是你的角色被改了，或這張單剛剛變了。',
   inactive: '你的帳號在 Team Tracker 已經停用，請找管理者。',
+  not_today: '只能寫今天的日報。',
 }
 
 export function isTrackerReason(code: unknown): code is TrackerReason {

@@ -2,7 +2,7 @@
 // 工單接口的錯誤翻成哪一句話、附件怎麼送出去。
 import {describe, expect, it} from 'vitest'
 import {trackerReasons} from '../../core/tracker/reasons.ts'
-import {fileWhy, peopleWhy} from '../../core/tracker/whyNot.ts'
+import {dailyWhy, fileWhy, peopleWhy} from '../../core/tracker/whyNot.ts'
 import {ApiError} from '../client.ts'
 import {makeRealTracker} from './real.ts'
 
@@ -42,6 +42,18 @@ describe('接口的錯誤', () => {
     expect((await problem(api.removeFile('f'))).message).toBe(fileWhy.refusedRemove)
     expect((await problem(api.setPerson({rev: 1, subject: 'a', role: 'qa', displayName: '', active: true}))).message).toBe(peopleWhy.forbidden)
     expect((await problem(api.home())).message).toBe(trackerReasons.forbidden)
+  })
+
+  it('日報說的是日報，不是「這張單」；有問題的欄位在 daily', async () => {
+    const save = (status: number, reason: string, daily?: string[]) =>
+      problem(answering(status, {title: 'x', status, reason, daily}).saveDaily({day: '2026-12-24', rev: 0, submit: true, attendance: 'present', health: 'normal', yesterday: '', plan: '', blockers: '', helper: '', tickets: []}))
+    expect((await save(409, 'conflict')).message).toBe(dailyWhy.conflict)
+    expect((await save(409, 'not_today')).message).toBe(dailyWhy.notToday)
+    expect((await save(409, 'unavailable_action')).message).toBe(dailyWhy.noWayBack)
+    const missing = await save(422, 'missing', ['plan'])
+    expect([missing.code, missing.message, missing.daily]).toEqual(['missing', dailyWhy.missing, ['plan']])
+    expect((await problem(answering(422, {title: 'x', status: 422, reason: 'invalid', daily: ['day']}).teamDaily('2030-01-01'))).message).toBe(dailyWhy.future)
+    expect((await save(403, 'inactive')).message).toBe(trackerReasons.inactive)
   })
 
   it('附件送出去的是 multipart，欄位叫 file，檔名照原樣', async () => {

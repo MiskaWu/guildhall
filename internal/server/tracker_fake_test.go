@@ -59,6 +59,7 @@ func withFake(t *testing.T) (*fixture, *fakeTracker) {
 	fake := newFakeTracker()
 	f.srv.UseTracker(fake)
 	f.srv.UseOverview(fake)
+	f.srv.UseDaily(fake)
 	return f, fake
 }
 

@@ -88,7 +88,7 @@ func trackerEvent(k tracker.Ticket) tracker.Event {
 func trackerDump(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 	var b strings.Builder
-	for _, table := range []string{"people", "tickets", "events", "files", "notices"} {
+	for _, table := range []string{"people", "tickets", "events", "files", "notices", "dailies"} {
 		var rows string
 		if err := pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(x::text, E'\n' ORDER BY x::text), '') FROM tracker_`+table+` x`).Scan(&rows); err != nil {
 			t.Fatal(err)

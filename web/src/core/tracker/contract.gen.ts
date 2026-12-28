@@ -93,5 +93,17 @@ export const trackerContract = {
     "image/webp",
     "video/mp4",
     "video/webm"
-  ]
+  ],
+  "attendances": [
+    "present",
+    "no_meeting",
+    "leave"
+  ],
+  "healths": [
+    "normal",
+    "risk",
+    "blocked"
+  ],
+  "dailyTextMax": 2000,
+  "dailyTicketsMax": 20
 } as const

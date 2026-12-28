@@ -63,14 +63,15 @@ export const sortOptions: readonly {value: S['Sort']; label: string}[] = sortCol
 /** 同一張單的通知合成一則，照最新的那一則排。upTo 是裡面最新的事件，標已讀時到它為止。 */
 export type NoticeGroup = {latest: S['Notice']; count: number; unread: number; upTo: number}
 export function groupNotices(notices: readonly S['Notice'][]): NoticeGroup[] {
-  const groups = new Map<number, NoticeGroup>()
+  const groups = new Map<string, NoticeGroup>()
   for (const n of notices) {
-    const g = groups.get(n.ticket) ?? {latest: n, count: 0, unread: 0, upTo: 0}
-    groups.set(n.ticket, {
+    const key = n.ticket === null ? `notice ${n.id}` : `ticket ${n.ticket}` // 日報的通知各自一則
+    const g = groups.get(key) ?? {latest: n, count: 0, unread: 0, upTo: 0}
+    groups.set(key, {
       latest: n.id > g.latest.id ? n : g.latest,
       count: g.count + 1,
       unread: g.unread + (n.read ? 0 : 1),
-      upTo: Math.max(g.upTo, n.event.id),
+      upTo: Math.max(g.upTo, n.event?.id ?? 0),
     })
   }
   return [...groups.values()].sort((a, b) => b.latest.id - a.latest.id)

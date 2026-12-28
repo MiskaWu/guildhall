@@ -1,7 +1,8 @@
 // Runs against temporary overlays. No tracked file is changed.
 // Every mutation plants one deliberate mistake in the rules of Team Tracker
 // and must be caught: by the independent model (TestRules) when it is about
-// what people can do and see, by the flow file tests (TestFlow…) when it is
+// what people can do and see, by the one of the daily reports
+// (TestDailyRules) when it is about those, by the flow file tests (TestFlow…) when it is
 // about which flow files are accepted. The real program passes both.
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -10,7 +11,7 @@ import {spawn} from 'node:child_process'
 import assert from 'node:assert/strict'
 
 const dir=mkdtempSync(join(tmpdir(),'guildhall-tracker-'))
-const sources=Object.fromEntries(['service','rules','flow','lists'].map(name=>[name,readFileSync(resolve(`internal/tracker/${name}.go`),'utf8')]))
+const sources=Object.fromEntries(['service','rules','flow','lists','daily','daily_memory'].map(name=>[name,readFileSync(resolve(`internal/tracker/${name}.go`),'utf8')]))
 const run=(test,overlay)=>new Promise((done,fail)=>{
   const args=['test','-count=1','-failfast','-vet=off','-parallel=4','-run',test]
   if(overlay)args.push('-overlay='+overlay)
@@ -22,7 +23,7 @@ const run=(test,overlay)=>new Promise((done,fail)=>{
   child.on('close',code=>done({code,output}))
 })
 
-const MODEL='^TestRules$', FLOW='^TestFlow'
+const MODEL='^TestRules$', FLOW='^TestFlow', DAILY='^TestDailyRules$'
 const mutations=[
   // [what goes wrong, file, original, mistake, who has to notice]
   ['the reviewer can be the assignee','rules','t.Reviewer == t.Assignee || slices.Contains(barred, t.Reviewer)','slices.Contains(barred, t.Reviewer)'],
@@ -74,6 +75,27 @@ const mutations=[
   ['a flow file finishes work nobody has reviewed','service','u.Closed != (st.Category == Closed)','st.Key == ""',FLOW],
   ['a flow file has a dead end','flow','!ends[s.Key]','false',FLOW],
   ['a flow file drops a state tickets are in','service','len(gone) > 0','false',FLOW],
+  ['others see drafts','daily_memory',' && !d.Submitted.IsZero()','',DAILY],
+  ['saving a draft submits it','daily','\tif save.Submit {\n','\tif true {\n',DAILY],
+  ['a submitted report is hidden again','daily','submitted && !save.Submit','false',DAILY],
+  ['submitting again forgets the first time','daily','\t\tif !submitted {','\t\tif true {',DAILY],
+  ['days change at midnight in London','daily','save.Day != DayOf(sc.now)','save.Day != sc.now.UTC().Format(time.DateOnly)',DAILY],
+  ['yesterday can still be written','daily','save.Day != DayOf(sc.now)','save.Day > DayOf(sc.now)',DAILY],
+  ['the second tab wins','daily','if old.Rev != save.Rev {\n\t\treturn DailyView{}, ErrConflict\n\t}','',DAILY],
+  ['whoever is on leave has to report','daily','if v.Attendance != OnLeave {','if true {',DAILY],
+  ['missing the meeting excuses from reporting','daily','if v.Attendance != OnLeave {','if v.Attendance == Present {',DAILY],
+  ['blocked without saying why','daily','v.Health != Normal && v.Blockers == ""','false',DAILY],
+  ['a text of any length is stored','daily','!plain(v.Plan, MaxDailyText)','!plain(v.Plan, 9*MaxDailyText)',DAILY],
+  ['somebody deactivated is asked to help','daily','!sc.people[v.Helper].Active','sc.people[v.Helper].Subject == ""',DAILY],
+  ['people ask themselves for help','daily','v.Helper == sc.me.Subject || ','',DAILY],
+  ['a helper who left blocks the report','daily','v.Helper != kept && ','',DAILY],
+  ['submitting again tells the helper again','daily_memory','notify != "" && !told','notify != "" && (told || !told)',DAILY],
+  ['the new helper is not told','daily','if values.Helper != kept {','if kept == "" {',DAILY],
+  ['deactivated people are expected','daily','p.Active && DayOf(p.FirstSeen) <= out.Day','DayOf(p.FirstSeen) <= out.Day',DAILY],
+  ['newcomers were late before they came','daily','p.Active && DayOf(p.FirstSeen) <= out.Day','p.Active',DAILY],
+  ['saving the same again counts','daily','submitted == save.Submit && old.equal(values)','false',DAILY],
+  ['tickets that do not exist are linked','daily','len(linked) < len(v.Tickets)','false',DAILY],
+  ['the team is only sorted by name','daily','return -slices.Index(Healths(), e.Daily.Health)','return 0',DAILY],
 ]
 
 async function check([name,file,original,mistake,test=MODEL],i){
@@ -82,14 +104,14 @@ async function check([name,file,original,mistake,test=MODEL],i){
   writeFileSync(copy,sources[file].replace(original,()=>mistake))
   writeFileSync(overlay,JSON.stringify({Replace:{[source]:copy}}))
   const {code,output}=await run(test,overlay)
-  const caught=output.match(test===MODEL?/MODEL: ([^\n]+)/:/_test\.go:\d+: ([^\n]+)/)
+  const caught=output.match(test!==FLOW?/MODEL: ([^\n]+)/:/_test\.go:\d+: ([^\n]+)/)
   assert.ok(code===1&&caught&&!output.includes('[build failed]'),name+' was not caught:\n'+output.slice(0,4000))
   return name+' => '+caught[1].slice(0,120)
 }
 
 try {
   const clean=async()=>{
-    const {code,output}=await run(`${MODEL}|${FLOW}`)
+    const {code,output}=await run(`${MODEL}|${FLOW}|${DAILY}`)
     assert.equal(code,0,output.slice(0,8000))
     return 'the real program => passes'
   }

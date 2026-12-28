@@ -637,13 +637,24 @@ func (s *TrackerStore) FileBytes(ctx context.Context, id string) ([]byte, error)
 // Notices implements tracker.Repository.
 func (s *TrackerStore) Notices(ctx context.Context, person string, limit int) ([]tracker.StoredNotice, error) {
 	return all(ctx, s, "list notices", func(row pgx.CollectableRow) (n tracker.StoredNotice, err error) {
+		var about struct {
+			author, day *string
+			at          *time.Time
+		}
 		into, done := eventInto(&n.Event)
-		err = row.Scan(append([]any{&n.ID, &n.Reason, &n.Read, &n.Kind, &n.Title}, into...)...)
+		err = row.Scan(append([]any{&n.ID, &n.Reason, &n.Read, &n.Kind, &n.Title, &about.author, &about.day, &about.at}, into...)...)
+		if about.author != nil {
+			n.Event, n.Daily = tracker.Event{}, &tracker.DailyNotice{Author: *about.author, Day: *about.day, At: about.at.UTC()}
+			return n, err
+		}
 		done()
 		return n, err
-	}, `SELECT n.id, n.reason, n.read IS NOT NULL, t.kind, t.title, `+eventColumns+`
+	}, `SELECT n.id, n.reason, n.read IS NOT NULL, coalesce(t.kind, ''), coalesce(t.title, ''), d.person, to_char(d.day, 'YYYY-MM-DD'), n.at,
+			coalesce(e.id, 0), coalesce(e.ticket, 0), coalesce(e.at, n.at), coalesce(e.actor, ''), coalesce(e.kind, ''), coalesce(e.action, ''),
+			coalesce(e.from_state, ''), coalesce(e.to_state, ''), coalesce(e.note, ''), coalesce(e.changes, '{}')
 		FROM (SELECT * FROM tracker_notices WHERE person = $1 ORDER BY id DESC LIMIT $2) n
-		JOIN tracker_events e ON e.id = n.event JOIN tracker_tickets t ON t.id = e.ticket
+		LEFT JOIN tracker_events e ON e.id = n.event LEFT JOIN tracker_tickets t ON t.id = e.ticket
+		LEFT JOIN tracker_dailies d ON d.id = n.daily
 		ORDER BY n.id DESC`, person, max(limit, 0))
 }
 

@@ -279,13 +279,21 @@ async function trackerStory(base){
   assert.equal(t.state.key,'ready')
   await send(carol,201,'POST',`/tickets/${t.id}/comments`,{text:'先看設定頁'})
   await send(alice,409,'POST',`/tickets/${t.id}/actions/start`,{rev:t.rev-1})
+  // 日報：alice 卡住、連著那張單請 carol 幫忙；carol 只存草稿，別人看不出來。
+  const {today}=await send(alice,200,'GET','/daily')
+  const daily=over=>({day:today,rev:0,submit:true,attendance:'present',health:'normal',yesterday:'整理清單',plan:'修返回鍵',blockers:'',helper:'',tickets:[t.id],...over})
+  await send(alice,200,'PUT','/daily',daily({health:'blocked',blockers:'重現不出來',helper:carolMe.subject}))
+  await send(alice,409,'PUT','/daily',daily())
+  await send(carol,200,'PUT','/daily',daily({submit:false}))
+  assert.deepEqual((await send(alice,200,'GET','/daily/team')).people.filter(p=>p.daily).map(p=>p.who.subject),[aliceMe.subject],'草稿只有本人看得到')
+  assert.equal((await send(carol,200,'GET','/notices')).notices[0].daily.author.subject,aliceMe.subject)
 
   const look=async(b)=>{
     const [a,c]=await Promise.all(['alice','carol'].map(who=>as(b,who)))
     const raw=await a.fetch(`/api/tracker/files/${shot.id}/raw`)
     assert.equal(raw.status,200);assert.equal(raw.headers.get('content-type'),'image/png')
     return {ticket:await send(a,200,'GET','/tickets/'+t.id),notices:await send(a,200,'GET','/notices'),role:(await send(c,200,'GET','/me')).person.role,
-      list:await send(c,200,'GET','/tickets'),file:Buffer.from(await raw.arrayBuffer()).toString('base64')}
+      list:await send(c,200,'GET','/tickets'),daily:await send(c,200,'GET','/daily'),team:await send(c,200,'GET','/daily/team'),file:Buffer.from(await raw.arrayBuffer()).toString('base64')}
   }
   const seen=await look(base)
   assert.equal(seen.role,'qa');assert.equal(seen.file,png.toString('base64'));assert.equal(seen.list.tickets.length,1)
@@ -299,7 +307,7 @@ function trackerMovesOut(from){
   pgTool(to,['psql','-qX','-v','ON_ERROR_STOP=1'],pgTool(from,['pg_dump','--no-owner','-t','tracker_*']))
   const psql=(dsn,sql)=>pgTool(dsn,['psql','-XAt','-v','ON_ERROR_STOP=1','-c',sql]).trim().split('\n')
   const tables=psql(to,"SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1")
-  assert.deepEqual(tables,['tracker_events','tracker_files','tracker_notices','tracker_people','tracker_tickets'],'倒出來的資料表')
+  assert.deepEqual(tables,['tracker_dailies','tracker_events','tracker_files','tracker_notices','tracker_people','tracker_tickets'],'倒出來的資料表')
   const rows=tables.map(t=>`SELECT '${t}',count(*),md5(string_agg(r::text,chr(10) ORDER BY r::text)) FROM ${t} r`).join(' UNION ALL ')+' ORDER BY 1'
   const before=psql(from,rows)
   for(const line of before)assert.ok(Number(line.split('|')[1])>0,`沒有資料可以比：${line}`)

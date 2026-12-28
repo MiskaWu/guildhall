@@ -120,12 +120,13 @@ type trackerEventJSON struct {
 }
 
 type trackerNoticeJSON struct {
-	ID     int64            `json:"id"`
-	Reason tracker.Reason   `json:"reason"`
-	Read   bool             `json:"read"`
-	Ticket int64            `json:"ticket"`
-	Title  string           `json:"title"`
-	Event  trackerEventJSON `json:"event"`
+	ID     int64             `json:"id"`
+	Reason tracker.Reason    `json:"reason"`
+	Read   bool              `json:"read"`
+	Ticket *int64            `json:"ticket"`
+	Title  string            `json:"title"`
+	Event  *trackerEventJSON `json:"event"`
+	Daily  *dailyNoticeJSON  `json:"daily"`
 }
 
 // each 把一串東西逐一轉換；沒有東西時是 []，不是 null。
@@ -215,5 +216,12 @@ func toTrackerEvent(e tracker.EventView) trackerEventJSON {
 }
 
 func toTrackerNotice(n tracker.Notice) trackerNoticeJSON {
-	return trackerNoticeJSON{n.ID, n.Reason, n.Read, n.Event.Ticket, n.Title, toTrackerEvent(n.Event)}
+	out := trackerNoticeJSON{ID: n.ID, Reason: n.Reason, Read: n.Read, Title: n.Title}
+	if n.Daily != nil {
+		out.Daily = &dailyNoticeJSON{toWho(n.By), n.Daily.Day, timeJSON(n.Daily.At)}
+		return out
+	}
+	event := toTrackerEvent(n.Event)
+	out.Ticket, out.Event = &n.Event.Ticket, &event
+	return out
 }

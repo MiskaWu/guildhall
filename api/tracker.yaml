@@ -414,6 +414,64 @@ paths:
                   weeks: { type: array, items: { $ref: "#/components/schemas/Week" }, description: "The last four, oldest first" }
                   sentBack: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/SentBack" } }
         default: { $ref: "#/components/responses/Problem" }
+  # ---- 日報與朝會（daily_port.go 規則 40 到 49）----
+  /api/tracker/daily:
+    get:
+      operationId: trackerDaily
+      summary: My report of today and my earlier ones, 20 a page, latest first; drafts included
+      parameters:
+        - { name: before, in: query, schema: { type: string, format: date }, description: "next of the previous page" }
+      responses:
+        "200":
+          description: Mine
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [today, mine, past, next]
+                properties:
+                  today: { type: string, format: date, description: The day in Asia/Taipei now }
+                  mine: { anyOf: [{ $ref: "#/components/schemas/Daily" }, { type: "null" }], description: "Today's report; null when there is none yet" }
+                  past: { type: array, items: { $ref: "#/components/schemas/Daily" } }
+                  next: { type: [string, "null"], format: date }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: trackerSaveDaily
+      summary: Save my report of today, as a draft or for everybody
+      description: |
+        rev is that of the report it is based on, 0 when there was none. A day
+        other than today is 409 with reason not_today, a draft of a report that
+        was submitted already 409 with reason unavailable_action. What is
+        missing or invalid is named in daily of the Problem.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DailySave" }
+      responses:
+        "200":
+          description: The report now
+          content: { application/json: { schema: { $ref: "#/components/schemas/Daily" } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/tracker/daily/team:
+    get:
+      operationId: trackerTeamDaily
+      summary: Everybody's submitted reports of one day, blocked and at risk first, those without one last
+      parameters:
+        - { name: day, in: query, schema: { type: string, format: date }, description: "Left out: today" }
+      responses:
+        "200":
+          description: The day
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [day, today, people]
+                properties:
+                  day: { type: string, format: date }
+                  today: { type: string, format: date }
+                  people: { type: array, items: { $ref: "#/components/schemas/TeamDailyEntry" } }
+        default: { $ref: "#/components/responses/Problem" }
 components:
   securitySchemes:
     session: { type: apiKey, in: cookie, name: guildhall_session }
@@ -470,9 +528,11 @@ components:
             whoever did that or was the assignee right before it.
             forbidden (403): this person may not do this.
             inactive (403): this person has been deactivated.
-          enum: [conflict, unavailable_action, missing, invalid, self_review, forbidden, inactive]
+            not_today (409): only today's daily report can be written.
+          enum: [conflict, unavailable_action, missing, invalid, self_review, forbidden, inactive, not_today]
         missing: { type: array, items: { $ref: "#/components/schemas/Need" } }
         invalid: { type: array, items: { $ref: "#/components/schemas/Field" } }
+        daily: { type: array, items: { $ref: "#/components/schemas/DailyField" }, description: "The parts of a daily report that are missing or invalid, as reason says" }
     Who:
       type: object
       required: [subject, name]
@@ -625,14 +685,73 @@ components:
               after: { type: string }
     Notice:
       type: object
-      required: [id, reason, read, ticket, title, event]
+      description: About a ticket (ticket and event are set) or about a daily report (daily is set).
+      required: [id, reason, read, ticket, title, event, daily]
       properties:
         id: { type: integer }
-        reason: { type: string, enum: [turn, comment, watch] }
+        reason: { type: string, enum: [turn, comment, watch, help], description: "help is about a daily report, the others about a ticket" }
         read: { type: boolean }
-        ticket: { type: integer }
+        ticket: { type: [integer, "null"] }
+        title: { type: string, description: "Of the ticket, else empty" }
+        event: { anyOf: [{ $ref: "#/components/schemas/Event" }, { type: "null" }] }
+        daily: { anyOf: [{ $ref: "#/components/schemas/DailyNotice" }, { type: "null" }] }
+    DailyNotice:
+      type: object
+      description: author asks me for help in their report of day
+      required: [author, day, at]
+      properties:
+        author: { $ref: "#/components/schemas/Who" }
+        day: { type: string, format: date }
+        at: { type: string, format: date-time }
+    Attendance: { type: string, enum: [present, no_meeting, leave] }
+    Health: { type: string, enum: [normal, risk, blocked] }
+    DailyField: { type: string, enum: [day, attendance, health, yesterday, plan, blockers, helper, tickets] }
+    DailySave:
+      type: object
+      additionalProperties: false
+      required: [day, rev, submit, attendance, health, yesterday, plan, blockers, helper, tickets]
+      properties:
+        day: { type: string, format: date }
+        rev: { type: integer, minimum: 0 }
+        submit: { type: boolean, description: "false saves a draft only I can see" }
+        attendance: { $ref: "#/components/schemas/Attendance" }
+        health: { $ref: "#/components/schemas/Health" }
+        yesterday: { type: string, maxLength: 2000 }
+        plan: { type: string, maxLength: 2000 }
+        blockers: { type: string, maxLength: 2000, description: Empty when health is normal }
+        helper: { type: string, maxLength: 200, description: "Subject; empty is nobody, as it has to be when health is normal" }
+        tickets: { type: array, maxItems: 20, items: { type: integer, minimum: 1 } }
+    Daily:
+      type: object
+      required: [day, rev, attendance, health, yesterday, plan, blockers, helper, tickets, submitted, updated]
+      properties:
+        day: { type: string, format: date }
+        rev: { type: integer }
+        attendance: { $ref: "#/components/schemas/Attendance" }
+        health: { $ref: "#/components/schemas/Health" }
+        yesterday: { type: string }
+        plan: { type: string }
+        blockers: { type: string }
+        helper: { anyOf: [{ $ref: "#/components/schemas/Who" }, { type: "null" }] }
+        tickets: { type: array, items: { $ref: "#/components/schemas/DailyTicket" } }
+        submitted: { type: [string, "null"], format: date-time, description: "The first time; null is a draft" }
+        updated: { type: string, format: date-time }
+    DailyTicket:
+      type: object
+      description: A linked ticket, with its title and state now
+      required: [id, kind, title, state]
+      properties:
+        id: { type: integer }
+        kind: { $ref: "#/components/schemas/Kind" }
         title: { type: string }
-        event: { $ref: "#/components/schemas/Event" }
+        state: { $ref: "#/components/schemas/State" }
+    TeamDailyEntry:
+      type: object
+      required: [who, expected, daily]
+      properties:
+        who: { $ref: "#/components/schemas/Who" }
+        expected: { type: boolean, description: "Counts among those who should report that day; false for deactivated people who did" }
+        daily: { anyOf: [{ $ref: "#/components/schemas/Daily" }, { type: "null" }], description: "Null when nothing was submitted, whether or not there is a draft" }
     Progress:
       type: object
       required: [who, inactive, todo, doing, review, returned, dueSoon, overdue, longest]

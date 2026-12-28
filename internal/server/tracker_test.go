@@ -218,7 +218,7 @@ func TestTrackerListsMatchContract(t *testing.T) {
 		}
 		return out
 	}
-	reasons := []error{tracker.ErrConflict, tracker.ErrUnavailable, tracker.ErrMissing, tracker.ErrInvalid, tracker.ErrSelfReview, tracker.ErrForbidden, tracker.ErrInactive}
+	reasons := []error{tracker.ErrConflict, tracker.ErrUnavailable, tracker.ErrMissing, tracker.ErrInvalid, tracker.ErrSelfReview, tracker.ErrForbidden, tracker.ErrInactive, tracker.ErrNotToday}
 	if n := len(property("Problem", "reason").Enum); n != len(reasons) {
 		t.Errorf("契約有 %d 種原因，port.go 有 %d 種錯誤", n, len(reasons))
 	}
@@ -240,6 +240,9 @@ func TestTrackerListsMatchContract(t *testing.T) {
 		"rank":       {enum(property("Fields", "rank")), tracker.Ranks()},
 		"File.type":  {enum(property("File", "type")), tracker.FileTypes()},
 		"Event.kind": {enum(property("Event", "kind")), strs(tracker.EventKinds())},
+		"Attendance": {enum(schemas["Attendance"].Value), strs(tracker.Attendances())},
+		"Health":     {enum(schemas["Health"].Value), strs(tracker.Healths())},
+		"DailyField": {enum(schemas["DailyField"].Value), strs(tracker.DailyFields())},
 		"Notice":     {enum(property("Notice", "reason")), strs(tracker.Reasons())},
 	} {
 		if !slices.Equal(pair[0], pair[1]) {
@@ -254,6 +257,14 @@ func TestTrackerListsMatchContract(t *testing.T) {
 		if max != f.MaxLen() {
 			t.Errorf("%s 的長度上限：契約 %d，port.go %d", f, max, f.MaxLen())
 		}
+	}
+	for _, f := range []string{"yesterday", "plan", "blockers"} {
+		if m := property("DailySave", f).MaxLength; m == nil || *m != tracker.MaxDailyText {
+			t.Errorf("日報的 %s 長度上限和 daily_port.go 不同", f)
+		}
+	}
+	if m := property("DailySave", "tickets").MaxItems; m == nil || *m != tracker.MaxDailyTickets {
+		t.Error("日報能連結幾張單，契約和 daily_port.go 不同")
 	}
 	if n := len(schemas["Fields"].Value.Properties); n != len(tracker.Fields()) {
 		t.Errorf("契約的 Fields 有 %d 個欄位，port.go 有 %d 個", n, len(tracker.Fields()))

@@ -6,6 +6,9 @@ import {DocPage} from './features/DocPage.tsx'
 import {HomePage} from './features/HomePage.tsx'
 import {Layout} from './features/Layout.tsx'
 import {SearchPage} from './features/search/SearchPage.tsx'
+import {MyDailyPage} from './features/tracker/daily/MyDailyPage.tsx'
+import {StandupPage} from './features/tracker/daily/StandupPage.tsx'
+import {TeamDailyPage} from './features/tracker/daily/TeamDailyPage.tsx'
 import {ListPage} from './features/tracker/ListPage.tsx'
 import {NewPage} from './features/tracker/NewPage.tsx'
 import {OverviewPage} from './features/tracker/overview/OverviewPage.tsx'
@@ -29,6 +32,9 @@ const trackerRoutes = [
   createRoute({getParentRoute: () => trackerRoute, path: '/new', validateSearch: strictly(searchRules.trackerNew), component: NewPage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/people', component: PeoplePage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/overview', validateSearch: strictly(searchRules.trackerOverview), component: OverviewPage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/daily', component: MyDailyPage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/daily/team', validateSearch: strictly(searchRules.trackerTeamDaily), component: TeamDailyPage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/daily/standup', validateSearch: strictly(searchRules.trackerStandup), component: StandupPage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/$id', component: TicketPage}),
 ] as const
 

@@ -3,8 +3,8 @@ import {contract} from '../core/contract.gen.ts'
 import {isLinkReason, linkReasons} from '../core/links.ts'
 import type {components} from './tracker/schema.gen.ts'
 
-/** 工單接口說的缺什麼、哪些欄位不合法；其他接口沒有。 */
-type Details = Partial<Pick<components['schemas']['Problem'], 'missing' | 'invalid'>>
+/** 工單接口說的缺什麼、哪些欄位不合法（日報的都在 daily）；其他接口沒有。 */
+type Details = Partial<Pick<components['schemas']['Problem'], 'missing' | 'invalid' | 'daily'>>
 
 export class ApiError extends Error {
   readonly status: number
@@ -12,6 +12,7 @@ export class ApiError extends Error {
   readonly code: string
   readonly missing: NonNullable<Details['missing']>
   readonly invalid: NonNullable<Details['invalid']>
+  readonly daily: NonNullable<Details['daily']>
   constructor(status: number, code: string, message: string, details: Details = {}) {
     super(message)
     this.name = 'ApiError'
@@ -19,6 +20,7 @@ export class ApiError extends Error {
     this.code = code
     this.missing = details.missing ?? []
     this.invalid = details.invalid ?? []
+    this.daily = details.daily ?? []
   }
 }
 

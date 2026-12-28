@@ -98,10 +98,10 @@ const longHandoff =
   '第二次進場仍會發生： 1. 離開房間 2. 再加入同一個房間 預期第二次進場也看到正確的血量，實際上血量停在離開之前的數字，要等到下一次受傷才會更新；房主換過一次武器之後一定會發生，沒有換過武器時大約三次會有一次，兩個平台都一樣，附上的影片從第四十秒開始看得最清楚。'
 const eventOf = (id: number, event: number) => tickets[id]!.events.find((e) => e.id === event)!
 const initialNotices: TrackerNotice[] = [
-  {id: 9, reason: 'turn', read: false, ticket: 115, title: returned.title, event: eventOf(115, 5)},
-  {id: 8, reason: 'comment', read: false, ticket: 102, title: mine.title, event: comment},
-  {id: 7, reason: 'turn', read: false, ticket: 101, title: reviewing.title, event: eventOf(101, 2)},
-  {id: 6, reason: 'turn', read: false, ticket: 115, title: returned.title, event: eventOf(115, 3)},
+  {id: 9, reason: 'turn', read: false, ticket: 115, title: returned.title, event: eventOf(115, 5), daily: null},
+  {id: 8, reason: 'comment', read: false, ticket: 102, title: mine.title, event: comment, daily: null},
+  {id: 7, reason: 'turn', read: false, ticket: 101, title: reviewing.title, event: eventOf(101, 2), daily: null},
+  {id: 6, reason: 'turn', read: false, ticket: 115, title: returned.title, event: eventOf(115, 3), daily: null},
 ]
 
 export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow' | 'people' | 'setPerson' | 'home' | 'counts' | 'tickets' | 'create' | 'notices' | 'readNotices' | 'readTicket'> {
@@ -201,7 +201,7 @@ export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow'
     },
     async readTicket(id, upTo, signal) {
       await wait(delayMs, signal)
-      notices = notices.map((n) => (n.ticket === id && n.event.id <= upTo ? {...n, read: true} : n))
+      notices = notices.map((n) => (n.ticket === id && (n.event?.id ?? 0) <= upTo ? {...n, read: true} : n))
     },
   }
 }

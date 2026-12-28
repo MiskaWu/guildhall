@@ -128,6 +128,7 @@ func serve(ctx context.Context, cfg server.Config, logger *slog.Logger, out outs
 	if storage.Tracker != nil {
 		app.UseTracker(storage.Tracker)
 		app.UseOverview(storage.Overview)
+		app.UseDaily(storage.Daily)
 	}
 	if cfg.Discord != nil {
 		// 比資料庫先停：進行中的收錄還要寫資料庫。
