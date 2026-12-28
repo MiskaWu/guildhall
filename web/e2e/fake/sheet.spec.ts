@@ -51,6 +51,26 @@ for (const [name, viewport] of [['桌面', {width: 1280, height: 800}], ['手機
       await fullyVisible(page, 2, 30)
     })
 
+    test('整列內容裡的連結開在新分頁，表格留在原位', async ({page, context}) => {
+      await context.route('https://example.invalid/**', (route) => route.fulfill({contentType: 'text/html; charset=utf-8', body: '<p>別的網站</p>'}))
+      await page.goto(url('甘特圖', 'B6'))
+      const opened = context.waitForEvent('page')
+      await page.getByRole('complementary', {name: '整列內容'}).getByRole('link', {name: '打開連結'}).click()
+      const other = await opened
+      await expect(other.getByText('別的網站')).toBeVisible()
+      expect(other.url()).toBe('https://example.invalid/art/hero#v3')
+      expect(await other.evaluate(() => [window.opener, document.referrer])).toEqual([null, ''])
+      await fullyVisible(page, 6, 1)
+    })
+
+    test('點的那一欄和它的連結不用捲就看得到；點名稱那一格回到最上面', async ({page}) => {
+      await page.goto(url('甘特圖', 'G4'))
+      const panel = page.getByRole('complementary', {name: '整列內容'})
+      await expect(panel.getByRole('link', {name: '打開連結'})).toBeInViewport({ratio: 1})
+      await cell(page, 4, 1).click()
+      await expect(panel.getByRole('heading', {name: '第二章劇本'})).toBeInViewport({ratio: 1})
+    })
+
     test('方向鍵走到畫面外，表格跟著捲；Escape 收起整列內容，還能接著走', async ({page}) => {
       await page.goto('/docs/schedule')
       await cell(page, 4, 1).click()

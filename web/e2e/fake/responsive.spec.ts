@@ -118,6 +118,7 @@ const pages: [string, string, RegExp][] = [
   ['文件頁（舊版）', `/docs/${seed.doc.id}?v=1`, /這不是最新版/],
   ['試算表', '/docs/schedule', /第一章劇本/],
   ['試算表（停在某一格）', '/docs/schedule?v=2&sheet=甘特圖&cell=B12', /複製這一格的連結/],
+  ['試算表（有連結的格子）', '/docs/schedule?v=2&sheet=甘特圖&cell=B6', /打開連結/],
   ['試算表（舊版）', '/docs/schedule?v=1', /這不是最新版/],
   ['找不到', '/docs/not-exist', /找不到，或你沒有權限查看/],
   ['收錄頁', '/capture', /收錄一次分享/],

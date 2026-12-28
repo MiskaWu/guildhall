@@ -2,15 +2,16 @@ import {columnName, type Cell, type Sheet, type Style, type Workbook} from '../c
 
 // 假資料的試算表：一份合成的排程，畫面上會遇到的樣子都有（甘特圖、合併、凍結、很長的字、很多列、空的工作表）。
 
-type Look = Style & {t?: string}
+type Look = Style & {t?: string; l?: string}
 const looks: Style[] = [{}]
-const cellOf = (c: number, {t, ...style}: Look): Cell => {
+const cellOf = (c: number, {t, l, ...style}: Look): Cell => {
   const key = JSON.stringify(style)
   let s = looks.findIndex((l) => JSON.stringify(l) === key)
   if (s < 0) s = looks.push(style) - 1
-  return {c, ...(t ? {t} : {}), ...(s ? {s} : {})}
+  return {c, ...(t ? {t} : {}), ...(s ? {s} : {}), ...(l ? {l} : {})}
 }
 const text = (t: string, more: Style = {}): Look => ({t, ...more})
+const link = (t: string, l: string): Look => ({t, l, color: '#1155cc'})
 const head = (t: string) => text(t, {bold: true, fill: '#d9d9d9'})
 
 function sheet(name: string, widths: number[], rows: (Look | string | undefined)[][], more: Partial<Sheet> = {}): Sheet {
@@ -36,20 +37,25 @@ const tasks: [group: string, name: string, who: string, state: string, from: num
   ['音效', '配音錄製', '小路', '未開始', 6, 2, '錄音室只有 2/15 那一週有空'],
 ]
 
+const links: Record<string, string> = {
+  主角立繪: 'https://example.invalid/art/hero#v3',
+  '結局分支要等企劃確認': 'https://example.invalid/docs/endings',
+}
+
 const plan = sheet(
   '甘特圖',
   [72, 150, 64, 72, 88, 88, 210, ...Array<number>(weeks).fill(50)],
   [
-    [text('春季改版排程（示範），週一開會前更新', {bold: true})],
+    [{...link('春季改版排程（示範），週一開會前更新', 'https://example.invalid/meetings'), bold: true}],
     [...['分類', '項目', '負責', '狀態', '開始', '結束', '說明'].map(head), ...Array.from({length: weeks}, (_, i) => head(date(i * 7).slice(5)))],
     ...tasks.map(([group, name, who, state, from, length, note], i): (Look | string | undefined)[] => [
       tasks[i - 1]?.[0] === group ? undefined : text(group, {bold: true, fill: colors[group]![0]}),
-      name,
+      links[name] ? link(name, links[name]) : name,
       who,
       states[state] ? text(state, {fill: states[state]}) : state,
       text(date(from * 7), {align: 'right'}),
       text(date((from + length - 1) * 7 + 4), {align: 'right'}),
-      note,
+      note && links[note] ? link(note, links[note]) : note,
       ...Array.from({length: weeks}, (_, w) => (w >= from && w < from + length ? {fill: colors[group]![1]} : undefined)),
     ]),
   ],
@@ -78,8 +84,9 @@ export const scheduleBook: Workbook = {
   charts: 0,
   filters: 1,
   rules: 0,
+  links: 1,
 }
-export const scheduleV1Book: Workbook = {...scheduleBook, sheets: [content], pictures: 0, filters: 0}
+export const scheduleV1Book: Workbook = {...scheduleBook, sheets: [content], pictures: 0, filters: 0, links: 0}
 
 /** 和伺服器一樣，每格一行：「[甘特圖 B3] 第一章劇本」。 */
 export const textOf = (book: Workbook): string =>

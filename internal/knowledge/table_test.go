@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -58,7 +59,7 @@ func TestTable(t *testing.T) {
 		`{"name":"藏起來的","frozenRows":0,"frozenCols":0,"widths":[],"rows":[],"merges":[],"cut":false}],` +
 		`"styles":[{},{"color":"#ffffff","bold":true,"italic":true,"strike":true},{"color":"#990000","align":"center"},{"fill":"#a0c0e0"},` +
 		`{"fill":"#b6d7a8","align":"right"},{"fill":"#b6d7a8"},{"fill":"#102030"},{"fill":"#ffff00"},{"align":"right"},{"align":"center"}],` +
-		`"pictures":2,"charts":1,"filters":2,"rules":2}`
+		`"pictures":2,"charts":1,"filters":2,"rules":2,"links":0}`
 	want = strings.Replace(want, `[75,145,75,24,24,75]`, `[75,145,75,24,24]`, 1)
 	js, _ := json.Marshal(got)
 	if string(js) != want {
@@ -128,6 +129,7 @@ func TestTableRefusesWhatItCannotLayOut(t *testing.T) {
 		"樣式壞了":  {"xl/styles.xml", `<styleSheet>`},
 		"佈景壞了":  {"xl/theme/theme1.xml", `<theme>`},
 		"圖壞了":   {"xl/drawings/drawing1.xml", `<wsDr>`},
+		"網址表壞了": {"xl/worksheets/sheet1.xml", `<worksheet><c><v>1</v></c><hyperlink ref="A1" id="a"/></worksheet>`, "xl/worksheets/_rels/sheet1.xml.rels", `<Relationships>`},
 	} {
 		if w, err := Table("a.xlsx", office(t, parts...)); err == nil {
 			t.Errorf("%s：沒有回錯誤 %+v", name, w)
@@ -179,6 +181,92 @@ func TestTableCutsRepeatedText(t *testing.T) {
 	}
 	if s := w.Sheets[0]; !s.Cut || len(s.Rows[0].Cells) != maxExpanded/long {
 		t.Errorf("留下 %d 格，有沒有說少了：%v", len(s.Rows[0].Cells), s.Cut)
+	}
+}
+
+// linksOf 是表格上的每一個連結，例如「B3 https://…」。
+func linksOf(w Workbook) []string {
+	var out []string
+	for _, s := range w.Sheets {
+		for _, r := range s.Rows {
+			for _, c := range r.Cells {
+				if c.Link != "" {
+					out = append(out, cellName(r.N, c.Col)+" "+c.Link)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// 連結只給 http 與 https 的網址；其他的、沒有字可以點的，算進「沒顯示的連結」。
+func TestTableLinks(t *testing.T) {
+	const targets = `<Relationships><Relationship Id="web" Target="https://a.example/文件?q=1&amp;r=2"/><Relationship Id="tab" Target="HTTP://a.example/edit?gid=7"/>` +
+		`<Relationship Id="whole" Target=" https://a.example/x#top "/><Relationship Id="mail" Target="mailto:a@a.example"/><Relationship Id="js" Target="javascript:alert(1)"/>` +
+		`<Relationship Id="file" Target="file:///c:/a.xlsx"/><Relationship Id="ftp" Target="ftp://a.example/x"/><Relationship Id="near" Target="//a.example/x"/><Relationship Id="bare" Target="https:///x"/><Relationship Id="odd" Target="https://a.example/%zz"/></Relationships>`
+	row := func(formula string) string {
+		return `<c r="A1" t="str"><f>` + formula + `</f><v>字</v></c><c r="C1" t="str"><v>字</v></c>`
+	}
+	for name, c := range map[string]struct {
+		cells, links string
+		want         []string
+		left         int
+	}{
+		"網址原樣給":          {row(""), `<hyperlink ref="A1" r:id="web"/>`, []string{"A1 https://a.example/文件?q=1&r=2"}, 0},
+		"井號後面另外寫的接回去":    {row(""), `<hyperlink ref="A1" r:id="tab" location="gid=7"/>`, []string{"A1 http://a.example/edit?gid=7#gid=7"}, 0},
+		"網址自己有井號就不再接":    {row(""), `<hyperlink ref="A1" r:id="whole" location="again"/>`, []string{"A1 https://a.example/x#top"}, 0},
+		"不是網址的只計數":       {row(""), `<hyperlink ref="A1" r:id="mail"/><hyperlink ref="A1" r:id="js"/><hyperlink ref="A1" r:id="file"/><hyperlink ref="A1" r:id="ftp"/><hyperlink ref="A1" r:id="near"/><hyperlink ref="A1" r:id="bare"/><hyperlink ref="A1" r:id="odd"/>`, nil, 7},
+		"指到別格、查不到編號":     {row(""), `<hyperlink ref="A1" location="排程!B3"/><hyperlink ref="A1" r:id="none"/>`, nil, 2},
+		"格子沒有字、不存在、寫錯":   {row("") + `<c r="D1" s="1"/>`, `<hyperlink ref="D1" r:id="web"/><hyperlink ref="B1" r:id="web"/><hyperlink ref="A9:B9" r:id="web"/><hyperlink ref="?" r:id="web"/>`, nil, 4},
+		"一段範圍裡有字的都有":     {`<c r="A1"><v>1</v></c><c r="B1"><v>1</v></c><c r="C1"><v>1</v></c><c r="B2"><v>1</v></c><c r="C2" s="1"/><c r="A3"><v>1</v></c><c r="B4"><v>1</v></c>`, `<hyperlink ref="B1:C3" r:id="web"/>`, []string{"B1 https://a.example/文件?q=1&r=2", "C1 https://a.example/文件?q=1&r=2", "B2 https://a.example/文件?q=1&r=2"}, 0},
+		"公式直接寫網址":        {row(`hyperlink( "https://a.example/""x""" , "字")`), "", []string{`A1 https://a.example/"x"`}, 0},
+		"公式只有網址":         {row(`HYPERLINK("https://a.example")`), "", []string{"A1 https://a.example"}, 0},
+		"公式的網址是算出來的":     {row(`HYPERLINK("https://a.example/"&amp;B1,"字")`), "", nil, 1},
+		"公式指到別格":         {row(`HYPERLINK("#gid=1","字")`), "", nil, 1},
+		"公式算不出來，但檔案另外寫了": {row(`HYPERLINK(B1,"字")`), `<hyperlink ref="A1" r:id="web"/>`, []string{"A1 https://a.example/文件?q=1&r=2"}, 0},
+		"別的公式裡提到的不算":     {row(`IF(B1,HYPERLINK("https://a.example","字"),"")`), "", nil, 0},
+		"公式的結果沒有字":       {`<c r="A1" s="1" t="str"><f>HYPERLINK("https://a.example","")</f><v></v></c>`, "", nil, 0},
+		"同一格寫了兩次，後面的才算數": {row(""), `<hyperlink ref="A1" r:id="tab"/><hyperlink ref="A1" r:id="web"/>`, []string{"A1 https://a.example/文件?q=1&r=2"}, 0},
+	} {
+		w, err := Table("a.xlsx", office(t, "xl/styles.xml", tableStyles, "xl/worksheets/_rels/sheet1.xml.rels", targets,
+			"xl/worksheets/sheet1.xml", `<worksheet xmlns:r="r"><sheetData>`+c.cells+`</sheetData><hyperlinks>`+c.links+`</hyperlinks></worksheet>`))
+		if err != nil {
+			t.Errorf("%s：%v", name, err)
+		} else if got := linksOf(w); !slices.Equal(got, c.want) || w.Links != c.left {
+			t.Errorf("%s：連結 %q 沒顯示 %d，要 %q 沒顯示 %d", name, got, w.Links, c.want, c.left)
+		}
+	}
+}
+
+// 連結屬於哪一張工作表要分清楚：編號每張各自從頭算。
+func TestTableLinksOfEachSheet(t *testing.T) {
+	sheet := `<worksheet><c><v>1</v></c><hyperlink ref="A1" id="a"/></worksheet>`
+	w, err := Table("a.xlsx", workbook(t, "xl/worksheets/sheet1.xml", sheet, "xl/worksheets/sheet2.xml", sheet,
+		"xl/worksheets/_rels/sheet1.xml.rels", `<Relationships><Relationship Id="a" Target="https://one.example"/></Relationships>`,
+		"xl/worksheets/_rels/sheet2.xml.rels", `<Relationships><Relationship Id="a" Target="https://two.example"/></Relationships>`))
+	if got := linksOf(w); err != nil || !slices.Equal(got, []string{"A1 https://one.example", "A1 https://two.example"}) {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
+// 小小的檔案可以把一個很長的網址放到整張表、或把整張表指上很多次：送出的大小與花的時間都有上限，放不下的說出來。
+func TestTableLimitsLinks(t *testing.T) {
+	const rows, long = 2000, 1 << 16
+	sheet := func(links string) []byte {
+		return office(t, "xl/worksheets/sheet1.xml", `<worksheet>`+strings.Repeat(`<row><c><v>1</v></c></row>`, rows)+links+`</worksheet>`,
+			"xl/worksheets/_rels/sheet1.xml.rels", `<Relationships><Relationship Id="long" Target="https://a.example/`+strings.Repeat("a", long)+`"/><Relationship Id="short" Target="https://a.example"/></Relationships>`)
+	}
+	w, err := Table("a.xlsx", sheet(`<hyperlink ref="A1:A1048576" id="long"/>`))
+	if n := len(linksOf(w)); err != nil || w.Links != 1 || n == 0 || n*long > maxExpanded {
+		t.Errorf("很長的網址：%d 格有連結，沒顯示 %d，%v", n, w.Links, err)
+	}
+	w, err = Table("a.xlsx", sheet(strings.Repeat(`<hyperlink ref="A1:A1048576" id="short"/>`, 1000)))
+	if left := 1000 - 4*maxCells/(2*rows); err != nil || len(linksOf(w)) != rows || w.Links != left {
+		t.Errorf("指上很多次：%d 格有連結，沒顯示 %d（要 %d），%v", len(linksOf(w)), w.Links, left, err)
+	}
+	w, err = Table("a.xlsx", sheet(strings.Repeat(`<hyperlink ref="B1:B1048576" id="short"/>`, 300)+`<hyperlink ref="A1" id="short"/>`))
+	if err != nil || len(linksOf(w)) != 0 || w.Links != 301 {
+		t.Errorf("指上很多次空的欄：%d 格有連結，沒顯示 %d，%v", len(linksOf(w)), w.Links, err)
 	}
 }
 

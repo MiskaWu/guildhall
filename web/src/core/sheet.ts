@@ -3,6 +3,7 @@
 import type {components} from '../api/schema.gen.ts'
 import {readableOn} from './branding.ts'
 import type {Segment} from './search.ts'
+import {safeHttpUrl} from './url.ts'
 
 type S = components['schemas']
 export type Workbook = S['Workbook']
@@ -161,11 +162,13 @@ export function headerRow(sheet: Sheet, styles: readonly Style[]): number | null
   return named.length > 1 && standsOut ? sheet.rows[i]!.n : null
 }
 
-/** fill 是這一格的底色，ink 是底色上的字色；沒有底色就都沒有。 */
-export type Field = {col: number; label: string; text: string; fill?: string; ink?: string}
+/** fill 是這一格的底色，ink 是底色上的字色；沒有底色就都沒有。link 是這一格的字連到的網址。 */
+export type Field = {col: number; label: string; text: string; fill?: string; ink?: string; link?: string}
 export type RowView = {
   /** 這一列叫什麼：名稱那一欄的字；那一欄空著就用第一格的。 */
   title: string
+  /** 名稱那一格連到的網址。 */
+  link?: string
   fields: Field[]
   /** 甘特圖那種只塗色的欄位：每一欄的顏色，和塗到的範圍。 */
   bars: {fills: (string | undefined)[]; ranges: string} | null
@@ -192,9 +195,13 @@ export function viewOf(sheet: Sheet, styles: readonly Style[]): SheetView {
   return {grid: gridOf(sheet), header, name: name?.[0] ?? -1, bars: bars.length > 1 ? bars.sort((a, b) => a - b) : []}
 }
 
+/** 這一格的字連到的網址；沒有就是 undefined。 */
+export const linkOf = (c: Cell | undefined): string | undefined => safeHttpUrl(c?.l)
+
 /** 一整列攤開來看：有字的每一欄一行，前面是欄位名稱。 */
 export function rowView({grid, header, bars, ...view}: SheetView, styles: readonly Style[], row: number): RowView {
   const shown = (at: At) => grid.at(originOf(grid, at))
+  const withLink = (c: Cell | undefined) => (linkOf(c) ? {link: linkOf(c)} : {})
   const label = (col: number) => (header !== null && shown({row: header, col})?.t) || columnName(col)
   const own = grid.cells(row).filter((c) => c.t)
   const name = own.find((c) => c.c === view.name) ?? own[0]
@@ -208,7 +215,7 @@ export function rowView({grid, header, bars, ...view}: SheetView, styles: readon
     .sort((a, b) => a.c - b.c)
     .map((c): Field => {
       const look = styleOf(styles, c)
-      return {col: c.c, label: label(c.c), text: c.t!, ...(colored(look) ? {fill: look.fill, ink: inkOf(look).light} : {})}
+      return {col: c.c, label: label(c.c), text: c.t!, ...(colored(look) ? {fill: look.fill, ink: inkOf(look).light} : {}), ...withLink(c)}
     })
   const fills = bars.map((col) => {
     const c = grid.at({row, col})
@@ -223,7 +230,7 @@ export function rowView({grid, header, bars, ...view}: SheetView, styles: readon
     const [a, b] = [label(bars[from]!), label(bars[i]!)]
     ranges.push(a === b ? a : `${a} 到 ${b}`)
   }
-  return {title: name?.t ?? '', fields, bars: ranges.length ? {fills, ranges: ranges.join('、')} : null}
+  return {title: name?.t ?? '', ...withLink(name), fields, bars: ranges.length ? {fills, ranges: ranges.join('、')} : null}
 }
 
 /** 沒有被別的格子擋住時，字可以往右寫到哪一欄為止（不含）。靠右、置中的不會往右。 */
@@ -261,12 +268,13 @@ function mirrored(color: string): string {
 }
 
 /** 畫面沒有畫出來的東西，一句話；都畫出來了就是空字串。 */
-export function missingNote(book: Pick<Workbook, 'pictures' | 'charts' | 'filters' | 'rules' | 'sheets'>): string {
+export function missingNote(book: Pick<Workbook, 'pictures' | 'charts' | 'filters' | 'rules' | 'links' | 'sheets'>): string {
   const left = [
     book.pictures && `${book.pictures} 張圖片`,
     book.charts && `${book.charts} 個圖表`,
     book.filters && `${book.filters} 張表的篩選`,
     book.rules && `${book.rules} 條依條件上色的規則`,
+    book.links && `${book.links} 個在這裡打不開的連結`,
   ].filter(Boolean)
   if (book.sheets.some((s) => s.cut)) left.push('放不下的列或欄（這份表太大）')
   return left.length ? `未顯示 ${left.join('、')}，下載原檔可以看到。` : ''

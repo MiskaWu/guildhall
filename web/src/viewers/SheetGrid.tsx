@@ -1,5 +1,5 @@
 import {useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent} from 'react'
-import {cellName, colored, columnName, countUpTo, inkOf, markText, originOf, reachOf, step, type At, type Cell, type Grid, type Style} from '../core/sheet.ts'
+import {cellName, colored, columnName, countUpTo, inkOf, linkOf, markText, originOf, reachOf, step, type At, type Cell, type Grid, type Style} from '../core/sheet.ts'
 import styles from './sheet.module.css'
 
 // 只畫看得到的那一塊：幾千列的表在手機上全部畫出來會卡。列一律同高，位置用算的。
@@ -141,7 +141,7 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
               ...(look.align ? {textAlign: look.align, width: '100%'} : {}),
               ...(look.bold ? {fontWeight: 700} : {}),
               ...(look.italic ? {fontStyle: 'italic'} : {}),
-              ...(look.strike ? {textDecoration: 'line-through'} : {}),
+              ...(look.strike || linkOf(c) ? {textDecoration: [look.strike && 'line-through', linkOf(c) && 'underline'].filter(Boolean).join(' ')} : {}),
             }}
           >
             {markText(c.t.slice(0, 300), query).map((s, i) => (s.hit ? <mark key={i}>{s.text}</mark> : s.text))}

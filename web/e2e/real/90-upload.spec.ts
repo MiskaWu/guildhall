@@ -3,7 +3,7 @@ import {mkdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {seed, stateFor, upload} from './data.ts'
 import {dropFileOnto, openUpload} from '../support.ts'
-import {workbook} from './xlsx.ts'
+import {linked, workbook} from './xlsx.ts'
 
 // 真伺服器模式。會改資料（記憶體儲存），所以檔名排在最後；整個資料夾一個接一個跑。
 test.use({storageState: stateFor('alice')})
@@ -105,6 +105,8 @@ test('上傳試算表：打開就是有底色的表格；搜尋結果停在那�
   await expect(row).toContainText(marker)
   await expect(row).toContainText('B40')
   await expect(row).toContainText('狀態完成')
+  await expect(row.getByRole('link')).toHaveAttribute('href', linked)
+  await expect(page.getByText('未顯示 1 個在這裡打不開的連結，下載原檔可以看到。')).toBeVisible()
   await expect(page.getByRole('gridcell', {name: '完成'})).toHaveCSS('background-color', 'rgb(147, 196, 125)')
 
   const table = `/api/docs/${doc}/versions/1/sheets`

@@ -48,6 +48,24 @@ func (b *book) read(name string, into func([]byte) error) error {
 	return nil
 }
 
+// targets lists what a part refers to, by the id it uses: other parts, or
+// addresses outside the file.
+func (b *book) targets(part string) (map[string]string, error) {
+	var in struct {
+		Links []struct {
+			ID     string `xml:"Id,attr"`
+			Target string `xml:"Target,attr"`
+		} `xml:"Relationship"`
+	}
+	dir, file := path.Split(part)
+	err := b.read(dir+"_rels/"+file+".rels", func(d []byte) error { return xml.Unmarshal(d, &in) })
+	out := map[string]string{}
+	for _, l := range in.Links {
+		out[l.ID] = l.Target
+	}
+	return out, err
+}
+
 func openBook(z *zip.Reader) (*book, error) {
 	b := &book{z: z, budget: maxExpanded}
 	var index struct {
@@ -59,35 +77,26 @@ func openBook(z *zip.Reader) (*book, error) {
 			ID   string `xml:"id,attr"` // r:id; sheetId is another number
 		} `xml:"sheets>sheet"`
 	}
-	var links struct {
-		Links []struct {
-			ID     string `xml:"Id,attr"`
-			Target string `xml:"Target,attr"`
-		} `xml:"Relationship"`
-	}
+	var targets map[string]string
 	if err := errors.Join(
 		b.read("xl/sharedStrings.xml", func(d []byte) (err error) { b.cells.pool, err = sharedStrings(d); return }),
 		b.read(stylesPart, func(d []byte) (err error) { b.cells.formats, err = cellFormats(d); return }),
 		b.read("xl/workbook.xml", func(d []byte) error { return xml.Unmarshal(d, &index) }),
-		b.read("xl/_rels/workbook.xml.rels", func(d []byte) error { return xml.Unmarshal(d, &links) }),
+		func() (err error) { targets, err = b.targets("xl/workbook.xml"); return }(),
 	); err != nil {
 		return nil, err
 	}
 	b.cells.date1904 = index.Properties.Date1904 == "1" || index.Properties.Date1904 == "true"
 
 	for _, s := range index.Sheets {
-		for _, l := range links.Links {
-			if l.ID != s.ID {
-				continue
-			}
-			part := path.Join("xl", l.Target)
-			if strings.HasPrefix(l.Target, "/") {
-				part = l.Target[1:]
-			}
-			name := []rune(strings.Join(strings.Fields(s.Name), " "))
-			if sheetPart.MatchString(part) && len(name) > 0 {
-				b.sheets = append(b.sheets, sheetRef{part, string(name[:min(len(name), 100)])})
-			}
+		target := targets[s.ID]
+		part := path.Join("xl", target)
+		if strings.HasPrefix(target, "/") {
+			part = target[1:]
+		}
+		name := []rune(strings.Join(strings.Fields(s.Name), " "))
+		if sheetPart.MatchString(part) && len(name) > 0 {
+			b.sheets = append(b.sheets, sheetRef{part, string(name[:min(len(name), 100)])})
 		}
 	}
 	// A sheet the workbook does not name is still read, under its file name.
@@ -162,6 +171,7 @@ type rawCell struct {
 	row, col          int // the first row is 1, the first column 0
 	ref               string
 	kind, style, text string
+	formula           string
 }
 
 // each reads a sheet. Every cell goes to cell, and what stands around the
@@ -194,15 +204,16 @@ func (c *cells) each(data []byte, cell func(rawCell) error, other func(xml.Start
 			continue
 		}
 		var in struct {
-			Value  *string  `xml:"v"`
-			Inline []string `xml:"is>t"`
-			Runs   []string `xml:"is>r>t"`
+			Formula string   `xml:"f"`
+			Value   *string  `xml:"v"`
+			Inline  []string `xml:"is>t"`
+			Runs    []string `xml:"is>r>t"`
 		}
 		if err := d.DecodeElement(&in, &e); err != nil {
 			return err
 		}
 		// Files may leave out where a cell is; it then follows the one before it.
-		r := rawCell{row: max(row, 1), col: col + 1, ref: attrOf(e, "r"), kind: attrOf(e, "t"), style: attrOf(e, "s")}
+		r := rawCell{row: max(row, 1), col: col + 1, ref: attrOf(e, "r"), kind: attrOf(e, "t"), style: attrOf(e, "s"), formula: in.Formula}
 		if at, across, ok := cellAt(r.ref); ok {
 			r.row, r.col = at, across
 		} else if r.ref == "" {

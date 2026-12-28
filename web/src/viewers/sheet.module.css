@@ -53,7 +53,9 @@
 .fields { margin: 0; display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 7px 14px; font-size: 14.5px; }
 .fields dt { color: var(--color-muted); overflow-wrap: anywhere; }
 .fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.fields dd[data-now] { outline: 2px solid var(--color-primary); outline-offset: 3px; border-radius: 3px; }
+.fields dd[data-now] { outline: 2px solid var(--color-primary); outline-offset: 3px; border-radius: 3px; scroll-margin: 8px; }
+.out { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; width: fit-content; min-height: 32px; font-size: 14.5px; }
+.out small { font: 13px var(--font-mono); color: var(--color-muted); overflow-wrap: anywhere; }
 .chip { border-radius: 6px; padding: 2px 8px; display: inline-block; }
 .whole { overflow-wrap: anywhere; white-space: pre-wrap; }
 .bars { display: flex; gap: 2px; }
@@ -68,4 +70,5 @@
   .main { flex-direction: column; }
   .panel { flex: 0 1 auto; max-height: 58%; border-left: 0; border-top: 1px solid var(--color-border); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / .28); z-index: 1; }
   .grid { min-height: 0; }
+  .out { min-height: 44px; }
 }

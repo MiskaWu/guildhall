@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,8 +20,8 @@ import (
 //
 // For that reason hidden sheets, rows and columns are shown. Formulas show
 // their stored result. Left out, but counted so that readers can be told:
-// pictures, charts, filters, and colours that depend on a rule (conditional
-// formatting).
+// pictures, charts, filters, colours that depend on a rule (conditional
+// formatting), and links to anything but a web address.
 type Workbook struct {
 	Sheets   []Sheet `json:"sheets"`
 	Styles   []Style `json:"styles"` // Cell.Style is an index; the first is the plain one
@@ -28,6 +29,7 @@ type Workbook struct {
 	Charts   int     `json:"charts"`
 	Filters  int     `json:"filters"` // sheets that have one
 	Rules    int     `json:"rules"`
+	Links    int     `json:"links"` // left out; the others are on their cells
 }
 
 // Sheet holds the cells that show something: text or a fill.
@@ -50,6 +52,7 @@ type Cell struct {
 	Col   int    `json:"c"` // A is 0
 	Text  string `json:"t,omitempty"`
 	Style int    `json:"s,omitempty"`
+	Link  string `json:"l,omitempty"` // a web address, http or https
 }
 
 // Merge is a cell that covers its neighbours; Row counts from 1, Col from 0.
@@ -90,13 +93,13 @@ func Table(name string, raw []byte) (Workbook, error) {
 	if err != nil {
 		return Workbook{}, err
 	}
-	t := tables{book: b, seen: map[Style]int{{}: 0}, cells: maxCells, text: maxExpanded,
+	t := tables{book: b, seen: map[Style]int{{}: 0}, cells: maxCells, text: maxExpanded, steps: 4 * maxCells,
 		out: Workbook{Sheets: []Sheet{}, Styles: []Style{{}}}}
 	if t.looks, err = b.looks(); err != nil {
 		return Workbook{}, err
 	}
 	for _, s := range b.sheets {
-		if err := b.read(s.part, func(data []byte) error { return t.add(s.name, data) }); err != nil {
+		if err := b.read(s.part, func(data []byte) error { return t.add(s, data) }); err != nil {
 			return Workbook{}, err
 		}
 	}
@@ -116,6 +119,7 @@ type tables struct {
 	looks       []Style // by the style number a cell carries
 	seen        map[Style]int
 	cells, text int // how many cells and how much text may still be added
+	steps       int // how many cells may still be looked at to place links
 	out         Workbook
 }
 
@@ -148,12 +152,13 @@ func elements(data []byte, each func(xml.StartElement)) error {
 }
 
 // add reads one sheet.
-func (t *tables) add(name string, data []byte) error {
-	s := Sheet{Name: name, Widths: []int{}, Rows: []Row{}, Merges: []Merge{}}
+func (t *tables) add(ref sheetRef, data []byte) error {
+	s := Sheet{Name: ref.name, Widths: []int{}, Rows: []Row{}, Merges: []Merge{}}
 	type span struct{ from, to, width int }
 	var spans []span
 	usual := pixels(8.43) // what a file that says nothing means
 	last, filtered := -1, false
+	var links []hyperlink
 
 	err := t.book.cells.each(data, func(c rawCell) error {
 		look := t.look(c.kind, c.style, c.text)
@@ -172,7 +177,11 @@ func (t *tables) add(name string, data []byte) error {
 		if n := len(r.Cells); r.N != c.row || n > 0 && r.Cells[n-1].Col >= c.col {
 			return fmt.Errorf("cell %.20q out of order", c.ref)
 		}
-		r.Cells = append(r.Cells, Cell{Col: c.col, Text: c.text, Style: t.number(look)})
+		link := ""
+		if c.text != "" {
+			link = linkFormula(c.formula)
+		}
+		r.Cells = append(r.Cells, Cell{Col: c.col, Text: c.text, Style: t.number(look), Link: link})
 		last = max(last, c.col)
 		return nil
 	}, func(e xml.StartElement) {
@@ -200,6 +209,8 @@ func (t *tables) add(name string, data []byte) error {
 			if ok1 && ok2 && r2 >= r1 && c2 >= c1 {
 				s.Merges = append(s.Merges, Merge{r1, c1, r2 - r1 + 1, c2 - c1 + 1})
 			}
+		case "hyperlink":
+			links = append(links, hyperlink{ref: attrOf(e, "ref"), id: attrOf(e, "id"), place: attrOf(e, "location")})
 		case "cfRule":
 			t.out.Rules++
 		case "autoFilter":
@@ -211,6 +222,9 @@ func (t *tables) add(name string, data []byte) error {
 	}
 	if filtered {
 		t.out.Filters++
+	}
+	if err := t.link(ref.part, &s, links); err != nil {
+		return err
 	}
 
 	bottom := 0
@@ -235,6 +249,104 @@ func (t *tables) add(name string, data []byte) error {
 	s.Merges = merges
 	t.out.Sheets = append(t.out.Sheets, s)
 	return nil
+}
+
+// hyperlink is a link as a sheet writes it, apart from the cells it is on. An
+// address is found by id, and its part after the # may stand in place; without
+// an id, place is somewhere in the workbook.
+type hyperlink struct{ ref, id, place string }
+
+// unread marks a cell whose link leads nowhere a page could go.
+const unread = "?"
+
+// link puts a sheet's links on its cells, and counts those it leaves out:
+// where they lead is not a web address, or they are on no cell with text.
+func (t *tables) link(part string, s *Sheet, links []hyperlink) error {
+	if len(links) > 0 {
+		targets, err := t.targets(part)
+		if err != nil {
+			return err
+		}
+		for _, l := range links {
+			address := targets[l.id]
+			if l.place != "" && !strings.Contains(address, "#") {
+				address += "#" + l.place
+			}
+			if address = webAddress(address); address == "" || !t.put(s.Rows, l.ref, address) {
+				t.out.Links++
+			}
+		}
+	}
+	for _, r := range s.Rows {
+		for i := range r.Cells {
+			if r.Cells[i].Link == unread {
+				r.Cells[i].Link = ""
+				t.out.Links++
+			}
+		}
+	}
+	return nil
+}
+
+// put sets the link of every cell with text in ref, "B3" or "B3:C9". It is
+// false when there is none, or when there was no room for all of them.
+func (t *tables) put(rows []Row, ref, link string) bool {
+	from, to, _ := strings.Cut(ref, ":")
+	top, left, ok := cellAt(from)
+	if !ok {
+		return false
+	}
+	bottom, right, ok := cellAt(to)
+	if !ok {
+		bottom, right = top, left
+	}
+	placed := false
+	first, _ := slices.BinarySearchFunc(rows, top, func(r Row, n int) int { return r.N - n })
+	for _, r := range rows[first:] {
+		if r.N > bottom {
+			break
+		}
+		if t.steps--; t.steps < 0 {
+			return false
+		}
+		first, _ := slices.BinarySearchFunc(r.Cells, left, func(c Cell, col int) int { return c.Col - col })
+		for i := first; i < len(r.Cells) && r.Cells[i].Col <= right; i++ {
+			if t.steps--; r.Cells[i].Text == "" {
+				continue
+			}
+			if t.text < len(link) {
+				return false
+			}
+			t.text -= len(link)
+			r.Cells[i].Link, placed = link, true
+		}
+	}
+	return placed
+}
+
+// webAddress is s when a page can link to it, otherwise empty.
+func webAddress(s string) string {
+	s = strings.TrimSpace(s)
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + s[len(u.Scheme):]
+}
+
+var linkCall = regexp.MustCompile(`(?i)^\s*HYPERLINK\(\s*(?:"((?:[^"]|"")*)"\s*[,)])?`)
+
+// linkFormula is where =HYPERLINK("https://…","text") leads: empty for other
+// formulas, and unread for an address that is worked out or not on the web.
+func linkFormula(formula string) string {
+	m := linkCall.FindStringSubmatch(formula)
+	if m == nil {
+		return ""
+	}
+	if link := webAddress(strings.ReplaceAll(m[1], `""`, `"`)); link != "" {
+		return link
+	}
+	return unread
 }
 
 // look is how a cell appears. Without an alignment of its own, a number stands

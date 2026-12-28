@@ -34,13 +34,18 @@ const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const text = (ref: string, value: string, style = 0) => `<c r="${ref}" s="${style}" t="inlineStr"><is><t>${value}</t></is></c>`
 
-/** 兩張工作表；「排程」有標題列、底色，字在 B40。 */
+/** B40 連到這裡。 */
+export const linked = 'https://example.invalid/tasks?sheet=2#gid=40'
+
+/** 兩張工作表；「排程」有標題列、底色，字在 B40；A40 的連結是信箱。 */
 export function workbook(marker: string): Buffer {
   return zip({
     'xl/workbook.xml': `<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="說明" sheetId="1" r:id="r1"/><sheet name="排程" sheetId="2" r:id="r2"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="r2" Type="${rel}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="r3" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
     'xl/styles.xml': `<styleSheet xmlns="${ns}"><fonts><font/><font><b/></font></fonts><fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF93C47D"/></patternFill></fill></fills><cellXfs><xf fontId="0" fillId="0"/><xf fontId="1" fillId="0"/><xf fontId="0" fillId="2"/></cellXfs></styleSheet>`,
     'xl/worksheets/sheet1.xml': `<worksheet xmlns="${ns}"><sheetData><row r="1">${text('A1', '這是自動測試產生的試算表')}</row></sheetData></worksheet>`,
-    'xl/worksheets/sheet2.xml': `<worksheet xmlns="${ns}"><sheetData><row r="1">${text('A1', '項目', 1)}${text('B1', '內容', 1)}${text('C1', '狀態', 1)}</row><row r="40">${text('A40', '40')}${text('B40', marker)}${text('C40', '完成', 2)}</row></sheetData></worksheet>`,
+    'xl/worksheets/sheet2.xml': `<worksheet xmlns="${ns}" xmlns:r="${rel}"><sheetData><row r="1">${text('A1', '項目', 1)}${text('B1', '內容', 1)}${text('C1', '狀態', 1)}</row><row r="40">${text('A40', '40')}${text('B40', marker)}${text('C40', '完成', 2)}</row></sheetData><hyperlinks><hyperlink r:id="r1" location="gid=40" ref="B40"/><hyperlink r:id="r2" ref="A40"/></hyperlinks></worksheet>`,
+    // 試算表軟體把 # 後面的部分另外存。
+    'xl/worksheets/_rels/sheet2.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="${rel}/hyperlink" Target="${linked.split('#')[0]}" TargetMode="External"/><Relationship Id="r2" Type="${rel}/hyperlink" Target="mailto:a@example.invalid" TargetMode="External"/></Relationships>`,
   })
 }

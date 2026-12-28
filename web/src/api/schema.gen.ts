@@ -515,6 +515,8 @@ export interface components {
             filters: number;
             /** @description Conditional formatting rules, whose colours are not here */
             rules: number;
+            /** @description Links that are not here because they lead to no web address (to another cell, a mail address, a file), or stand on no text */
+            links: number;
         };
         Color: string;
         Sheet: {
@@ -536,6 +538,8 @@ export interface components {
                     t?: string;
                     /** @description Index into styles; absent means 0 */
                     s?: number;
+                    /** @description Where the link on this cell leads */
+                    l?: string;
                 }[];
             }[];
             merges: {

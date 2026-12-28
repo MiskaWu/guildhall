@@ -394,7 +394,7 @@ describe('試算表', () => {
     expect(within(screen.getByRole('group', {name: '工作表'})).getAllByRole('button').map((b) => b.textContent)).toEqual(['甘特圖', '內容規劃', '每日紀錄', '空的'])
     expect(cell(3, 1).textContent).toBe('第一章劇本')
     expect(cell(3, 3).style.getPropertyValue('--fill')).toBe('#b6d7a8')
-    expect(screen.getByText('未顯示 1 張圖片、1 張表的篩選，下載原檔可以看到。')).toBeTruthy()
+    expect(screen.getByText('未顯示 1 張圖片、1 張表的篩選、1 個在這裡打不開的連結，下載原檔可以看到。')).toBeTruthy()
     expect(screen.getByText('小安 在 Discord #排程 分享，2026-12-18')).toBeTruthy()
     expect(screen.queryByText(/一格一行/)).toBeNull()
     fireEvent.click(screen.getByRole('button', {name: '空的'}))
@@ -422,6 +422,29 @@ describe('試算表', () => {
     expect(within(row()).getByRole('heading').textContent).toBe('旁白校對C5')
     fireEvent.keyDown(within(row()).getByRole('button', {name: '關閉'}), {key: 'Escape'})
     expect(screen.queryByRole('complementary')).toBeNull()
+  })
+
+  it('有連結的格子：表格上有底線，整列內容裡打得開，旁邊寫會到哪個網站', async () => {
+    renderAt('/docs/schedule')
+    await grid()
+    const lined = (row: number, col: number) => cell(row, col).querySelector('span')!.style.textDecoration
+    const links = () => within(row()).queryAllByRole('link').map((a) => [a.closest('dd') ? '欄位' : '標題', a.textContent, a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel')])
+    const out = (where: string, href: string) => [where, '打開連結example.invalid', href, '_blank', 'noreferrer noopener']
+    expect([lined(6, 1), lined(6, 2)]).toEqual(['underline', ''])
+    fireEvent.click(cell(6, 2)) // 點同一列的別格也看得到
+    expect(within(row()).getByRole('heading').textContent).toBe('主角立繪C6')
+    expect(links()).toEqual([out('標題', 'https://example.invalid/art/hero#v3')])
+    fireEvent.click(cell(4, 1))
+    expect(links()).toEqual([out('欄位', 'https://example.invalid/docs/endings')])
+    fireEvent.click(cell(1, 0))
+    expect(within(row()).getByRole('heading').textContent).toBe('標題列A1')
+    expect(links()).toEqual([out('標題', 'https://example.invalid/meetings')])
+    fireEvent.click(cell(2, 1))
+    expect(links()).toEqual([])
+    fireEvent.click(cell(3, 1))
+    expect(links()).toEqual([])
+    fireEvent.click(screen.getByRole('button', {name: '內容規劃'}))
+    expect(lined(4, 4)).toBe('line-through') // 刪除線照舊，不會多出底線
   })
 
   it('從搜尋結果點進來，停在找到的那一格', async () => {

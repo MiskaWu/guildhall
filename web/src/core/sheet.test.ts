@@ -173,6 +173,18 @@ describe('整列內容', () => {
     expect(rowView(view, styles, 5)).toEqual({title: '', fields: [], bars: null})
   })
 
+  it('連結跟著它那一格：名稱的、欄位的、上面合併下來的；不是網址的不給', () => {
+    const linked = structuredClone(gantt)
+    const put = (row: number, col: number, l: string) => (linked.rows.find((r) => r.n === row)!.cells.find((c) => c.c === col)!.l = l)
+    put(2, 0, 'https://a.example/art')
+    put(3, 1, 'http://a.example/scene')
+    put(3, 3, 'https://a.example/later#x')
+    put(3, 6, 'javascript:alert(1)')
+    const {link, fields} = rowView(viewOf(linked, styles), styles, 3)
+    expect([link, ...fields.map((f) => f.link)]).toEqual(['http://a.example/scene', 'https://a.example/art', 'https://a.example/later#x', undefined])
+    expect(rowView(viewOf(linked, styles), styles, 2)).not.toHaveProperty('link')
+  })
+
   it('沒有標題列就用欄名；只有一欄塗色不算', () => {
     const v = viewOf(sheet({1: [[0, 'a'], [1, 'b'], [2, '', GREEN]], 2: [[0, 'c'], [2, '', GREEN]]}), styles)
     expect(rowView(v, styles, 1)).toEqual({title: 'a', fields: [{col: 1, label: 'B', text: 'b'}], bars: null})
@@ -199,8 +211,8 @@ it('接近白色的底不算上色：深色模式照沒有底色的處理', () =
 })
 
 it('少了什麼要說出來；都有就不說', () => {
-  const none = {pictures: 0, charts: 0, filters: 0, rules: 0, sheets: [sheet({})]}
+  const none = {pictures: 0, charts: 0, filters: 0, rules: 0, links: 0, sheets: [sheet({})]}
   expect(missingNote(none)).toBe('')
-  expect(missingNote({...none, pictures: 2, charts: 1, filters: 1, rules: 3})).toBe('未顯示 2 張圖片、1 個圖表、1 張表的篩選、3 條依條件上色的規則，下載原檔可以看到。')
+  expect(missingNote({...none, pictures: 2, charts: 1, filters: 1, rules: 3, links: 4})).toBe('未顯示 2 張圖片、1 個圖表、1 張表的篩選、3 條依條件上色的規則、4 個在這裡打不開的連結，下載原檔可以看到。')
   expect(missingNote({...none, sheets: [sheet({}), sheet({}, {cut: true})]})).toBe('未顯示 放不下的列或欄（這份表太大），下載原檔可以看到。')
 })

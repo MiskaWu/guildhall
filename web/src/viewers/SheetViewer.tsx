@@ -1,6 +1,6 @@
-import {useMemo, useRef, useState, type ReactNode} from 'react'
+import {useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {isImeKey} from '../core/ime.ts'
-import {cellName, findAll, markText, missingNote, originOf, parseCell, rowView, viewOf, type At, type SheetView, type Workbook} from '../core/sheet.ts'
+import {cellName, findAll, linkOf, markText, missingNote, originOf, parseCell, rowView, viewOf, type At, type SheetView, type Workbook} from '../core/sheet.ts'
 import {Button, CopyLink} from '../ui/index.ts'
 import styles from './sheet.module.css'
 import {SheetGrid} from './SheetGrid.tsx'
@@ -164,13 +164,31 @@ function SidePanel({label, children}: {label: string; children: ReactNode}) {
   )
 }
 
+/** 格子上的連結。寫出會到哪個網站：格子裡的字不一定說得準。 */
+function OutLink({to}: {to: string | undefined}) {
+  if (!to) return null
+  return (
+    <a href={to} target="_blank" rel="noreferrer noopener" className={styles.out}>
+      打開連結<small>{new URL(to).host}</small>
+    </a>
+  )
+}
+
 function RowDetail({view, book, at, query, onClose}: {view: SheetView; book: Workbook; at: At; query: string; onClose: () => void}) {
   const isHeader = view.header !== null && at.row <= view.header
-  const {title, fields, bars} = rowView(view, book.styles, at.row)
+  const {title, link, fields, bars} = rowView(view, book.styles, at.row)
   const marked = (text: string) => markText(text, query).map((s, i) => (s.hit ? <mark key={i}>{s.text}</mark> : s.text))
+  // 欄位多、面板矮（手機）的時候，點的那一欄和它的連結要直接看得到；點名稱那一格就回到最上面。
+  const head = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const panel = head.current!.parentElement!
+    const now = panel.querySelector<HTMLElement>('[data-now]')
+    if (!now) panel.scrollTop = 0
+    else if ('scrollIntoView' in now) now.scrollIntoView({block: 'nearest'}) // jsdom 沒有
+  }, [view, at.row, at.col])
   return (
     <>
-      <div className={styles.panelHead}>
+      <div ref={head} className={styles.panelHead}>
         <h2>
           {isHeader ? '標題列' : title ? marked(title) : '這一列沒有字'}
           <small>{cellName(at)}</small>
@@ -178,9 +196,13 @@ function RowDetail({view, book, at, query, onClose}: {view: SheetView; book: Wor
         <Button onClick={onClose}>關閉</Button>
       </div>
       {isHeader ? (
-        <p className={styles.whole}>{marked(view.grid.at(at)?.t ?? '')}</p>
+        <>
+          <p className={styles.whole}>{marked(view.grid.at(at)?.t ?? '')}</p>
+          <OutLink to={linkOf(view.grid.at(at))} />
+        </>
       ) : (
         <>
+          <OutLink to={link} />
           {fields.length ? (
             <dl className={styles.fields}>
               {fields.map((f) => (
@@ -194,6 +216,7 @@ function RowDetail({view, book, at, query, onClose}: {view: SheetView; book: Wor
                     ) : (
                       marked(f.text)
                     )}
+                    <OutLink to={f.link} />
                   </dd>
                 </div>
               ))}
