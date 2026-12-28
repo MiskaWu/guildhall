@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Team Tracker API
-  version: 0.5.0
+  version: 0.7.0
   license: { name: MIT, identifier: MIT }
   description: |
     Wire format of the Team Tracker module. The rules are those of
