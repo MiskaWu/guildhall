@@ -1,0 +1,102 @@
+/*
+ * 工單區的外觀。Layout 在工單各頁把 <html data-area="tracker"> 掛上，這裡換掉同名的變數，元件本身不用改。
+ * 彈出的選單掛在 body 底下，所以要掛在 <html>，不能只掛在頁面的外框。
+ * 有意義的顏色（等級、類型、狀態、優先原因）一律寫成「底、字、框」三個一組；旁邊一定有字，不只靠顏色分辨。
+ */
+:root[data-area='tracker'] {
+  --color-primary: #087c78;
+  --color-on-primary: #ffffff;
+  --color-link: #07706c;
+  --color-tint: #e1f1ef;
+  --color-bg: #f4f7f9;
+  --color-surface: #ffffff;
+  --color-surface-2: #f2f6f8;
+  --color-text: #25384b;
+  --color-muted: #54687a;
+  --color-border: #d5e0e6;
+  --color-danger: #b3213a;
+  --color-row-hover: #edf6f7;
+  --shadow-card: 0 5px 22px rgb(21 45 68 / .05);
+  --content-width: 1304px;
+  --control-height: 40px;
+
+  --header-bg: #17283e;
+  --header-text: #ffffff;
+  --header-muted: #cad9e1;
+  --header-line: #17283e;
+  --header-control: #263e50;
+  --header-control-line: #58717e;
+  --header-mark: #64d5c5;
+
+  --rank-v: #811155; --rank-v-text: #ffffff; --rank-v-line: #811155;
+  --rank-s: #d8212b; --rank-s-text: #ffffff; --rank-s-line: #d8212b;
+  --rank-a: #f3ae26; --rank-a-text: #302207; --rank-a-line: #ce8a10;
+  --rank-b: #195cca; --rank-b-text: #ffffff; --rank-b-line: #195cca;
+  --rank-c: #168150; --rank-c-text: #ffffff; --rank-c-line: #168150;
+
+  --kind-bug: #fce8ee; --kind-bug-text: #9a2542; --kind-bug-line: #e5a7b8; --kind-bug-bar: #b83a58;
+  --kind-task: #e5efff; --kind-task-text: #205b9d; --kind-task-line: #9fbde6; --kind-task-bar: #2f6cb5;
+  --kind-improvement: #fff3d7; --kind-improvement-text: #785500; --kind-improvement-line: #dfc381; --kind-improvement-bar: #b58a26;
+
+  --state-todo: #eef3f6; --state-todo-text: #25384b; --state-todo-line: #cfdbe2;
+  --state-doing: #e4f0ff; --state-doing-text: #1b5893; --state-doing-line: #b3d0ee;
+  --state-review: #f1e7fa; --state-review-text: #65347e; --state-review-line: #cdb2dd;
+  --state-returned: #fff0df; --state-returned-text: #94500f; --state-returned-line: #e8c08f;
+  --state-closed: #e6f2ea; --state-closed-text: #3d6a4c; --state-closed-line: #b4d2bf;
+
+  --reason-late: #fff0f2; --reason-late-text: #9b1830; --reason-late-line: #d68a98;
+  --reason-severe: #f1e7fa; --reason-severe-text: #65347e; --reason-severe-line: #b18bc7;
+  --reason-today: #fff2d8; --reason-today-text: #715006; --reason-today-line: #bfa158;
+
+  --part-steps: #167f78;
+  --part-actual: #b84e38;
+  --part-expected: #346da8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-area='tracker'] {
+    color-scheme: dark; /* 日期欄的圖示、捲軸這些瀏覽器自己畫的東西 */
+    --color-link: #77d8cb;
+    --color-tint: #23463f;
+    --color-bg: #111923;
+    --color-surface: #1c2936;
+    --color-surface-2: #233443;
+    --color-text: #e1eaf1;
+    --color-muted: #adbecc;
+    --color-border: #405567;
+    --color-danger: #ffa9b5;
+    --color-row-hover: #2a4050;
+    --focus-ring: 0 0 0 3px rgb(119 216 203 / .5);
+
+    --rank-v: #701d61; --rank-v-text: #ffe4f7; --rank-v-line: #cc74b1;
+    --rank-s: #8f2435; --rank-s-text: #ffe5e8; --rank-s-line: #e57b89;
+    --rank-a: #674913; --rank-a-text: #ffe5a8; --rank-a-line: #c39b48;
+    --rank-b: #1f4c91; --rank-b-text: #e1edff; --rank-b-line: #7aa5e6;
+    --rank-c: #19573d; --rank-c-text: #d6f7e6; --rank-c-line: #67b390;
+
+    --kind-bug: #4a2631; --kind-bug-text: #ffd0db; --kind-bug-line: #b0637a; --kind-bug-bar: #e0708c;
+    --kind-task: #1f3b5c; --kind-task-text: #d3e5ff; --kind-task-line: #6d94c8; --kind-task-bar: #78a9e6;
+    --kind-improvement: #4a3c17; --kind-improvement-text: #ffe6a6; --kind-improvement-line: #b3934a; --kind-improvement-bar: #d9b45c;
+
+    --state-todo: #2c4054; --state-todo-text: #e3edf7; --state-todo-line: #6f8aa4;
+    --state-doing: #16495a; --state-doing-text: #c9f4ff; --state-doing-line: #58a6bc;
+    --state-review: #49356a; --state-review-text: #f0e1ff; --state-review-line: #ac8ed2;
+    --state-returned: #62451e; --state-returned-text: #ffe8bd; --state-returned-line: #c7a261;
+    --state-closed: #2b493e; --state-closed-text: #d9efe4; --state-closed-line: #789f8d;
+
+    --reason-late: #652d38; --reason-late-text: #ffd6d9; --reason-late-line: #cf8294;
+    --reason-severe: #49356a; --reason-severe-text: #f0e1ff; --reason-severe-line: #ac8ed2;
+    --reason-today: #62451e; --reason-today-text: #ffe8bd; --reason-today-line: #c7a261;
+
+    --part-steps: #77d8cb;
+    --part-actual: #ffab98;
+    --part-expected: #9dc5f7;
+  }
+}
+
+/* 手指按的裝置與窄畫面，按得到的東西維持 44px。 */
+@media (pointer: coarse), (max-width: 800px) {
+  :root[data-area='tracker'] { --control-height: 44px; }
+}
+:root[data-area='tracker'] body { font-size: 14px; }
+:root[data-area='tracker'] ::placeholder { color: var(--color-muted); opacity: 1; }

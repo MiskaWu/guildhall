@@ -1,16 +1,26 @@
 import {describe, expect, it} from 'vitest'
-import {changeQuery, dueText, mergePages, noticeText, unreadBadge} from './lists.ts'
-import {createBody, hasContent, missingFields, requestNamer, requiredFields} from './newTicket.ts'
+import {changeQuery, firstTab, isLate, kindCounts, mergePages, noticeText, unreadBadge} from './lists.ts'
+import {createBody, createSections, hasContent, keepForNext, missingFields, nextDraft, requestNamer, requiredFields} from './newTicket.ts'
 import {editPerson, personChanged, personDifference, personValues} from './people.ts'
 
 describe('清單', () => {
   it('期限：過期只算沒結束、早於今天的', () => {
     const now = new Date('2026-12-23T16:00:00Z') // 台北剛到 24 日
-    expect(dueText(null, 'todo', now)).toEqual({text: '沒有期限', overdue: false})
-    expect(dueText('2026-12-24', 'todo', now).overdue).toBe(false)
-    expect(dueText('2026-12-23', 'doing', now)).toEqual({text: '期限 2026-12-23（已過期）', overdue: true})
-    expect(dueText('2026-12-23', 'doing', new Date('2026-12-23T15:59:00Z')).overdue).toBe(false)
-    expect(dueText('2026-12-23', 'closed', now).overdue).toBe(false)
+    const late = (due: string | null, category: 'todo' | 'closed', at = now) => isLate({due, state: {key: category, name: '', category}}, at)
+    expect(late(null, 'todo')).toBe(false)
+    expect(late('2026-12-24', 'todo')).toBe(false)
+    expect(late('2026-12-23', 'todo')).toBe(true)
+    expect(late('2026-12-23', 'todo', new Date('2026-12-23T15:59:00Z'))).toBe(false)
+    expect(late('2026-12-23', 'closed')).toBe(false)
+  })
+  it('首頁先開哪個分頁：手上沒事、有單等我驗收時才開驗收', () => {
+    expect(firstTab({mine: [1], review: [2], waiting: []})).toBe('mine')
+    expect(firstTab({mine: [], review: [2], waiting: [3]})).toBe('review')
+    expect(firstTab({mine: [], review: [], waiting: [3]})).toBe('mine')
+  })
+  it('各種類型有幾張', () => {
+    expect(kindCounts([{kind: 'task'}, {kind: 'bug'}, {kind: 'task'}])).toEqual([{kind: 'task', count: 2}, {kind: 'bug', count: 1}])
+    expect(kindCounts([])).toEqual([])
   })
   it('翻頁重複的單只留一次', () => {
     expect(mergePages([{tickets: [{id: 1}, {id: 2}]}, {tickets: [{id: 2}, {id: 3}]}]).map((t) => t.id)).toEqual([1, 2, 3])
@@ -34,6 +44,23 @@ describe('開單草稿', () => {
   it('只送這個類型能填而且有填的', () => {
     expect(createBody({title: '單', steps: '一', acceptance: '二', body: '  '}, ['title', 'body', 'acceptance'])).toEqual({title: '單', acceptance: '二'})
     expect([hasContent({}), hasContent({title: ' '}), hasContent({rank: 'S'})]).toEqual([false, false, true])
+  })
+  it('先問最少的：只露標題和最重要的一格，必填的不能收起來', () => {
+    const bug = ['title', 'body', 'steps', 'actual', 'rank', 'project', 'due', 'assignee', 'reviewer'] as const
+    expect(createSections({createFields: [...bug], createNeeds: []})).toEqual({main: ['title', 'steps'], extra: ['body', 'actual'], seats: ['assignee', 'reviewer'], more: ['rank', 'project', 'due']})
+    expect(createSections({createFields: [...bug], createNeeds: ['rank', 'assignee']})).toMatchObject({seats: ['rank', 'assignee', 'reviewer'], more: ['project', 'due']})
+    const task = ['title', 'body', 'acceptance', 'priority'] as const
+    expect(createSections({createFields: [...task], createNeeds: []})).toEqual({main: ['title', 'body'], extra: ['acceptance'], seats: [], more: ['priority']})
+    expect(createSections({createFields: [...task], createNeeds: ['acceptance']})).toMatchObject({main: ['title', 'body', 'acceptance'], extra: []})
+  })
+  it('繼續新增：沿用專案、版本和人，其他清掉；等回應時又打的字留著', () => {
+    const sent = {title: '閃退', steps: '一', rank: 'A', due: '2026-12-30', project: 'P', milestone: 'v1', assignee: 'ben', reviewer: 'amy'}
+    const next = {project: 'P', milestone: 'v1', assignee: 'ben', reviewer: 'amy'}
+    expect(keepForNext(sent)).toEqual(next)
+    expect(nextDraft(sent, sent)).toEqual(next)
+    expect(nextDraft({...sent, title: '下一張'}, sent)).toEqual({...next, title: '下一張'})
+    // 沿用的不是「還沒送出的內容」，改過才是。
+    expect([hasContent(next, next), hasContent({...next, project: 'Q'}, next), hasContent({...next, title: '下'}, next)]).toEqual([false, true, true])
   })
   it('內容沒變就是同一個請求；改過、或另一次開單就不是', () => {
     const name = requestNamer()

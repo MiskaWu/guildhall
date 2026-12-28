@@ -1,6 +1,6 @@
 import {useMutation, useQueryClient} from '@tanstack/react-query'
 import {Link, Outlet, useNavigate, useRouterState} from '@tanstack/react-router'
-import {Fragment, useEffect, useState} from 'react'
+import {Fragment, useEffect, useLayoutEffect, useState} from 'react'
 import {brandingCssVars, defaultBranding} from '../core/branding.ts'
 import {emptySearch} from '../core/search.ts'
 import {loginUrl} from '../core/auth.ts'
@@ -53,6 +53,14 @@ function LayoutInner() {
       for (const k of Object.keys(vars)) root.style.removeProperty(k)
     }
   }, [branding])
+
+  // 工單區有自己的一套顏色（ui/area-tracker.css）。畫之前就換好，進出工單才不會閃一下。
+  const trackerLook = inTracker && !!me.data?.tracker
+  useLayoutEffect(() => {
+    if (!trackerLook) return
+    document.documentElement.dataset.area = 'tracker'
+    return () => void delete document.documentElement.dataset.area
+  }, [trackerLook])
 
   // 任何請求回 401：沒有未送出的內容就直接去登入；有的話留在原地，由使用者決定。
   useEffect(() => onUnauthenticated(() => setExpiredAt(Date.now())), [])

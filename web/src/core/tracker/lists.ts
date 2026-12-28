@@ -2,15 +2,30 @@
 import type {components} from '../../api/tracker/schema.gen.ts'
 import {isOverdue} from './due.ts'
 import {fieldLabels} from './labels.ts'
-import type {ListQuery} from './listQuery.ts'
+import type {HomeTab, ListQuery} from './listQuery.ts'
 
 type S = components['schemas']
 
-/** 期限那一欄的字；overdue 是真的要注意的事。已結束的單不算過期。 */
-export function dueText(due: string | null, category: S['Category'], now: Date): {text: string; overdue: boolean} {
-  if (!due) return {text: '沒有期限', overdue: false}
-  const overdue = category !== 'closed' && isOverdue(due, now)
-  return {text: overdue ? `期限 ${due}（已過期）` : `期限 ${due}`, overdue}
+type Row = S['TicketRow']
+
+/** 期限真的過了、還要注意的單；已結束的不算。 */
+export const isLate = ({due, state}: Pick<Row, 'due' | 'state'>, now: Date): boolean => state.category !== 'closed' && isOverdue(due, now)
+
+/** 首頁的三個分頁，順序就是畫面上的順序。 */
+export const homeTabs = [
+  {key: 'mine', title: '輪到我處理'},
+  {key: 'review', title: '等我驗收'},
+  {key: 'waiting', title: '等別人'},
+] as const satisfies readonly {key: HomeTab; title: string}[]
+
+/** 網址沒指定時先開哪個分頁：手上沒有事、但有單等我驗收，就直接開驗收。 */
+export const firstTab = (home: Record<HomeTab, readonly unknown[]>): HomeTab => (!home.mine.length && home.review.length ? 'review' : 'mine')
+
+/** 這些單各種類型有幾張，照第一次出現的順序。 */
+export function kindCounts(rows: readonly Pick<Row, 'kind'>[]): {kind: Row['kind']; count: number}[] {
+  const counts = new Map<Row['kind'], number>()
+  for (const {kind} of rows) counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  return [...counts].map(([kind, count]) => ({kind, count}))
 }
 
 /** 把各頁接起來；翻頁中間有單被更新時同一張可能出現兩次，只留第一次。 */

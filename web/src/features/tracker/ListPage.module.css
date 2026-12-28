@@ -1,6 +1,23 @@
-.filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-2) var(--space-3); align-items: end; }
-.keyword { grid-column: span 2; min-width: 0; }
-.buttons { grid-column: span 2; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.filters { display: flex; flex-direction: column; gap: var(--space-3); padding: 14px var(--space-4); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; box-shadow: var(--shadow-card); }
+.main { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.kind { flex: 0 0 170px; min-width: 0; }
+.keyword { flex: 1 1 240px; min-width: 0; }
+.more { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); align-items: start; padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
+.more[hidden] { display: none; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; min-height: 32px; padding: 3px 12px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface-2); color: var(--color-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.chip:hover { border-color: var(--color-link); }
+.chipText { min-width: 0; overflow-wrap: anywhere; }
+.clear { min-height: 32px; margin-left: auto; padding: 0 var(--space-2); border: 0; border-radius: 6px; background: none; color: var(--color-link); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.clear:hover { text-decoration: underline; }
+.empty { padding: 28px var(--space-4); border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: var(--shadow-card); color: var(--color-muted); text-align: center; }
+@media (max-width: 800px) {
+  .more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (pointer: coarse), (max-width: 800px) {
+  .chip, .clear { min-height: var(--control-height); }
+}
 @media (max-width: 520px) {
-  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kind, .keyword { flex: 1 1 100%; }
+  .main > button { flex: 1; }
 }

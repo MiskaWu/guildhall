@@ -64,8 +64,35 @@ describe('工單頁', () => {
     const me = api.tracker.me
     api.tracker.me = async (signal) => ({...(await me(signal)), canManagePeople: false})
     renderAt('/tracker', api)
-    expect(await screen.findByRole('link', {name: '開單'})).toBeTruthy()
+    expect(await screen.findByRole('link', {name: '＋ 開單'})).toBeTruthy()
     expect(screen.queryByRole('link', {name: '人員'})).toBeNull()
+  })
+
+  it('首頁沒指定分頁時：手上沒有事、有單等我驗收，就先開驗收；點過的分頁寫在網址上', async () => {
+    const api = apiFor(true)
+    const home = api.tracker.home
+    api.tracker.home = async (signal) => ({...(await home(signal)), mine: []})
+    const {router} = renderAt('/tracker', api)
+    const tab = (name: RegExp) => screen.getByRole('tab', {name})
+    expect((await screen.findByRole('tab', {name: /等我驗收/})).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(tab(/輪到我處理/))
+    expect(await screen.findByText('現在沒有事。')).toBeTruthy()
+    expect(router.state.location.search).toEqual({tab: 'mine'})
+  })
+
+  it('首頁只有一種類型時不用篩選；有兩種以上才出現，選了只留那一種', async () => {
+    const api = apiFor(true)
+    const home = await api.tracker.home()
+    renderAt('/tracker', api)
+    await screen.findByRole('link', {name: /#102/})
+    expect(screen.queryByRole('combobox', {name: '工單類型'})).toBeNull()
+    cleanup()
+    api.tracker.home = async () => ({...home, mine: [...home.mine, ...home.review]})
+    renderAt('/tracker', api)
+    fireEvent.click(await screen.findByRole('combobox', {name: '工單類型'}))
+    fireEvent.click(await screen.findByRole('option', {name: 'Bug（1）'}))
+    await waitFor(() => expect(screen.queryByRole('link', {name: /#102/})).toBeNull())
+    expect(screen.getByRole('link', {name: /#101/})).toBeTruthy()
   })
 
   it.each(['/tracker/0', '/tracker/abc', '/tracker/1.5'])('編號不對的 %s 直接說找不到，不送出請求', async (url) => {

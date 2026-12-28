@@ -14,8 +14,8 @@ export function Attachments({files, onAdd, onRemove, locked}: {files: readonly P
     <div className={styles.attachments}>
       {locked ? null : (
         <label className={styles.drop}>
-          加截圖或影片
-          <span className={styles.hint}>可以拖進來、貼上，或點一下選檔，工單開好後上傳。{fileRules}</span>
+          <span className={styles.dropButton}>加截圖或影片</span>
+          <span className={styles.hint}>可以直接貼上或拖進來，建立後上傳。{fileRules}</span>
           <input
             className="sr-only"
             type="file"

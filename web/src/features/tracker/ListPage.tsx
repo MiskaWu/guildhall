@@ -1,6 +1,6 @@
 import {useInfiniteQuery} from '@tanstack/react-query'
 import {getRouteApi} from '@tanstack/react-router'
-import {useState, type FormEvent} from 'react'
+import {useId, useState, type FormEvent} from 'react'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {categoryLabels} from '../../core/tracker/labels.ts'
 import {changeQuery, mergePages} from '../../core/tracker/lists.ts'
@@ -18,6 +18,9 @@ const route = getRouteApi('/tracker/list')
 
 const categories: Option[] = trackerContract.categories.map((c) => ({value: c, label: categoryLabels[c]}))
 const ranks: Option[] = trackerContract.ranks.map((r) => ({value: r, label: `${r} 級`}))
+
+/** 收在「更多條件」裡的條件。 */
+const tucked = ['category', 'rank', 'assignee', 'milestone'] as const satisfies readonly (keyof ListQuery)[]
 
 export function ListPage() {
   const {tracker} = useApi()
@@ -42,6 +45,8 @@ export function ListPage() {
     setSeen(typed)
     setDraft(typed)
   }
+  const [more, setMore] = useState(false)
+  const moreId = useId()
   const apply = (patch: Partial<Record<keyof ListQuery, string>>) => void navigate({search: changeQuery(query, {...draft, ...patch})})
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -50,32 +55,64 @@ export function ListPage() {
 
   const nameOf = (s: string) => people.data?.find((p) => p.subject === s)?.name ?? s
   const stateName = (key: string) => flow.data?.flatMap((k) => k.states).find((s) => s.key === key)?.name ?? key
+  const kindName = (key: string) => flow.data?.find((k) => k.kind === key)?.name ?? key
   const rows = list.data ? mergePages(list.data.pages) : []
+
+  /** 正在用的條件，一個一顆，點掉就是拿掉。收在「更多條件」裡的也列在這裡，收起來也看得到。 */
+  const shown: Record<keyof ListQuery, (value: string) => string> = {
+    q: (v) => `關鍵字：${v}`,
+    kind: (v) => `類型：${kindName(v)}`,
+    category: (v) => `分類：${categoryLabels[v as keyof typeof categoryLabels]}`,
+    state: (v) => `狀態：${stateName(v)}`,
+    rank: (v) => `等級：${v} 級`,
+    assignee: (v) => `負責人：${nameOf(v)}`,
+    reporter: (v) => `開單人：${nameOf(v)}`,
+    milestone: (v) => `版本：${v}`,
+  }
+  const chips = (Object.keys(shown) as (keyof ListQuery)[]).flatMap((key) => (query[key] ? [{key, text: shown[key](query[key])}] : []))
+  const hidden = tucked.filter((key) => query[key]).length
 
   return (
     <>
       <h1>工單清單</h1>
       <Form className={styles.filters} onSubmit={submit} aria-label="篩選條件" role="search">
-        <div className={styles.keyword}>
-          <TextField label="關鍵字或編號" type="search" value={draft.q} onChange={(q) => setDraft((d) => ({...d, q}))} maxLength={trackerContract.queryMax} />
-        </div>
-        <SelectField label="類型" options={(flow.data ?? []).map((k) => ({value: k.kind, label: k.name}))} emptyLabel="不限" value={query.kind ?? ''} onChange={(kind) => apply({kind})} />
-        <SelectField label="分類" options={categories} emptyLabel="未結束（全部）" value={query.category ?? ''} onChange={(category) => apply({category})} />
-        <SelectField label="等級" options={ranks} emptyLabel="不限" value={query.rank ?? ''} onChange={(rank) => apply({rank})} />
-        <SelectField label="負責人" options={(people.data ?? []).map((p) => ({value: p.subject, label: p.active ? p.name : `${p.name}（已停用）`}))} emptyLabel="不限" value={query.assignee ?? ''} onChange={(assignee) => apply({assignee})} />
-        <TextField label="版本" value={draft.milestone} onChange={(milestone) => setDraft((d) => ({...d, milestone}))} maxLength={trackerContract.maxLength.milestone} />
-        <div className={styles.buttons}>
+        <div className={styles.main}>
+          <div className={styles.kind}>
+            <SelectField label="類型" options={(flow.data ?? []).map((k) => ({value: k.kind, label: k.name}))} emptyLabel="全部類型" value={query.kind ?? ''} onChange={(kind) => apply({kind})} />
+          </div>
+          <div className={styles.keyword}>
+            <TextField label="關鍵字或編號" type="search" placeholder="搜尋標題、說明或編號" value={draft.q} onChange={(q) => setDraft((d) => ({...d, q}))} maxLength={trackerContract.queryMax} />
+          </div>
           <Button type="submit" variant="primary">
             搜尋
           </Button>
-          {Object.keys(query).length ? <Button onClick={() => void navigate({search: {}})}>清除條件</Button> : null}
-          {query.state ? <Button onClick={() => apply({state: ''})}>狀態：{stateName(query.state)} ✕</Button> : null}
-          {query.reporter ? <Button onClick={() => apply({reporter: ''})}>開單人：{nameOf(query.reporter)} ✕</Button> : null}
+          <Button aria-expanded={more} aria-controls={moreId} onClick={() => setMore((v) => !v)}>
+            更多條件{hidden ? `（${hidden}）` : ''} <span aria-hidden="true">{more ? '▴' : '▾'}</span>
+          </Button>
         </div>
+        <div id={moreId} className={styles.more} hidden={!more}>
+          <SelectField label="分類" options={categories} emptyLabel="未結束（全部）" value={query.category ?? ''} onChange={(category) => apply({category})} />
+          <SelectField label="等級" options={ranks} emptyLabel="不限" value={query.rank ?? ''} onChange={(rank) => apply({rank})} />
+          <SelectField label="負責人" options={(people.data ?? []).map((p) => ({value: p.subject, label: p.active ? p.name : `${p.name}（已停用）`}))} emptyLabel="不限" value={query.assignee ?? ''} onChange={(assignee) => apply({assignee})} />
+          <TextField label="版本" value={draft.milestone} onChange={(milestone) => setDraft((d) => ({...d, milestone}))} maxLength={trackerContract.maxLength.milestone} hint="打完按搜尋" />
+        </div>
+        {chips.length ? (
+          <div className={styles.chips} role="group" aria-label="正在用的條件">
+            {chips.map(({key, text}) => (
+              <button key={key} type="button" className={styles.chip} aria-label={`${text}，點一下拿掉`} onClick={() => apply({[key]: ''})}>
+                <span className={styles.chipText}>{text}</span>
+                <span aria-hidden="true">✕</span>
+              </button>
+            ))}
+            <button type="button" className={styles.clear} onClick={() => void navigate({search: {}})}>
+              清除條件
+            </button>
+          </div>
+        ) : null}
       </Form>
       {list.data ? (
         <>
-          {rows.length ? <TicketRows rows={rows} label="符合的工單" /> : <p className={pages.muted}>沒有符合條件的工單。</p>}
+          {rows.length ? <TicketRows rows={rows} label="符合的工單" /> : <p className={styles.empty}>沒有符合條件的工單。</p>}
           {list.isFetchNextPageError ? (
             <p className={pages.alert} role="alert">
               {list.error.message}

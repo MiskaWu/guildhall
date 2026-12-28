@@ -1,8 +1,43 @@
-.rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-.row { display: flex; flex-direction: column; gap: var(--space-1); padding: 10px 14px; min-height: var(--control-height); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); color: var(--color-text); text-decoration: none; }
-.row:hover { color: var(--color-text); border-color: var(--color-primary); }
-.head { display: flex; gap: var(--space-2); align-items: baseline; min-width: 0; }
-.number { flex: none; font-family: var(--font-mono); font-size: .85rem; color: var(--color-muted); }
-.title { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
-.meta { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); align-items: center; font-size: .85rem; color: var(--color-muted); }
-.overdue { color: var(--color-danger); font-weight: 600; }
+/* 首頁與清單共用：白底卡片、左邊色條、蓋住整列的連結。 */
+.card { overflow: hidden; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; box-shadow: var(--shadow-card); }
+.rows { list-style: none; margin: 0; padding: 0; }
+.row { position: relative; border-left: 4px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
+.row:last-child { border-bottom: 0; }
+.row:hover { background: var(--color-row-hover); }
+/* 過期的單色條加粗：Bug 的色條也偏紅，只換顏色分不出來。 */
+.rowLate, .row.rowLate:last-child { box-shadow: inset 4px 0 var(--color-danger); }
+.marks { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.link { min-width: 0; color: var(--color-link); font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
+.link:hover { color: var(--color-link); text-decoration: underline; }
+.link::after { content: ''; position: absolute; inset: 0; }
+.link:focus-visible { box-shadow: none; }
+.link:focus-visible::after { box-shadow: inset var(--focus-ring); }
+.number { white-space: nowrap; }
+.text { overflow-wrap: anywhere; }
+.late { color: var(--color-danger); font-weight: 600; }
+
+/* 清單：電腦上七欄。 */
+.columns { display: grid; grid-template-columns: 84px minmax(0, 1fr) 112px 104px 104px 72px 176px; gap: var(--space-3); align-items: center; padding: 11px var(--space-4) 11px var(--space-3); }
+.head { padding: 13px var(--space-4) 11px; background: var(--header-bg); color: var(--header-text); border-bottom: 3px solid var(--header-mark); font-weight: 700; }
+.title { display: flex; gap: var(--space-2); align-items: flex-start; min-width: 0; }
+.title > :first-child { flex: none; }
+.title > .link { flex: 1; }
+.cell { display: flex; flex-wrap: wrap; gap: 2px var(--space-2); align-items: center; min-width: 0; overflow-wrap: anywhere; }
+.name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.date { white-space: nowrap; }
+.high { color: var(--color-danger); font-weight: 700; }
+.none { color: var(--color-muted); }
+
+/* 放不下七欄就變卡片，順序不變，欄名寫在值的前面。 */
+@media (max-width: 1000px) {
+  .card { overflow: visible; background: none; border: 0; border-radius: 0; box-shadow: none; }
+  .rows { display: flex; flex-direction: column; gap: 10px; }
+  .row, .row:last-child { overflow: hidden; background: var(--color-surface); border: 1px solid var(--color-border); border-left-width: 4px; border-left-style: solid; border-radius: 10px; }
+  .row:not(.rowLate) { box-shadow: var(--shadow-card); }
+  .columns { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3); }
+  .head { display: none; }
+  .title { flex: 1 1 100%; }
+  .name { position: static; width: auto; height: auto; overflow: visible; clip: auto; color: var(--color-muted); font-size: .9em; }
+  /* 連結自己的高度也要夠按；多出來的部分用負的外距收回去，不把版面撐開。 */
+  .link { display: block; padding-block: 11px; margin-block: -9px; }
+}

@@ -1,7 +1,8 @@
 // 單張工單的假資料（任務 5）。每個動作的結果都是事先寫好的（outcomes），不實作流程與權限規則；
 // 只有三件事照真的伺服器做，畫面才測得到：版本過期回 409、送來的欄位會留下來、附件太大或類型不收會被拒絕。
 //
-// 101 待我驗收；111 缺必填的送驗；112 第一次送出前剛好被別人改過；113 我什麼都不能做；114 已結案，有圖片與影片
+// 101 待我驗收；111 缺必填的送驗；112 第一次送出前剛好被別人改過；113 我什麼都不能做；114 已結案，有圖片與影片；
+// 115 被退回兩次、過期、輪到我
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {wait} from '../wait.ts'
 import {fileError, trackerError} from './errors.ts'
@@ -121,8 +122,34 @@ const closed: TrackerTicket = {
   ],
 }
 
+const returned: TrackerTicket = {
+  ...fixing,
+  id: 115,
+  rev: 9,
+  state: states.failed,
+  title: '示範工單：多人連線打到第三關時，後加入的人看到的血條沒有跟著減少，重新進場之後又恢復正常',
+  body: '兩個人以上連線才會發生。',
+  steps: '1. 兩人進入同一房間\n2. 其中一人受到攻擊',
+  actual: '另一人看到的血量沒有減少。',
+  expected: '雙方血量一致。',
+  rank: 'V',
+  priority: 'high',
+  fixedVersion: 'v1.1.3',
+  due: '2026-12-25',
+  updated: '2026-12-24T03:00:00Z',
+  reviewer: who('amy'),
+  actions: [action('start', '開始修正', states.fixing), action('submit', '送驗', states.verify, 'note')],
+  events: [
+    {id: 1, at: '2026-12-20T02:00:00Z', actor: who('amy'), kind: 'created', note: '', action: '', from: '', to: '待 QA 認證', changes: []},
+    {id: 2, at: '2026-12-21T03:00:00Z', actor: who('demo'), kind: 'moved', note: '改成每次受擊都重送血量。', action: '送驗', from: '修正中', to: '待複驗', changes: [{field: 'fixedVersion', before: '', after: 'v1.1.2'}]},
+    {id: 3, at: '2026-12-22T03:00:00Z', actor: who('amy'), kind: 'moved', note: '第三個人加入後還是會。', action: '退回', from: '待複驗', to: '複驗未過', changes: []},
+    {id: 4, at: '2026-12-23T03:00:00Z', actor: who('demo'), kind: 'moved', note: '加入時先補送一次。', action: '送驗', from: '複驗未過', to: '待複驗', changes: [{field: 'fixedVersion', before: 'v1.1.2', after: 'v1.1.3'}]},
+    {id: 5, at: '2026-12-24T03:00:00Z', actor: who('amy'), kind: 'moved', note: '第二次進場仍會發生：\n1. 離開房間\n2. 再加入同一個房間\n預期第二次進場也看到正確的血量。', action: '退回', from: '待複驗', to: '複驗未過', changes: []},
+  ],
+}
+
 /** 有內容的假工單；清單上的列也從這裡取。 */
-export const tickets: Record<number, TrackerTicket> = {101: bug, 111: fixing, 112: task, 113: watching, 114: closed}
+export const tickets: Record<number, TrackerTicket> = {101: bug, 111: fixing, 112: task, 113: watching, 114: closed, 115: returned}
 
 /** 做了某個動作之後，畫面會看到什麼；鍵是到達的狀態。沒寫的就是輪到別人、我不能做事。 */
 const outcomes: Record<string, Partial<TrackerTicket>> = {

@@ -30,6 +30,12 @@ const turn = (page: Page) => page.getByRole('region', {name: '現在輪到誰'})
 const timeline = (page: Page) => page.getByRole('list', {name: '歷程，新的在前'}).locator(':scope > li')
 const facts = (page: Page) => page.getByRole('complementary', {name: '欄位'})
 const section = (page: Page, name: string) => page.getByRole('region', {name})
+/** 「我的工作」的某一個分頁。 */
+async function work(page: Page, tab: string) {
+  await page.goto('/tracker')
+  await page.getByRole('tab', {name: tab}).click()
+  return page.getByRole('tabpanel', {name: tab})
+}
 
 async function open(page: Page, ticket = id) {
   await page.goto(`/tracker/${ticket}`)
@@ -71,7 +77,7 @@ test('dave 把 carol 設成 QA；一般成員沒有人員頁', async ({as}) => {
     const page = await as(who)
     await page.goto('/')
     await page.getByRole('navigation', {name: '功能'}).getByRole('link', {name: 'Team Tracker'}).click()
-    await expect(page.getByRole('heading', {level: 1})).toHaveText('首頁')
+    await expect(page.getByRole('heading', {level: 1})).toHaveText('我的工作')
     await expect(page.getByRole('link', {name: '人員'})).toHaveCount(0)
   }
   const [dave, late] = [await as('dave'), await as('dave')]
@@ -118,7 +124,7 @@ test('alice 回報 Bug：截圖和影片傳得上去，假冒副檔名的檔案�
     {name: '過程.webm', mimeType: 'video/webm', buffer: await recordVideo(alice)},
     {name: '假的.png', mimeType: 'image/png', buffer: Buffer.from('<script>alert(1)</script>')},
   ])
-  await alice.getByRole('button', {name: '開單'}).click()
+  await alice.getByRole('button', {name: '建立 Bug'}).click()
   // 單已經開好；好的兩個傳上去了，假的那個說明原因，可以拿掉。
   await expect(alice.getByRole('status')).toContainText('已經開好了')
   const files = alice.getByRole('list', {name: '附件'}).getByRole('listitem')
@@ -148,8 +154,7 @@ test('alice 回報 Bug：截圖和影片傳得上去，假冒副檔名的檔案�
 
 test('carol 認證並指派 bob', async ({as}) => {
   const carol = await as('carol')
-  await carol.goto('/tracker')
-  await section(carol, '輪到我處理').getByRole('link', {name: new RegExp(bug)}).click()
+  await (await work(carol, '輪到我處理')).getByRole('link', {name: new RegExp(bug)}).click()
   await expect(turn(carol)).toContainText('現在輪到你')
   await turn(carol).getByRole('button', {name: '確認有效'}).click()
   const form = carol.getByRole('form', {name: '確認有效'})
@@ -162,8 +167,7 @@ test('carol 認證並指派 bob', async ({as}) => {
 
 test('bob 不能驗收自己的單：不能選自己、看得到原因，直接打接口也被拒絕', async ({as}) => {
   const bob = await as('bob')
-  await bob.goto('/tracker')
-  await section(bob, '輪到我處理').getByRole('link', {name: new RegExp(bug)}).click()
+  await (await work(bob, '輪到我處理')).getByRole('link', {name: new RegExp(bug)}).click()
   await turn(bob).getByRole('button', {name: '開始修正'}).click()
   await expect(turn(bob)).toContainText('繼續處理')
 
@@ -196,7 +200,7 @@ test('bob 不能驗收自己的單：不能選自己、看得到原因，直接�
   await bob.getByRole('option', {name: 'carol'}).click()
   await form.getByLabel('修正版本').fill('v1.2')
   await form.getByLabel('處理說明').fill('返回時重畫底圖。')
-  await form.getByRole('button', {name: '確認送驗'}).click()
+  await form.getByRole('button', {name: '送出並通知驗收人'}).click()
   await expect(turn(bob)).toContainText('現在輪到carol：驗收')
 
   // 送驗之後：沒有「通過」按鈕，直接打接口也不行，單沒有被動到。
@@ -211,11 +215,10 @@ test('bob 不能驗收自己的單：不能選自己、看得到原因，直接�
 
 test('carol 退回一次，bob 重修，再通過', async ({as}) => {
   const [carol, bob] = [await as('carol'), await as('bob')]
-  await carol.goto('/tracker')
-  await section(carol, '等我驗收').getByRole('link', {name: new RegExp(bug)}).click()
+  await (await work(carol, '等我驗收')).getByRole('link', {name: new RegExp(bug)}).click()
   await turn(carol).getByRole('button', {name: '退回'}).click()
   await carol.getByLabel('處理說明').fill('第二關還是會黑。')
-  await carol.getByRole('button', {name: '確認退回'}).click()
+  await carol.getByRole('button', {name: '送出並退回負責人'}).click()
   await expect(turn(carol)).toContainText('現在輪到bob')
 
   await open(bob)
@@ -223,7 +226,7 @@ test('carol 退回一次，bob 重修，再通過', async ({as}) => {
   await turn(bob).getByRole('button', {name: '送驗'}).click()
   const form = bob.getByRole('form', {name: '送驗'})
   await form.getByLabel('處理說明').fill('第二關也重畫了。')
-  await form.getByRole('button', {name: '確認送驗'}).click()
+  await form.getByRole('button', {name: '送出並通知驗收人'}).click()
   await expect(turn(bob)).toContainText('現在輪到carol')
 
   await open(carol)
@@ -264,9 +267,9 @@ test('兩個分頁同時改同一張單：後送的看到別人改了什麼，�
     opened = (await (await route.fetch()).json()).id
     await route.abort()
   })
-  await first.getByRole('button', {name: '開單'}).click()
-  await expect(first.getByRole('alert')).toContainText('再按一次「開單」就好')
-  await first.getByRole('button', {name: '開單'}).click()
+  await first.getByRole('button', {name: '建立工作任務'}).click()
+  await expect(first.getByRole('alert')).toContainText('再按一次剛才的按鈕就好')
+  await first.getByRole('button', {name: '建立工作任務'}).click()
   await expect(first).toHaveURL(new RegExp(`/tracker/${opened}$`))
   await expect(turn(first)).toBeVisible()
   const task = Number(new URL(first.url()).pathname.split('/').pop())

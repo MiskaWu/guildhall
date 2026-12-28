@@ -1,20 +1,65 @@
-.form { display: flex; flex-direction: column; gap: var(--space-3); max-width: 720px; min-width: 0; }
-.kind { font: inherit; font-weight: 600; min-height: var(--control-height); padding: 0 16px; border-radius: var(--radius); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); cursor: pointer; }
-.kindOn { background: var(--color-tint); border-color: var(--color-primary); }
-.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+/* 開單：同一頁由上往下三張卡。顏色只用 ui/area-tracker.css 的變數。 */
+.form { display: flex; flex-direction: column; gap: var(--space-4); width: 100%; max-width: 960px; margin: 0 auto; min-width: 0; }
+.steps { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.card { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; padding: 20px var(--space-6); border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: var(--shadow-card); }
+.card h2 { font-size: 1.15rem; }
+
+.kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+.kind { font: inherit; text-align: left; display: flex; flex-direction: column; gap: 2px; min-height: 72px; padding: var(--space-3) var(--space-4) var(--space-3) 18px; border: 1px solid var(--line); border-radius: 10px; box-shadow: inset 4px 0 var(--bar); cursor: pointer; }
+.kind:hover { filter: brightness(.98); }
+.kind:focus-visible { box-shadow: inset 4px 0 var(--bar), var(--focus-ring); }
+/* 選中的框加粗；用內陰影畫，選的時候旁邊的東西才不會跟著動。 */
+.kind[aria-pressed='true'] { border-color: var(--bar); box-shadow: inset 5px 0 var(--bar), inset 0 0 0 2px var(--bar); }
+.kind[aria-pressed='true']:focus-visible { box-shadow: inset 5px 0 var(--bar), inset 0 0 0 2px var(--bar), var(--focus-ring); }
+.kindName { font-size: 1.05rem; font-weight: 800; }
+.kindHint { font-size: .9rem; }
+
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); align-items: start; }
 .wide { grid-column: 1 / -1; min-width: 0; }
 .narrow { min-width: 0; }
-.created { background: var(--color-tint); border: 1px solid var(--color-primary); border-radius: var(--radius); padding: var(--space-3) var(--space-4); margin: 0; }
+.note { padding: 10px var(--space-3); border-radius: 8px; background: var(--color-surface-2); }
+
+.created { margin: 0; padding: 2px var(--space-3); min-height: 48px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); border: 1px solid var(--color-primary); border-radius: 8px; background: var(--color-tint); font-weight: 600; }
+.createdLink { display: inline-flex; align-items: center; min-height: var(--control-height); }
+
+.fold { border-top: 1px solid var(--color-border); padding-top: var(--space-2); margin-bottom: calc(-1 * var(--space-2)); }
+.fold[open] { padding-bottom: var(--space-2); }
+.foldTitle { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-3); min-height: var(--control-height); font-weight: 700; cursor: pointer; list-style: none; border-radius: 6px; }
+.foldTitle::-webkit-details-marker { display: none; }
+.foldTitle::before { content: ''; flex: none; border: 5px solid transparent; border-left: 7px solid var(--color-link); border-right: 0; }
+.fold[open] .foldTitle::before { transform: rotate(90deg); }
+
 .attachments { display: flex; flex-direction: column; gap: var(--space-2); }
-.drop { border: 2px dashed var(--color-border); border-radius: var(--radius); padding: var(--space-4); text-align: center; font-weight: 600; cursor: pointer; background: var(--color-surface-2); display: flex; flex-direction: column; gap: var(--space-1); }
+.drop { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); cursor: pointer; border-radius: 8px; }
 .drop:focus-within { box-shadow: var(--focus-ring); }
+.dropButton { flex: none; display: inline-flex; align-items: center; min-height: var(--control-height); padding: 0 var(--space-4); border: 1px dashed var(--color-muted); border-radius: 8px; color: var(--color-link); font-weight: 600; }
+.drop .hint { flex: 1 1 260px; }
 .hint { font-size: .85rem; font-weight: 400; color: var(--color-muted); }
 .files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-.file { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface); }
-.thumb { flex: none; width: 56px; height: 56px; object-fit: cover; border-radius: 6px; }
+.file { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-2); }
+.thumb { flex: none; width: 48px; height: 48px; object-fit: cover; border-radius: 6px; }
 .fileText { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .fileName { overflow-wrap: anywhere; font-weight: 600; }
 .failed { font-size: .85rem; color: var(--color-danger); }
-@media (max-width: 520px) {
-  .fields { grid-template-columns: minmax(0, 1fr); }
+
+.end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-6); border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: var(--shadow-card); }
+.again { position: relative; display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control-height); padding: 0 var(--space-1); font-weight: 600; border-radius: 6px; }
+/* 真正的勾選框鋪滿整塊（按哪裡都算），看得到的是旁邊畫的方塊。 */
+.again input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.again:focus-within { box-shadow: var(--focus-ring); }
+.box { flex: none; width: 18px; height: 18px; border: 2px solid var(--color-muted); border-radius: 4px; background: var(--color-surface); display: grid; place-items: center; }
+.again input:checked + .box { border-color: var(--color-primary); background: var(--color-primary); }
+.again input:checked + .box::after { content: ''; width: 4px; height: 8px; margin-top: -2px; border: solid var(--color-on-primary); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.left { flex: 1 1 0; min-width: 0; text-align: right; color: var(--color-danger); font-weight: 600; }
+.cancel { display: inline-flex; align-items: center; min-height: var(--control-height); padding: 0 var(--space-2); font-weight: 600; }
+
+@media (max-width: 640px) {
+  .card { padding: var(--space-4); }
+  .kinds, .fields { grid-template-columns: minmax(0, 1fr); }
+  .kind { min-height: 60px; padding-top: var(--space-2); padding-bottom: var(--space-2); }
+  .end { padding: var(--space-3) var(--space-4); }
+  .again { flex: 1 1 100%; }
+  .left { flex: 1 1 100%; text-align: left; }
+  .left:empty { display: none; }
+  .end button { flex: 1; }
 }

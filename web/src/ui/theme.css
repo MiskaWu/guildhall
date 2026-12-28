@@ -28,6 +28,14 @@
   --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
   --content-width: 1120px;
+  /* 頁首自己的顏色：平常和內容一樣，工單區換成深色（area-tracker.css）。 */
+  --header-bg: var(--color-surface);
+  --header-text: var(--color-text);
+  --header-muted: var(--color-muted);
+  --header-line: var(--color-border);
+  --header-control: var(--color-surface);
+  --header-control-line: var(--color-border);
+  --header-mark: var(--color-primary);
 }
 
 @media (prefers-color-scheme: dark) {

@@ -4,7 +4,7 @@ import type {components} from '../../api/tracker/schema.gen.ts'
 import {emptyDraft, readDraft, writeDraft, type Draft} from './ticketDraft.ts'
 import {differenceSince, fieldsToSend, lockedFields, mustShowFirst, setField, startPending, stillMissing, valuesOf} from './ticketMerge.ts'
 import {isOverdue} from './due.ts'
-import {eventSentence, filesByEvent, splitLinks, turnSentence} from './ticketText.ts'
+import {categoryFinder, eventSentence, eventTag, filesByEvent, isReviewEvent, latestHandoff, notePrompt, outcomeText, splitLinks, submitText, turnSentence} from './ticketText.ts'
 
 type S = components['schemas']
 const amy = {subject: 'amy', name: '甲'}
@@ -121,6 +121,58 @@ describe('畫面上的句子', () => {
   it('歷程', () => {
     expect(eventSentence(event(1, {kind: 'moved', action: '送驗', from: '處理中', to: '待驗收'}))).toBe('按了「送驗」，從「處理中」到「待驗收」')
     expect(eventSentence(event(1, {kind: 'edited', changes: [{field: 'title', before: 'a', after: 'b'}, {field: 'due', before: '', after: '2026-12-31'}]}))).toBe('改了標題、期限')
+  })
+
+  const state = (name: string, category: S['Category']): S['State'] => ({key: name, name, category})
+  const review = state('待驗收', 'review')
+  const returned = state('沒過', 'returned')
+  const closed = state('完成', 'closed')
+  const moved = (id: number, from: string, to: string, note = '', action = '按鈕') => event(id, {kind: 'moved', from, to, note, action})
+
+  it('等驗收與被退回時，給最近一次換狀態的說明；中間的留言不算，沒寫說明就沒有', () => {
+    const events = [moved(1, '處理中', '待驗收', '第一次'), moved(2, '待驗收', '沒過', '還是會黑\n第二關'), event(3, {kind: 'commented', note: '收到'})]
+    expect(latestHandoff({state: returned, events})).toEqual({title: '最新退回說明', event: events[1]})
+    const again = [...events, moved(4, '沒過', '待驗收', '第二次')]
+    expect(latestHandoff({state: review, events: again})).toMatchObject({title: '最新交付說明', event: {id: 4}})
+    expect(latestHandoff({state: review, events: [...again, moved(5, '沒過', '待驗收', ' ')]})).toBeNull()
+    expect(latestHandoff({state: doing, events: again})).toBeNull()
+    expect(latestHandoff({state: closed, events: again})).toBeNull()
+  })
+
+  it('按動作的表單照狀態的分類說話，動作叫什麼名字都一樣', () => {
+    const move = (from: S['Category'], to: S['State'], name = '隨便') => ({from, action: {name, to}})
+    const people = {assignee: '甲', assigneeChanged: false, reviewer: '乙', canPick: true}
+    const submit = move('doing', review)
+    expect([submitText(submit), notePrompt(submit)]).toEqual(['送出並通知驗收人', '這次完成或修正了什麼？怎麼確認？還有什麼要注意？'])
+    expect(outcomeText(submit, people)).toBe('會交給「乙」驗收，負責人仍是「甲」。')
+    expect(outcomeText(submit, {...people, assigneeChanged: true})).toBe('會交給「乙」驗收，負責人改成「甲」。')
+    expect(outcomeText(submit, {...people, assignee: ''})).toBe('會交給「乙」驗收。')
+    expect(outcomeText(submit, {...people, reviewer: ''})).toBe('選好驗收人，送出後會通知對方。')
+    expect(outcomeText(submit, {...people, reviewer: '', canPick: false})).toBe('送出後狀態會變成「待驗收」。')
+
+    const back = move('review', returned)
+    expect([submitText(back), notePrompt(back)]).toEqual(['送出並退回負責人', '哪裡沒通過？預期應該怎樣？'])
+    expect(outcomeText(back, people)).toBe('會退回給負責人「甲」。')
+    expect(outcomeText(back, {...people, assignee: ''})).toBe('送出後狀態會變成「沒過」。')
+
+    // 重開也會到「退回」這一類，但不是驗收沒過。
+    const reopen = move('closed', returned, '重開')
+    expect([submitText(reopen), notePrompt(reopen), outcomeText(reopen, people)]).toEqual(['確認重開', '為什麼要重開？現在是什麼情況？', '送出後狀態會變成「沒過」。'])
+    expect([submitText(move('todo', doing, '確認有效')), submitText(move('todo', closed, '不做了')), notePrompt(move('todo', doing))]).toEqual(['確認有效', '確認不做了', undefined])
+  })
+
+  it('歷程的標籤與「送驗與驗收」：看狀態的分類；對不到名稱的舊紀錄用動作的名稱', () => {
+    const find = categoryFinder([doing, review, returned, closed])
+    const tag = (e: S['Event']) => eventTag(e, find)
+    expect(tag(moved(1, '處理中', '待驗收'))).toEqual({text: '送驗', category: 'review'})
+    expect(tag(moved(1, '待驗收', '沒過'))).toEqual({text: '退回', category: 'returned'})
+    expect(tag(moved(1, '待驗收', '完成'))).toEqual({text: '驗收通過', category: 'closed'})
+    expect(tag(moved(1, '完成', '沒過', '', '重開'))).toEqual({text: '重開', category: 'returned'})
+    expect(tag(moved(1, '以前的名字', '也改掉了', '', '送出去'))).toEqual({text: '送出去', category: undefined})
+    expect((['created', 'commented', 'edited', 'file_added', 'file_removed'] as const).map((kind) => tag(event(1, {kind})).text)).toEqual(['開單', '進度回覆', '修改', '附件', '附件'])
+
+    const all = [event(1, {kind: 'created', to: '處理中'}), moved(2, '處理中', '待驗收'), event(3, {kind: 'commented'}), moved(4, '待驗收', '沒過'), moved(5, '沒過', '處理中'), moved(6, '完成', '沒過')]
+    expect(all.filter((e) => isReviewEvent(e, find)).map((e) => e.id)).toEqual([2, 4])
   })
 
   it('同名的檔案移除了一個：剩下的那個對到自己那一筆，不會掛到被移除的那筆', () => {

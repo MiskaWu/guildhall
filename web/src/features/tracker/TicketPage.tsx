@@ -1,5 +1,5 @@
 import {useMutation} from '@tanstack/react-query'
-import {getRouteApi} from '@tanstack/react-router'
+import {getRouteApi, Link} from '@tanstack/react-router'
 import {useRef, useState, type FormEvent, type KeyboardEvent} from 'react'
 import {ApiError, type TrackerAction, type TrackerNeed, type TrackerTicket} from '../../api/index.ts'
 import {shouldSubmitOnEnter} from '../../core/ime.ts'
@@ -8,16 +8,16 @@ import {fieldLabels, needLabels} from '../../core/tracker/labels.ts'
 import {hasDraft, type Draft} from '../../core/tracker/ticketDraft.ts'
 import {parseTicketId} from '../../core/tracker/ticketId.ts'
 import {differenceSince, hasContent, snapshotOf, startPending, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
-import {turnSentence} from '../../core/tracker/ticketText.ts'
+import {latestHandoff, notePrompt, outcomeText, sendsToReview, submitText, turnSentence} from '../../core/tracker/ticketText.ts'
 import {lockedInEdit, whyNot} from '../../core/tracker/whyNot.ts'
 import {Button, Form, TextArea} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {useSession} from '../session.tsx'
 import {useUnsavedGuard} from '../unsaved.tsx'
-import {RankBadge, StateBadge} from './parts.tsx'
+import {KindTag, ReasonTags} from './parts.tsx'
 import {useTrackerFlow} from './queries.ts'
 import {ChangeNotice, TicketChangeForm, type ChangeInput} from './TicketChangeForm.tsx'
-import {TicketBody, TicketFacts, TicketFiles, TicketTimeline} from './TicketContent.tsx'
+import {EventTime, PlainText, TicketBody, TicketFacts, TicketFiles, TicketTimeline, type TimelineView} from './TicketContent.tsx'
 import {useDraft, useFileIntake, useNameOf, useTicket, useTicketCache, useUploads} from './ticketHooks.ts'
 import styles from './ticket.module.css'
 
@@ -56,9 +56,13 @@ function TicketView({ticket, reload}: ViewProps) {
   const {draft, stored, update} = useDraft(ticket.id)
   const [said, setSaid] = useState('') // 做完一件事之後說一聲
   const [opened, setOpened] = useState(false) // 這次造訪有按開過表單
+  const [view, setView] = useState<TimelineView>('all')
   const [extra, setExtra] = useState<{key: string; needs: TrackerNeed[]} | null>(null)
   const [refused, setRefused] = useState<{base: Snapshot; message: string; conflict: boolean} | null>(null)
-  const files = useUploads(ticket.id, (f) => setSaid(`已加上附件 ${f.name}`))
+  const files = useUploads(ticket.id, (f) => {
+    setSaid(`已加上附件 ${f.name}`)
+    setView('all')
+  })
   const closed = ticket.state.category === 'closed'
   const dragging = useFileIntake((list) => (closed ? setSaid('這張單已經結束，不能再加附件。') : files.add(list)))
   useUnsavedGuard((hasDraft(draft) && !stored) || files.uploads.length > 0)
@@ -70,6 +74,8 @@ function TicketView({ticket, reload}: ViewProps) {
   const needsOf = (a: TrackerAction) => [...new Set([...a.needs, ...(extra?.key === a.key ? extra.needs : [])])]
   const act = draft.act
   const acting = act && ticket.actions.find((a) => a.key === act.key)
+  const move = acting && {from: ticket.state.category, action: acting}
+  const handoff = latestHandoff(ticket)
 
   const done = async (t: TrackerTicket, message: string) => {
     await cache.replace(t)
@@ -136,14 +142,22 @@ function TicketView({ticket, reload}: ViewProps) {
   return (
     <article ref={root} className={styles.ticket}>
       <header className={styles.top}>
-        <p className={styles.meta}>
-          <span className={styles.number}>#{ticket.id}</span>
-          {kind ? <span>{kind.name}</span> : null}
-          <StateBadge state={ticket.state} />
-          <RankBadge rank={ticket.rank} />
+        <p className={styles.eyebrow}>
+          <span>工單 #{ticket.id}</span>
+          <KindTag kind={ticket.kind} />
         </p>
-        <div className={styles.head}>
-          <h1>{ticket.title}</h1>
+        <h1>{ticket.title}</h1>
+        <p className={`${styles.muted} ${styles.spaced}`}>
+          <span>回報：{ticket.reporter.name}</span>
+          <span>
+            開單：
+            <EventTime at={ticket.created} />
+          </span>
+        </p>
+        <div className={styles.tools}>
+          <Link to="/tracker" className={styles.back}>
+            返回我的工作
+          </Link>
           {canEdit ? (
             <Button data-edit aria-expanded={!!draft.edit} onClick={toggleEdit}>
               編輯
@@ -152,7 +166,8 @@ function TicketView({ticket, reload}: ViewProps) {
         </div>
       </header>
 
-      <section className={`${styles.turn} ${ticket.turn?.mine ? styles.mine : ''}`} aria-label="現在輪到誰">
+      <section className={[styles.turn, closed ? styles.over : ticket.state.category === 'returned' ? styles.returned : ticket.turn?.mine ? styles.mine : ''].join(' ')} aria-label="現在輪到誰">
+        <ReasonTags row={ticket} />
         <div className={styles.turnRow}>
           <p data-turn tabIndex={-1} className={styles.sentence}>
             {turnSentence(ticket)}
@@ -178,6 +193,21 @@ function TicketView({ticket, reload}: ViewProps) {
             {line}
           </p>
         ))}
+        {handoff ? (
+          <div className={styles.handoff}>
+            <div className={styles.handoffHead}>
+              <h2>{handoff.title}</h2>
+              <p className={`${styles.muted} ${styles.spaced}`}>
+                {ticket.fixedVersion ? <span>修正版本 {ticket.fixedVersion}</span> : null}
+                <span>{handoff.event.actor.name}</span>
+                <EventTime at={handoff.event.at} />
+              </p>
+            </div>
+            <div className={styles.handoffNote}>
+              <PlainText text={handoff.event.note} />
+            </div>
+          </div>
+        ) : null}
         <p role="status" className={said ? styles.said : 'sr-only'}>
           {said}
         </p>
@@ -187,20 +217,21 @@ function TicketView({ticket, reload}: ViewProps) {
             沒有送出：{refused.message}
           </p>
         ) : null}
-        {act && acting ? (
+        {act && acting && move ? (
           <TicketChangeForm
             key={act.key}
             ticket={ticket}
             pending={act}
             onChange={setAct}
             title={acting.name}
-            hint={[`送出後狀態會變成「${acting.to.name}」。`]}
+            outcome={(people) => outcomeText(move, people)}
             fields={[]}
             needs={needsOf(acting)}
             noteLabel={needLabels.note}
-            submitLabel={acting.name.startsWith('確認') ? acting.name : `確認${acting.name}`}
+            notePlaceholder={notePrompt(move)}
+            submitLabel={submitText(move)}
             reviewerRoles={kind?.reviewerRoles}
-            sending={acting.to.category === 'review' && ticket.state.category !== 'review'}
+            sending={sendsToReview(move)}
             autoFocus={opened}
             send={({rev, fields, note}: ChangeInput) => tracker.act(ticket.id, acting.key, {rev, fields, note})}
             onDone={(t) => {
@@ -253,8 +284,17 @@ function TicketView({ticket, reload}: ViewProps) {
         <TicketFacts ticket={ticket} />
         <section className={`${styles.card} ${styles.talk}`} aria-label="討論與歷程">
           <h2>討論與歷程</h2>
-          <Reply id={ticket.id} closed={closed} text={draft.comment} onChange={(change) => update((d) => ({...d, comment: change(d.comment)}))} onSent={() => setSaid('已送出回覆')} />
-          <TicketTimeline ticket={ticket} />
+          <Reply
+            id={ticket.id}
+            closed={closed}
+            text={draft.comment}
+            onChange={(change) => update((d) => ({...d, comment: change(d.comment)}))}
+            onSent={() => {
+              setSaid('已送出回覆')
+              setView('all')
+            }}
+          />
+          <TicketTimeline ticket={ticket} states={kind?.states ?? []} view={view} onView={setView} />
         </section>
       </div>
       {dragging ? (
@@ -308,6 +348,7 @@ function Reply({id, closed, text, onChange, onSent}: ReplyProps) {
             onChange(() => v)
           }}
           error={error}
+          hint="回覆不會改變工單的狀態。"
           placeholder={closed ? '寫下想說的' : '寫下想說的，或直接貼上截圖'}
           onKeyDown={(e: KeyboardEvent) => {
             if ((e.ctrlKey || e.metaKey) && shouldSubmitOnEnter(e.nativeEvent)) submit()

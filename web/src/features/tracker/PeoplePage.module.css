@@ -1,7 +1,13 @@
-.people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-.person { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: var(--space-3) var(--space-4); }
-.row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
-.who { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; overflow-wrap: anywhere; }
+.people { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: var(--shadow-card); }
+.person { padding: 14px var(--space-6); }
+.person + .person { border-top: 1px solid var(--color-border); }
+.row { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: flex-end; }
+.who { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; font-size: .9rem; overflow-wrap: anywhere; }
+.name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 1rem; }
 .row > :global([data-part='root']) { flex: 1 1 150px; }
-.row > div:last-of-type { min-width: 200px; } /* 「不能停用自己」比較長，每一列的欄位還是要對齊 */
-.note { flex: 1 1 100%; margin: 0; }
+.row > div:last-of-type { min-width: 200px; justify-content: flex-end; } /* 「不能停用自己」比較長，每一列的欄位還是要對齊 */
+.note { flex: 1 1 100%; margin: 0; font-size: .9rem; }
+@media (max-width: 640px) {
+  .person { padding: 14px var(--space-4); }
+  .row > div:last-of-type { justify-content: flex-start; }
+}

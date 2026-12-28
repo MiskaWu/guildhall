@@ -29,7 +29,31 @@ export function createBody(draft: Draft, createFields: readonly Field[]): S['Fie
   return Object.fromEntries(createFields.flatMap((f) => (draft[f]?.trim() ? [[f, draft[f]]] : [])))
 }
 
-export const hasContent = (draft: Draft): boolean => Object.values(draft).some((v) => !!v?.trim())
+/** 有沒有打了還沒送出的內容。kept 是上一張留下來的，沒動過就不算。 */
+export const hasContent = (draft: Draft, kept: Draft = {}): boolean => (Object.keys(draft) as Field[]).some((f) => !!draft[f]?.trim() && draft[f] !== kept[f])
+
+const content: readonly Field[] = ['title', 'body', 'steps', 'actual', 'expected', 'acceptance']
+const seats: readonly Field[] = ['assignee', 'reviewer']
+
+/** 表單怎麼排：先問最少的。必填的一律露在外面，不能收進「選填」裡。 */
+export function createSections({createFields, createNeeds}: Pick<S['FlowKind'], 'createFields' | 'createNeeds'>): Record<'main' | 'extra' | 'seats' | 'more', Field[]> {
+  const required = requiredFields(createNeeds)
+  const key: Field = createFields.includes('steps') ? 'steps' : 'body'
+  const text = createFields.filter((f) => content.includes(f))
+  const rest = createFields.filter((f) => !content.includes(f))
+  const upFront = (f: Field) => f === key || required.includes(f)
+  const outside = (f: Field) => seats.includes(f) || required.includes(f)
+  return {main: text.filter(upFront), extra: text.filter((f) => !upFront(f)), seats: rest.filter(outside), more: rest.filter((f) => !outside(f))}
+}
+
+const kept: readonly Field[] = ['project', 'milestone', 'assignee', 'reviewer']
+
+/** 連續開好幾張時，下一張沿用的部分。 */
+export const keepForNext = (sent: Draft): Draft => Object.fromEntries(kept.flatMap((f) => (sent[f]?.trim() ? [[f, sent[f]]] : [])))
+
+/** 開好一張、接著寫下一張：送出去的清掉，沿用的留著；等回應時又打的字也留著。 */
+export const nextDraft = (now: Draft, sent: Draft): Draft =>
+  Object.fromEntries((Object.keys(now) as Field[]).flatMap((f) => (kept.includes(f) || now[f] !== sent[f] ? [[f, now[f]]] : [])))
 
 /** 替開單的請求取名：內容沒變就用同一個名字，伺服器收到第二次也只會有一張單。 */
 export function requestNamer(): (body: unknown) => string {

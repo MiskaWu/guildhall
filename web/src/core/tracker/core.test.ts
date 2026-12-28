@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 import {turnName} from './labels.ts'
-import {parseListQuery, parseNewQuery} from './listQuery.ts'
+import {parseHomeQuery, parseListQuery, parseNewQuery} from './listQuery.ts'
 import {parseTicketId} from './ticketId.ts'
 
 describe('清單的網址參數', () => {
@@ -9,6 +9,8 @@ describe('清單的網址參數', () => {
     expect(parseListQuery({q: '  ', kind: 'epic', category: 'done', rank: 's', assignee: 'x'.repeat(201)})).toEqual({})
     expect(parseNewQuery({kind: 'task'})).toEqual({kind: 'task'})
     expect(parseNewQuery({kind: 'x'})).toEqual({})
+    expect(parseHomeQuery({tab: 'review', kind: 'bug'})).toEqual({tab: 'review'})
+    expect(parseHomeQuery({tab: 'done'})).toEqual({})
   })
 })
 

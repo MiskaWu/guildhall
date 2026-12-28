@@ -23,7 +23,7 @@ const connectRoute = createRoute({getParentRoute: () => rootRoute, path: '/conne
 // Team Tracker：能不能用由 TrackerLayout 一處決定。
 const trackerRoute = createRoute({getParentRoute: () => rootRoute, path: '/tracker', component: TrackerLayout})
 const trackerRoutes = [
-  createRoute({getParentRoute: () => trackerRoute, path: '/', component: TrackerHomePage}),
+  createRoute({getParentRoute: () => trackerRoute, path: '/', validateSearch: strictly(searchRules.trackerHome), component: TrackerHomePage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/list', validateSearch: strictly(searchRules.trackerList), component: ListPage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/new', validateSearch: strictly(searchRules.trackerNew), component: NewPage}),
   createRoute({getParentRoute: () => trackerRoute, path: '/people', component: PeoplePage}),

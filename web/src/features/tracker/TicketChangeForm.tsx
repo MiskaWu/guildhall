@@ -26,6 +26,10 @@ type Props = {
   fields: readonly TrackerField[]
   needs: readonly TrackerNeed[]
   noteLabel: string
+  /** 說明那一格空著時的提示。 */
+  notePlaceholder?: string
+  /** 送出前的一句話：照現在選的人，按下去會怎樣。 */
+  outcome?: (people: {assignee: string; assigneeChanged: boolean; reviewer: string; canPick: boolean}) => string
   submitLabel: string
   reviewerRoles?: readonly TrackerRole[]
   /** 這個動作會把單子送去驗收：按的人就是送驗的人，不能同時當驗收人。 */
@@ -45,8 +49,9 @@ type Errors = Partial<Record<TrackerField | 'note', string>>
 
 const emptyMessage = (n: TrackerNeed | 'title', noteLabel = '') => (n === 'note' ? `請寫${noteLabel}` : askFor(n))
 
-export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, submitLabel, reviewerRoles, sending, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
+export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, notePlaceholder, outcome, submitLabel, reviewerRoles, sending, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
   const {subject: me} = useSession()
+  const nameOf = useNameOf(ticket)
   const form = useRef<HTMLDivElement>(null)
   const [showMissing, setShowMissing] = useState(false)
   const [refused, setRefused] = useState<{message: string | null; fields: Errors}>({message: null, fields: {}})
@@ -68,6 +73,9 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
   const review: ReviewCase = {me, assignee: picked.assignee, sender: sending ? me : (ticket.sender?.subject ?? ''), roles: reviewerRoles ?? trackerContract.roles}
   const clash = seatClash(picked, shown.includes('reviewer'))
   if (clash) errors[clash.field] = clash.why
+  // 兩個人選成同一位時還不能送，不能說會交給他。
+  const seat = (subject: string) => (subject ? nameOf(subject) : '')
+  const result = outcome?.({assignee: seat(picked.assignee), assigneeChanged: picked.assignee !== stored.assignee, reviewer: clash ? '' : seat(picked.reviewer), canPick: shown.includes('reviewer')})
 
   const [grabFocus] = useState(autoFocus) // 只在剛打開時搶一次
   useEffect(() => {
@@ -160,6 +168,7 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
           rows={3}
           maxLength={trackerContract.noteMax}
           required={noteRequired}
+          placeholder={notePlaceholder}
           value={pending.note}
           onChange={(note) => onChange((p) => ({...p, note}))}
           error={errors.note}
@@ -168,6 +177,11 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
           <p className={styles.alert} role="alert">
             沒有送出：{refused.message}
             {Object.keys(refused.fields).length ? `（${Object.keys(refused.fields).map((f) => needLabels[f as TrackerNeed] ?? fieldLabels[f as TrackerField]).join('、')}）` : ''}
+          </p>
+        ) : null}
+        {result ? (
+          <p className={styles.outcome} aria-live="polite">
+            {result}
           </p>
         ) : null}
         <div className={styles.row}>

@@ -6,12 +6,13 @@ import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {roleLabels} from '../../core/tracker/labels.ts'
 import {editPerson, personChanged, personDifference, personValues, type PersonDraft, type PersonValues} from '../../core/tracker/people.ts'
 import {peopleNotMine, peopleWhy} from '../../core/tracker/whyNot.ts'
-import {Badge, Button, Form, SelectField, TextField, type Option} from '../../ui/index.ts'
+import {Button, Form, SelectField, TextField, type Option} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {useSession} from '../session.tsx'
 import {useUnsavedGuard} from '../unsaved.tsx'
 import {LoadState} from './LoadState.tsx'
 import pages from './pages.module.css'
+import {Tag} from './parts.tsx'
 import styles from './PeoplePage.module.css'
 import {trackerKey, useTrackerMe, useTrackerPeople} from './queries.ts'
 
@@ -39,9 +40,11 @@ function People({mySubject}: {mySubject: string}) {
     })
   return (
     <>
-      <h1>人員</h1>
-      <p className={pages.muted}>{peopleWhy.intro}</p>
-      <p className={pages.muted}>{peopleWhy.leaving}</p>
+      <div>
+        <h1>人員</h1>
+        <p className={pages.muted}>{peopleWhy.intro}</p>
+        <p className={pages.muted}>{peopleWhy.leaving}</p>
+      </div>
       {people.data ? (
         <ul className={styles.people}>
           {people.data.map((p) => (
@@ -104,12 +107,14 @@ function Row({person, self, draft, onDraft, reload}: RowProps) {
   return (
     <Form onSubmit={submit} className={styles.row}>
       <div className={styles.who}>
-        <strong>{person.name}</strong>
+        <span className={styles.name}>
+          <strong>{person.name}</strong>
+          {person.active ? null : <Tag>已停用</Tag>}
+        </span>
         <span className={pages.muted}>帳號 {person.account}</span>
         <span className={pages.muted}>
           最近使用 <time dateTime={person.lastSeen}>{formatCapturedAt(person.lastSeen, 'Asia/Taipei')}</time>
         </span>
-        {person.active ? null : <Badge>已停用</Badge>}
       </div>
       <SelectField label="角色" options={roles} value={values.role} onChange={(role) => set({role: role as PersonValues['role']})} />
       <TextField label="顯示名稱" value={values.displayName} placeholder={person.account} maxLength={trackerContract.displayNameMax} onChange={(displayName) => set({displayName})} />

@@ -23,6 +23,14 @@ export function parseListQuery(raw: Record<string, unknown>): ListQuery {
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined))
 }
 
+/** 首頁：?tab= 是開著的分頁，沒寫就由畫面決定先開哪個。 */
+const tabs = ['mine', 'review', 'waiting'] as const
+export type HomeTab = (typeof tabs)[number]
+export function parseHomeQuery(raw: Record<string, unknown>): {tab?: HomeTab} {
+  const tab = oneOf(tabs, raw.tab)
+  return tab ? {tab} : {}
+}
+
 /** 開單頁：?kind= 是先選好的類型。 */
 export function parseNewQuery(raw: Record<string, unknown>): {kind?: (typeof trackerContract.kinds)[number]} {
   const kind = oneOf(trackerContract.kinds, raw.kind)

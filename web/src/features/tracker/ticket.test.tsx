@@ -124,11 +124,71 @@ describe('別人改了', () => {
     }
     await press('退回')
     type('處理說明', '第二關還是會黑')
-    await press('確認退回')
+    await press('送出並退回負責人')
     expect(await screen.findByText(/現在不能做「退回」了/)).toBeTruthy()
     await press('放進回覆框')
     expect((screen.getByRole('textbox', {name: '回覆'}) as HTMLTextAreaElement).value).toBe('第二關還是會黑')
     expect(screen.queryByText(/現在不能做「退回」了/)).toBeNull()
+  })
+})
+
+describe('先看重點', () => {
+  const turn = () => screen.findByRole('region', {name: '現在輪到誰'})
+
+  it('被退回：最上面就是最近一次退回的說明，不是交付的說明；也說過期多久', async () => {
+    open(tickets[115]!)
+    const top = within(await turn())
+    expect(top.getByRole('heading', {name: '最新退回說明'})).toBeTruthy()
+    expect(top.getByText(/第二次進場仍會發生/).textContent).toContain('\n1. 離開房間')
+    expect(top.queryByText(/加入時先補送一次/)).toBeNull()
+    expect(top.getByText(/^逾期 \d+ 天$/)).toBeTruthy()
+    expect(within(screen.getByRole('complementary', {name: '欄位'})).queryByText(/過期|逾期/)).toBeNull() // 只說一次
+  })
+
+  it('等我驗收：最上面是交付的說明與修正版本；還沒送驗過的沒有這一塊', async () => {
+    open(base)
+    const top = within(await turn())
+    expect(top.getByRole('heading', {name: '最新交付說明'})).toBeTruthy()
+    expect(top.getByText('改成先存檔再離開。')).toBeTruthy()
+    expect(top.getByText('修正版本 v1.1.1')).toBeTruthy()
+    cleanup()
+    open(tickets[111]!)
+    expect(within(await turn()).queryByRole('heading')).toBeNull()
+  })
+
+  it('送出前說會交給誰，跟著選的人變', async () => {
+    open({...tickets[111]!, assignee: tickets[101]!.assignee})
+    await press('送驗')
+    const form = await screen.findByRole('form', {name: '送驗'})
+    expect(within(form).getByText('選好驗收人，送出後會通知對方。')).toBeTruthy()
+    expect(within(form).getByLabelText('處理說明').getAttribute('placeholder')).toBe('這次完成或修正了什麼？怎麼確認？還有什麼要注意？')
+    const box = within(form).getByRole('combobox', {name: '驗收人'})
+    await waitFor(() => {
+      if (box.getAttribute('aria-expanded') !== 'true') fireEvent.click(box)
+      expect(screen.getAllByRole('option').length).toBeGreaterThan(1)
+    })
+    fireEvent.click(screen.getByRole('option', {name: '示範QA'}))
+    expect(await within(form).findByText('會交給「示範QA」驗收，負責人仍是「示範工程師」。')).toBeTruthy()
+  })
+})
+
+describe('歷程', () => {
+  const rows = () => within(screen.getByRole('list', {name: '歷程，新的在前'})).getAllByRole('listitem').filter((li) => li.parentElement?.getAttribute('aria-label'))
+
+  it('可以只看送驗與驗收；送出回覆之後換回全部，才看得到剛寫的', async () => {
+    const {api, server} = open(tickets[115]!)
+    api.tracker.comment = async (_, note) => {
+      const e = {...tickets[115]!.events[0]!, id: 9, kind: 'commented' as const, note}
+      server.now = {...server.now, events: [...server.now.events, e]}
+      return e
+    }
+    await press('送驗與驗收（4）')
+    expect(rows().map((li) => within(li).getByText(/^(送驗|退回)$/).textContent)).toEqual(['退回', '送驗', '退回', '送驗'])
+    fireEvent.change(screen.getByRole('textbox', {name: '回覆'}), {target: {value: '今天修'}})
+    await press('送出回覆')
+    expect((await button('全部（6）')).getAttribute('aria-pressed')).toBe('true')
+    expect(rows()[0]!.textContent).toContain('進度回覆')
+    expect(rows()[0]!.textContent).toContain('今天修')
   })
 })
 

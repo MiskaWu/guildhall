@@ -134,7 +134,7 @@ export function fileProblem(file: {name: string; size: number; type: string}): s
 
 // ---- 開單沒有收到回應 ----
 
-export const createUnsure = '沒有收到結果，不確定有沒有開成功。內容不要改，再按一次「開單」就好：如果剛才其實開好了，會直接帶你到那一張，不會多開。'
+export const createUnsure = '沒有收到結果，不確定有沒有建立成功。內容不要改，再按一次剛才的按鈕就好：如果剛才其實建立好了，會接回那一張，不會多開。'
 
 // ---- 人員 ----
 
