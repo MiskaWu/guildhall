@@ -18,6 +18,7 @@ export default defineConfig(({command}) => {
     server: {proxy: {'/api': backend, '/auth': backend}},
     test: {
       environment: 'jsdom',
+      env: {TZ: 'Asia/Taipei'}, // 和瀏覽器測試同一個時區，不跟著機器走：CI 是 UTC，日期會差一天
       include: ['src/**/*.test.{ts,tsx}'],
       setupFiles: ['src/test-setup.ts'],
       testTimeout: 30_000, // 理由見 src/test-setup.ts

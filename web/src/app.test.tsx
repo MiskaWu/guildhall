@@ -597,7 +597,6 @@ describe('重新抓取', () => {
 
 describe('收錄頁', () => {
   it('預設分享日期是本機的今天，不是 UTC 的今天', async () => {
-    process.env.TZ = 'Asia/Taipei'
     vi.useFakeTimers({toFake: ['Date'], now: new Date('2026-12-17T20:30:00Z')}) // 台北 12/18 04:30
     renderAt('/capture')
     expect(((await screen.findByLabelText(/分享日期/)) as HTMLInputElement).value).toBe('2026-12-18')
