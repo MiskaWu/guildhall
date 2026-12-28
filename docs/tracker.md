@@ -83,7 +83,7 @@ claude --model opus --effort medium "讀 AGENTS.md 和 docs/tracker.md，做任�
 | 11 | GitLab 舊單匯入 | Opus 5.6 | high | 未開始 |
 | 12 | 流程設定畫面 | Opus 5.6 | high | 未開始 |
 | 13 | Discord 通知 | Sonnet 5.6 | high | 未開始 |
-| 14 | 畫面重新設計 | Opus 5.6 | high | 第一版做好（2026-12-28），等負責人看過 |
+| 14 | 畫面重新設計 | Opus 5.6 | high | 第一版完成（2026-12-28，v0.6.0） |
 
 ### 為什麼這樣配
 

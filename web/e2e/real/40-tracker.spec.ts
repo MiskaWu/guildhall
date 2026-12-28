@@ -126,7 +126,8 @@ test('alice 回報 Bug：截圖和影片傳得上去，假冒副檔名的檔案�
   ])
   await alice.getByRole('button', {name: '建立 Bug'}).click()
   // 單已經開好；好的兩個傳上去了，假的那個說明原因，可以拿掉。
-  await expect(alice.getByRole('status')).toContainText('已經開好了')
+  // 送出前的表單上也有狀態提示，所以認內容，不認「唯一的那一個」：回應慢一點就會同時看到兩個。
+  await expect(alice.getByRole('status').filter({hasText: '已經開好了'})).toBeVisible()
   const files = alice.getByRole('list', {name: '附件'}).getByRole('listitem')
   await expect(files.filter({hasText: '全黑.png'})).toContainText('已上傳')
   await expect(files.filter({hasText: '過程.webm'})).toContainText('已上傳')
