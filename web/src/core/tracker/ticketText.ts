@@ -36,8 +36,18 @@ export function eventSentence(e: S['Event']): string {
       return `加了附件「${e.note}」`
     case 'file_removed':
       return `移除附件「${e.note}」`
+    case 'linked':
+      return `關聯了工單 #${e.link}「${e.note}」`
+    case 'unlinked':
+      return `移除了和工單 #${e.link}「${e.note}」的關聯`
   }
 }
+
+/** 這一筆裡有沒有人寫的話；其他種類的 note 是檔名或標題，已經寫在 eventSentence 裡。 */
+export const hasWords = ({kind, note}: S['Event']): boolean => note !== '' && (kind === 'commented' || kind === 'moved' || kind === 'edited')
+
+/** 「提及我」要留下的。 */
+export const mentionsMe = (e: S['Event'], me: string): boolean => e.mentions.some((m) => m.person.subject === me)
 
 /** 等驗收或被退回時，接手的人第一個要看的：這次交付了什麼，或哪裡沒通過。最近一次換狀態沒寫說明就沒有。 */
 export function latestHandoff({state, events}: Pick<S['Ticket'], 'state' | 'events'>): {title: string; event: S['Event']} | null {
@@ -100,6 +110,9 @@ export function eventTag(e: S['Event'], categoryOf: (name: string) => Category |
     case 'file_added':
     case 'file_removed':
       return {text: '附件'}
+    case 'linked':
+    case 'unlinked':
+      return {text: '關聯'}
     case 'moved': {
       const [from, to] = [categoryOf(e.from), categoryOf(e.to)]
       if (to === 'review' && from !== 'review') return {text: '送驗', category: to}
@@ -130,12 +143,4 @@ export function filesByEvent(events: readonly S['Event'][], files: readonly S['F
     used.add(f.id)
   }
   return found
-}
-
-/** 把純文字切成一般文字與網址，網址才做成連結。句尾的標點不算進網址。 */
-export function splitLinks(text: string): {text: string; link: boolean}[] {
-  return text
-    .split(/(https?:\/\/[^\s<>"'，。、；：！？）」』】]*[^\s<>"'，。、；：！？）」』】.,;:!?)\]])/)
-    .map((part, i) => ({text: part, link: i % 2 === 1}))
-    .filter((p) => p.text !== '')
 }

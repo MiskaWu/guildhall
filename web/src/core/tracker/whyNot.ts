@@ -132,6 +132,25 @@ export function fileProblem(file: {name: string; size: number; type: string}): s
   return null
 }
 
+// ---- 標註 ----
+
+export const tagWhy = {
+  full: `一則最多標註 ${trackerContract.mentionsMax} 次，這裡已經滿了。`,
+  refused: '標註的人可能剛被停用了。請拿掉那個標註，或換一位，再送一次。',
+} as const
+
+// ---- 關聯工單 ----
+
+export const linkWhy = {
+  closed: '單子已經結束，關聯留作紀錄，不能再加或移除。',
+  notYours: `能改這張單的人才能加或移除關聯：請找回報者、負責人，或 ${managers}。`,
+  full: `一張單最多關聯 ${trackerContract.linksMax} 張，這張已經滿了，請先移除用不到的。`,
+  otherFull: `對方那張單已經關聯了 ${trackerContract.linksMax} 張，要先到那張單移除用不到的。`,
+  forbidden: '這張單可能剛剛結束了，或你已經不能改它，所以不能動關聯。',
+  gone: '找不到要關聯的那張單，請再找一次。',
+  notFound: '找不到。已經結束的單要用編號找，用標題找不到。',
+} as const
+
 // ---- 開單沒有收到回應 ----
 
 export const createUnsure = '沒有收到結果，不確定有沒有建立成功。內容不要改，再按一次剛才的按鈕就好：如果剛才其實建立好了，會接回那一張，不會多開。'

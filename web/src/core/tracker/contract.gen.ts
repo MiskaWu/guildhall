@@ -83,6 +83,8 @@ export const trackerContract = {
   },
   "noteMax": 5000,
   "commentMax": 5000,
+  "mentionsMax": 20,
+  "linksMax": 20,
   "displayNameMax": 60,
   "queryMax": 200,
   "fileMaxBytes": 8388608,

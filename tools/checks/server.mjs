@@ -277,7 +277,7 @@ async function trackerStory(base){
   const shot=await send(alice,201,'POST',`/tickets/${t.id}/files`,file('截圖.png',png))
   t=await send(carol,200,'POST',`/tickets/${t.id}/actions/accept`,{rev:t.rev,fields:{assignee:aliceMe.subject,rank:'A'}})
   assert.equal(t.state.key,'ready')
-  await send(carol,201,'POST',`/tickets/${t.id}/comments`,{text:'先看設定頁'})
+  await send(carol,201,'POST',`/tickets/${t.id}/comments`,{text:'@甲 先看設定頁',mentions:[{at:0,length:2,person:aliceMe.subject}]})
   await send(alice,409,'POST',`/tickets/${t.id}/actions/start`,{rev:t.rev-1})
   // 日報：alice 卡住、連著那張單請 carol 幫忙；carol 只存草稿，別人看不出來。
   const {today}=await send(alice,200,'GET','/daily')
@@ -287,6 +287,8 @@ async function trackerStory(base){
   await send(carol,200,'PUT','/daily',daily({submit:false}))
   assert.deepEqual((await send(alice,200,'GET','/daily/team')).people.filter(p=>p.daily).map(p=>p.who.subject),[aliceMe.subject],'草稿只有本人看得到')
   assert.equal((await send(carol,200,'GET','/notices')).notices[0].daily.author.subject,aliceMe.subject)
+  const other=await send(alice,201,'POST','/tickets',{kind:'task',fields:{title:'整理設定頁'}})
+  assert.deepEqual((await send(alice,200,'PUT',`/tickets/${other.id}/links/${t.id}`)).links.map(l=>l.id),[t.id])
 
   const look=async(b)=>{
     const [a,c]=await Promise.all(['alice','carol'].map(who=>as(b,who)))
@@ -296,8 +298,9 @@ async function trackerStory(base){
       list:await send(c,200,'GET','/tickets'),daily:await send(c,200,'GET','/daily'),team:await send(c,200,'GET','/daily/team'),file:Buffer.from(await raw.arrayBuffer()).toString('base64')}
   }
   const seen=await look(base)
-  assert.equal(seen.role,'qa');assert.equal(seen.file,png.toString('base64'));assert.equal(seen.list.tickets.length,1)
-  assert.deepEqual(seen.ticket.events.map(e=>e.kind),['created','file_added','moved','commented']);assert.equal(seen.notices.unread,2)
+  assert.equal(seen.role,'qa');assert.equal(seen.file,png.toString('base64'));assert.equal(seen.list.tickets.length,2)
+  assert.deepEqual(seen.ticket.events.map(e=>e.kind),['created','file_added','moved','commented','linked']);assert.equal(seen.notices.unread,2)
+  assert.equal(seen.notices.notices[0].reason,'mention');assert.deepEqual(seen.ticket.links.map(l=>l.title),['整理設定頁'])
   return {ticket:t.id,seen,look}
 }
 
@@ -307,7 +310,7 @@ function trackerMovesOut(from){
   pgTool(to,['psql','-qX','-v','ON_ERROR_STOP=1'],pgTool(from,['pg_dump','--no-owner','-t','tracker_*']))
   const psql=(dsn,sql)=>pgTool(dsn,['psql','-XAt','-v','ON_ERROR_STOP=1','-c',sql]).trim().split('\n')
   const tables=psql(to,"SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1")
-  assert.deepEqual(tables,['tracker_dailies','tracker_events','tracker_files','tracker_notices','tracker_people','tracker_tickets'],'倒出來的資料表')
+  assert.deepEqual(tables,['tracker_dailies','tracker_events','tracker_files','tracker_links','tracker_notices','tracker_people','tracker_tickets'],'倒出來的資料表')
   const rows=tables.map(t=>`SELECT '${t}',count(*),md5(string_agg(r::text,chr(10) ORDER BY r::text)) FROM ${t} r`).join(' UNION ALL ')+' ORDER BY 1'
   const before=psql(from,rows)
   for(const line of before)assert.ok(Number(line.split('|')[1])>0,`沒有資料可以比：${line}`)

@@ -9,7 +9,7 @@ const who = (subject: string): S['Who'] => ({subject, name: subject.toUpperCase(
 const state = (category: S['Category']): S['State'] => ({key: category, name: category, category})
 const reopen: S['Action'] = {key: 'reopen', name: '重開', to: state('returned'), needs: ['note']}
 const reviewing: Ticket = {
-  ...{id: 1, rev: 1, kind: 'bug', title: '單', rank: '', priority: '', project: '', milestone: '', due: null, updated: '', created: '', closed: null, files: [], events: []},
+  ...{id: 1, rev: 1, kind: 'bug', title: '單', rank: '', priority: '', project: '', milestone: '', due: null, updated: '', created: '', closed: null, files: [], events: [], links: []},
   ...{body: '', steps: '', actual: '', expected: '', acceptance: '', foundVersion: '', fixedVersion: ''},
   state: state('review'),
   reporter: who('rep'),

@@ -6,8 +6,9 @@ import {fieldLabels, priorityLabels} from '../../core/tracker/labels.ts'
 import type {Health} from '../../core/tracker/daily.ts'
 import {reasons} from '../../core/tracker/rowText.ts'
 import {barredReviewer, reviewerHint, type ReviewCase} from '../../core/tracker/whyNot.ts'
-import {SelectField, TextArea, TextField, type Option} from '../../ui/index.ts'
+import {SelectField, TextField, type Option} from '../../ui/index.ts'
 import {useTrackerFlow, useTrackerPeople} from './queries.ts'
+import {RichInput} from './RichInput.tsx'
 import styles from './tracker.module.css'
 
 export type TagTone = `state-${TrackerState['category']}` | `kind-${TrackerKind}` | `reason-${'late' | 'severe' | 'today'}` | `health-${Health}`
@@ -106,7 +107,7 @@ export function FieldInput({field, label = fieldLabels[field], review, placehold
   const maxLength = trackerContract.maxLength[field]
   if (longText.includes(field)) {
     const {value, onChange, error, required} = common
-    return <TextArea label={label} maxLength={maxLength} rows={field === 'body' ? 6 : 3} value={value} onChange={onChange} error={error} required={required} placeholder={placeholder} />
+    return <RichInput label={label} maxLength={maxLength} rows={field === 'body' ? 6 : 3} said={{text: value, tags: []}} onSaid={(s) => onChange(s.text)} error={error} required={required} placeholder={placeholder} />
   }
   return <TextField label={label} maxLength={maxLength} placeholder={placeholder} {...common} />
 }

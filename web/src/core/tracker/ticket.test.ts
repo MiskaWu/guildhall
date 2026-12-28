@@ -4,7 +4,7 @@ import type {components} from '../../api/tracker/schema.gen.ts'
 import {emptyDraft, readDraft, writeDraft, type Draft} from './ticketDraft.ts'
 import {differenceSince, fieldsToSend, lockedFields, mustShowFirst, setField, startPending, stillMissing, valuesOf} from './ticketMerge.ts'
 import {isOverdue} from './due.ts'
-import {categoryFinder, eventSentence, eventTag, filesByEvent, isReviewEvent, latestHandoff, notePrompt, outcomeText, splitLinks, submitText, turnSentence} from './ticketText.ts'
+import {categoryFinder, eventSentence, eventTag, filesByEvent, hasWords, isReviewEvent, latestHandoff, mentionsMe, notePrompt, outcomeText, submitText, turnSentence} from './ticketText.ts'
 
 type S = components['schemas']
 const amy = {subject: 'amy', name: '甲'}
@@ -13,7 +13,7 @@ const doing: S['State'] = {key: 'doing', name: '處理中', category: 'doing'}
 const ticket: S['Ticket'] = {
   ...{id: 1, rev: 4, kind: 'task', state: doing, turn: {seat: 'assignee', who: amy, mine: true}, title: '標題', body: '原文', steps: '', actual: '', expected: '', acceptance: ''},
   ...{rank: '', priority: 'normal', project: '', milestone: '', foundVersion: '', fixedVersion: '', due: '2026-12-31', reporter: ben, assignee: amy, reviewer: null},
-  ...{created: '2026-12-20T00:00:00Z', updated: '2026-12-20T00:00:00Z', closed: null, sender: null, editable: ['title', 'body', 'due', 'reviewer'], actions: [], files: [], events: []},
+  ...{created: '2026-12-20T00:00:00Z', updated: '2026-12-20T00:00:00Z', closed: null, sender: null, editable: ['title', 'body', 'due', 'reviewer'], actions: [], files: [], links: [], events: []},
 }
 const edit = (field: 'title' | 'body' | 'due' | 'reviewer', value: string, p = startPending(ticket)) => setField(p, valuesOf(ticket), field, value)
 
@@ -71,7 +71,8 @@ describe('草稿', () => {
     const kept = new Map<string, string>()
     return {kept, open: () => ({getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k)})}
   }
-  const draft: Draft = {comment: '打到一半', act: {...startPending(ticket, '原因'), key: 'fail', name: '退回'}, edit: edit('title', '新標題')}
+  const tags = [{at: 1, length: 2, subject: 'ben'}]
+  const draft: Draft = {comment: '請@乙看', tags, act: {...startPending(ticket, '請@乙', tags), key: 'fail', name: '退回'}, edit: edit('title', '新標題')}
 
   it('存了讀得回來；換一個人或換一張單讀不到', () => {
     const {open} = memory()
@@ -115,12 +116,21 @@ describe('畫面上的句子', () => {
     expect(turnSentence({...ticket, turn: null})).toBe('這張單已經結束')
   })
 
-  const event = (id: number, over: Partial<S['Event']>): S['Event'] => ({id, at: '2026-12-22T03:00:00Z', actor: amy, kind: 'file_added', note: 'image.png', action: '', from: '', to: '', changes: [], ...over})
+  const event = (id: number, over: Partial<S['Event']>): S['Event'] => ({id, at: '2026-12-22T03:00:00Z', actor: amy, kind: 'file_added', note: 'image.png', action: '', from: '', to: '', changes: [], mentions: [], link: 0, ...over})
   const file = (id: string, added: string): S['File'] => ({id, name: 'image.png', type: 'image/png', size: 1, addedBy: amy, added, removable: true})
 
   it('歷程', () => {
     expect(eventSentence(event(1, {kind: 'moved', action: '送驗', from: '處理中', to: '待驗收'}))).toBe('按了「送驗」，從「處理中」到「待驗收」')
     expect(eventSentence(event(1, {kind: 'edited', changes: [{field: 'title', before: 'a', after: 'b'}, {field: 'due', before: '', after: '2026-12-31'}]}))).toBe('改了標題、期限')
+    expect(eventSentence(event(1, {kind: 'linked', link: 7, note: '別張單'}))).toBe('關聯了工單 #7「別張單」')
+    expect(eventSentence(event(1, {kind: 'unlinked', link: 7, note: '別張單'}))).toBe('移除了和工單 #7「別張單」的關聯')
+  })
+
+  it('有沒有人寫的話：檔名與別張單的標題不算；提及我只看標註的是誰，不看名字', () => {
+    expect((['commented', 'moved', 'edited', 'created', 'file_added', 'file_removed', 'linked', 'unlinked'] as const).filter((kind) => hasWords(event(1, {kind})))).toEqual(['commented', 'moved', 'edited'])
+    expect(hasWords(event(1, {kind: 'moved', note: ''}))).toBe(false)
+    const said = event(1, {kind: 'commented', note: '@甲 看', mentions: [{at: 0, length: 2, person: {subject: 'other', name: '甲'}}]})
+    expect([mentionsMe(said, 'other'), mentionsMe(said, 'amy'), mentionsMe(event(2, {note: '@甲'}), 'amy')]).toEqual([true, false, false])
   })
 
   const state = (name: string, category: S['Category']): S['State'] => ({key: name, name, category})
@@ -169,7 +179,7 @@ describe('畫面上的句子', () => {
     expect(tag(moved(1, '待驗收', '完成'))).toEqual({text: '驗收通過', category: 'closed'})
     expect(tag(moved(1, '完成', '沒過', '', '重開'))).toEqual({text: '重開', category: 'returned'})
     expect(tag(moved(1, '以前的名字', '也改掉了', '', '送出去'))).toEqual({text: '送出去', category: undefined})
-    expect((['created', 'commented', 'edited', 'file_added', 'file_removed'] as const).map((kind) => tag(event(1, {kind})).text)).toEqual(['開單', '進度回覆', '修改', '附件', '附件'])
+    expect((['created', 'commented', 'edited', 'file_added', 'file_removed', 'linked', 'unlinked'] as const).map((kind) => tag(event(1, {kind})).text)).toEqual(['開單', '進度回覆', '修改', '附件', '附件', '關聯', '關聯'])
 
     const all = [event(1, {kind: 'created', to: '處理中'}), moved(2, '處理中', '待驗收'), event(3, {kind: 'commented'}), moved(4, '待驗收', '沒過'), moved(5, '沒過', '處理中'), moved(6, '完成', '沒過')]
     expect(all.filter((e) => isReviewEvent(e, find)).map((e) => e.id)).toEqual([2, 4])
@@ -179,17 +189,6 @@ describe('畫面上的句子', () => {
     const events = [event(1, {at: '2026-12-22T03:00:00Z'}), event(2, {at: '2026-12-22T04:00:00Z'}), event(3, {at: '2026-12-22T04:00:00Z', actor: ben})]
     const found = filesByEvent(events, [file('second', '2026-12-22T04:00:00Z')])
     expect([...found].map(([id, f]) => [id, f.id])).toEqual([[2, 'second']])
-  })
-
-  it('網址切出來，句尾標點留在外面；危險的協定不變成連結', () => {
-    expect(splitLinks('看 https://example.invalid/a?b=1，還有(http://example.invalid/x).')).toEqual([
-      {text: '看 ', link: false},
-      {text: 'https://example.invalid/a?b=1', link: true},
-      {text: '，還有(', link: false},
-      {text: 'http://example.invalid/x', link: true},
-      {text: ').', link: false},
-    ])
-    expect(splitLinks('javascript:alert(1)')).toEqual([{text: 'javascript:alert(1)', link: false}])
   })
 
   it('期限當天還沒過期，以台北的日期算', () => {

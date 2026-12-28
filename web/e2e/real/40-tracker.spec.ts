@@ -153,6 +153,36 @@ test('alice 回報 Bug：截圖和影片傳得上去，假冒副檔名的檔案�
   await expect(alice.getByRole('list', {name: '附件清單'}).getByRole('listitem')).toHaveCount(2)
 })
 
+test('alice 標註 bob：bob 收到通知，點得進去，也找得到提到他的那一則', async ({as}) => {
+  // bob 和這張單還沒有關係，只有被標註才會收到。
+  const [alice, bob] = [await as('alice'), await as('bob')]
+  await open(alice)
+  const reply = alice.getByRole('textbox', {name: '回覆'})
+  await reply.fill('**先看這裡**，👍 @carol 只是打字，')
+  await reply.press('Control+End')
+  await alice.keyboard.type('@bo')
+  await expect(alice.getByRole('option')).toHaveText([/bob/])
+  await alice.keyboard.press('Enter')
+  await alice.keyboard.type('看一下')
+  await alice.getByRole('button', {name: '送出回覆'}).click()
+  await expect(timeline(alice).first().getByText('@bob', {exact: true})).toBeVisible()
+  await expect(timeline(alice).first().locator('strong', {hasText: '先看這裡'})).toBeVisible()
+
+  await bob.goto('/')
+  await bob.getByRole('button', {name: '通知，1 則未讀'}).click()
+  const notice = bob.getByRole('region', {name: '通知清單'}).getByRole('link').first()
+  await expect(notice).toContainText('有人提到你：alice 留言')
+  await notice.click()
+  await expect(bob).toHaveURL(new RegExp(`/tracker/${id}$`))
+  await bob.getByRole('button', {name: '提及我（1）'}).click()
+  await expect(timeline(bob)).toHaveCount(1)
+  await expect(timeline(bob)).toContainText('@bob 看一下')
+  await expect(bob.getByRole('button', {name: '通知，0 則未讀'}).or(bob.getByRole('button', {name: '通知', exact: true}))).toBeVisible()
+  // 只是打字的 @carol 不算標註。
+  const said = (await (await bob.request.get(`/api/tracker/tickets/${id}`)).json()).events.at(-1)
+  expect(said.mentions.map((m: {at: number; length: number; person: {name: string}}) => [[...said.note].slice(m.at, m.at + m.length).join(''), m.person.name])).toEqual([['@bob', 'bob']])
+})
+
 test('carol 認證並指派 bob', async ({as}) => {
   const carol = await as('carol')
   await (await work(carol, '輪到我處理')).getByRole('link', {name: new RegExp(bug)}).click()
@@ -330,4 +360,29 @@ test('兩個分頁同時改同一張單：後送的看到別人改了什麼，�
   await first.reload()
   await expect(first.getByRole('heading', {level: 1})).toHaveText('整理前三關的關卡表')
   await expect(section(first, '內容')).toContainText('第二個分頁寫的說明')
+})
+
+test('關聯工單：已經結束的單用編號找得到；兩邊都看得到，移除後兩邊都沒有', async ({as}) => {
+  const alice = await as('alice')
+  await alice.goto('/tracker/list?q=關卡表')
+  await alice.getByRole('list', {name: '符合的工單'}).getByRole('link').first().click()
+  await expect(turn(alice)).toBeVisible()
+  const task = Number(new URL(alice.url()).pathname.split('/').pop())
+  await section(alice, '關聯工單').getByRole('button', {name: '加關聯'}).click()
+  await alice.getByLabel('用編號或標題找').fill(`#${id}`)
+  await section(alice, '關聯工單').getByRole('button', {name: `關聯工單 #${id}`, exact: true}).click()
+  const linked = alice.getByRole('list', {name: '關聯工單清單'}).getByRole('listitem')
+  await expect(linked).toHaveText([new RegExp(`#${id}.*${bug}`)])
+  await linked.getByRole('link').click()
+  // 對面是已經結束的單：看得到關聯與紀錄，但不能從這邊改。
+  await expect(alice).toHaveURL(new RegExp(`/tracker/${id}$`))
+  await expect(linked).toHaveText([new RegExp(`#${task}.*關卡表`)])
+  await expect(section(alice, '關聯工單')).toContainText('不能再加或移除')
+  await expect(timeline(alice).first()).toContainText(`關聯了工單 #${task}`)
+  expect((await alice.request.put(`/api/tracker/tickets/${id}/links/${task}`, {headers: {Origin: trackerUrl}})).status()).toBe(403)
+  await linked.getByRole('link').click()
+  await alice.getByRole('button', {name: `移除關聯工單 #${id}`}).click()
+  await expect(section(alice, '關聯工單')).toContainText('關聯工單 0')
+  await open(alice)
+  await expect(section(alice, '關聯工單')).toHaveCount(0)
 })

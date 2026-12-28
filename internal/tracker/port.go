@@ -183,6 +183,35 @@ import (
 //     latest Updated first, then the higher number. The order is that of the
 //     whole list, not of one page.
 //
+// Mentions, formatting and linked tickets
+//
+//  35. A comment and the note of an action can mention people. The text stays
+//     what it is, "@" and a name; which part of it means whom is kept beside
+//     it (Mention). So somebody with the same name, or with another name since,
+//     is not taken for them, and an "@name" that was only typed is text. A
+//     mention starts at an "@", stays on its line, overlaps no other and is of
+//     an active person; a text has at most MaxMentions, in the order they are
+//     in it. Anything else is ErrInvalid and names no field. It is shown with
+//     the name the person has now.
+//  36. Whoever is mentioned gets a mention notice, also if they do not take
+//     part in the ticket, and in place of the comment or watch notice rule 28
+//     would give them. A turn notice still comes first, and the rest of rule 28
+//     holds: none for whoever wrote it or for deactivated people, and one for
+//     each event however often it mentions them.
+//  37. The marks people type to format a text (bold, lists, links, code,
+//     quotes) are part of the plain text of rule 26. A Service neither reads
+//     nor changes them; only the page that shows the text does.
+//  38. Two tickets can be linked, and then each is linked to the other. Whoever
+//     can change some field of a ticket can link it and take a link away
+//     (ErrForbidden), so nobody can while it is closed, also when it is closed
+//     at the same moment. Nothing is asked of the other ticket: it can be
+//     closed, and somebody else's. A ticket is not linked to itself
+//     (ErrInvalid). Linking twice, and taking away a link that is not there,
+//     succeed and record nothing. Neither ticket can have more than MaxLinks
+//     (ErrTooManyLinks).
+//  39. Both histories record a link and its end. Like a comment that changes
+//     neither ticket's Rev nor its state; nobody gets a notice.
+//
 // Rules 40 to 49 are those of the daily reports, in daily_port.go.
 //
 // Team overview (the interfaces are in overview.go)
@@ -356,6 +385,8 @@ const (
 	PageSize       = 50      // tickets in one TicketPage
 	MaxNotices     = 50      // notices NoticeList holds
 	MaxHandoff     = 200     // characters of a HomeRow's Handoff
+	MaxMentions    = 20      // in one comment or note
+	MaxLinks       = 20      // of one ticket
 )
 
 // FileTypes lists the accepted types of a file.
@@ -388,6 +419,8 @@ var (
 	ErrFileType = errors.New("file type not accepted")
 	// ErrTooManyFiles: the ticket has MaxFiles files.
 	ErrTooManyFiles = errors.New("too many files on this ticket")
+	// ErrTooManyLinks: one of the two tickets has MaxLinks links.
+	ErrTooManyLinks = errors.New("too many links on this ticket")
 )
 
 // InvalidError names the fields whose value is not allowed, in the order of
@@ -522,11 +555,13 @@ const (
 	Edited      EventKind = "edited"
 	FileAdded   EventKind = "file_added"
 	FileRemoved EventKind = "file_removed"
+	Linked      EventKind = "linked"
+	Unlinked    EventKind = "unlinked"
 )
 
 // EventKinds lists every kind of event.
 func EventKinds() []EventKind {
-	return []EventKind{Created, Commented, Moved, Edited, FileAdded, FileRemoved}
+	return []EventKind{Created, Commented, Moved, Edited, FileAdded, FileRemoved, Linked, Unlinked}
 }
 
 // Event is one entry of a ticket's timeline.
@@ -539,11 +574,23 @@ type Event struct {
 	// Action, From and To are keys of the flow. Action and From are set only
 	// when Kind is Moved, To also when it is Created.
 	Action, From, To string
-	// Note is the comment, the reason given for an edit or a move, or the
-	// name of the file added or removed.
+	// Note is the comment, the reason given for an edit or a move, the name
+	// of the file added or removed, or the title the other ticket had when it
+	// was linked or unlinked.
 	Note string
 	// Changes holds each changed field's value before and after, as stored.
 	Changes map[Field][2]string
+	// Mentions are the people Note mentions, in the order they are in it (rule 35).
+	Mentions []Mention
+	// Link is the other ticket when Kind is Linked or Unlinked, else 0.
+	Link int64
+}
+
+// Mention says that the Len characters of a text from the one at At (the
+// first is 0) mean Person. A character is a Unicode code point, as in MaxNote.
+type Mention struct {
+	At, Len int
+	Person  string // subject
 }
 
 // File is an attachment, without its bytes.
@@ -565,11 +612,14 @@ const (
 	ReasonTurn    Reason = "turn"
 	ReasonComment Reason = "comment"
 	ReasonWatch   Reason = "watch"
+	ReasonMention Reason = "mention"
 	ReasonHelp    Reason = "help" // about a daily report (rule 47), the others about an event
 )
 
 // Reasons lists every reason.
-func Reasons() []Reason { return []Reason{ReasonTurn, ReasonComment, ReasonWatch, ReasonHelp} }
+func Reasons() []Reason {
+	return []Reason{ReasonTurn, ReasonComment, ReasonWatch, ReasonMention, ReasonHelp}
+}
 
 // What a Service returns: tickets as one person sees them.
 
@@ -608,6 +658,15 @@ type Detail struct {
 	Actions  []Action    // what this person can do now, in the order of the flow
 	Files    []FileView  // removed ones left out, oldest first
 	Events   []EventView // oldest first
+	Links    []Link      // the tickets linked to it, by number
+}
+
+// Link is a linked ticket as shown.
+type Link struct {
+	ID    int64
+	Kind  Kind
+	Title string
+	State State
 }
 
 // Action is something this person can do with a ticket now.
@@ -632,7 +691,8 @@ type FileView struct {
 // their name.
 type EventView struct {
 	Event
-	By Who
+	By        Who
+	Mentioned []Who // who Mentions are of, in the same order
 }
 
 // Me is the asking person.
@@ -773,10 +833,17 @@ type Service interface {
 	Create(ctx context.Context, v Visitor, k Kind, c Changes, key string) (Detail, error)
 	// Edit changes fields and leaves the state. The errors of rule 23.
 	Edit(ctx context.Context, v Visitor, id, rev int64, c Changes, note string) (Detail, error)
-	// Act moves the ticket with one of its actions. The errors of rule 23.
-	Act(ctx context.Context, v Visitor, id, rev int64, action string, c Changes, note string) (Detail, error)
+	// Act moves the ticket with one of its actions. mentions are those of note.
+	// The errors of rule 23.
+	Act(ctx context.Context, v Visitor, id, rev int64, action string, c Changes, note string, mentions []Mention) (Detail, error)
 	// Comment: ErrNotFound, ErrInvalid, ErrMissing (Note) when text is blank.
-	Comment(ctx context.Context, v Visitor, id int64, text string) (EventView, error)
+	Comment(ctx context.Context, v Visitor, id int64, text string, mentions []Mention) (EventView, error)
+
+	// Link links the ticket id to other, and Unlink takes that away (rule 38).
+	// Both answer with the ticket id as it is then. ErrNotFound when either is
+	// not there, ErrForbidden, ErrInvalid; Link also ErrTooManyLinks.
+	Link(ctx context.Context, v Visitor, id, other int64) (Detail, error)
+	Unlink(ctx context.Context, v Visitor, id, other int64) (Detail, error)
 
 	// AddFile: ErrNotFound, ErrForbidden (rule 13), ErrFileTooLarge,
 	// ErrFileType, ErrTooManyFiles.
@@ -811,8 +878,9 @@ type StateUse struct {
 // Record is a ticket with its events and files, read at one moment.
 type Record struct {
 	Ticket Ticket
-	Events []Event // oldest first
-	Files  []File  // removed ones left out, oldest first
+	Events []Event  // oldest first
+	Files  []File   // removed ones left out, oldest first
+	Links  []Ticket // the tickets linked to it, by ID, without long texts
 }
 
 // Filter selects tickets for Repository.List; all of it has to hold. Empty
@@ -953,6 +1021,17 @@ type Repository interface {
 	// does. ErrNotFound when there is no such file or it is removed already;
 	// ErrForbidden, and nothing is stored, when its ticket is closed.
 	RemoveFile(ctx context.Context, id string, e Event) error
+	// Link links e.Ticket and back.Ticket, two different ones, stores each event in the history of
+	// its ticket and sets both tickets' Updated as Comment does. It returns
+	// e.Ticket as Load would. ErrNotFound when either is not there;
+	// ErrForbidden when e.Ticket is closed. If they are linked already nothing
+	// is stored, and that is no error; else it is ErrTooManyLinks if either has
+	// max links, and of several at once only as many as fit succeed.
+	Link(ctx context.Context, e, back Event, max int) (Record, error)
+	// Unlink takes the link away and otherwise does as Link. If there is none
+	// nothing is stored, and that is no error.
+	Unlink(ctx context.Context, e, back Event) (Record, error)
+
 	// File returns a file, removed or not. ErrNotFound.
 	File(ctx context.Context, id string) (File, error)
 	// FileBytes returns the bytes of a file, removed or not. ErrNotFound.

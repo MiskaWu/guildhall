@@ -234,6 +234,7 @@ paths:
                 rev: { type: integer, minimum: 1 }
                 fields: { $ref: "#/components/schemas/Fields" }
                 note: { type: string, maxLength: 5000 }
+                mentions: { $ref: "#/components/schemas/Mentions" }
       responses:
         "200":
           description: The ticket now
@@ -255,10 +256,36 @@ paths:
               required: [text]
               properties:
                 text: { type: string, minLength: 1, maxLength: 5000 }
+                mentions: { $ref: "#/components/schemas/Mentions" }
       responses:
         "201":
           description: The comment
           content: { application/json: { schema: { $ref: "#/components/schemas/Event" } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/tracker/tickets/{id}/links/{other}:
+    description: |
+      Tickets are linked both ways. Who can change some field of the ticket id
+      can link it to any other one, closed or not, and take that away; neither
+      changes rev. Asking for what is so already succeeds.
+    parameters:
+      - $ref: "#/components/parameters/TicketID"
+      - { name: other, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    put:
+      operationId: trackerLink
+      summary: Link two tickets
+      description: 409 without a reason means that one of the two has 20 links already.
+      responses:
+        "200":
+          description: The ticket id now
+          content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: trackerUnlink
+      summary: Take a link away
+      responses:
+        "200":
+          description: The ticket id now
+          content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } }
         default: { $ref: "#/components/responses/Problem" }
   /api/tracker/tickets/{id}/files:
     parameters:
@@ -604,6 +631,21 @@ components:
         due: { type: [string, "null"], format: date }
         assignee: { type: [string, "null"], maxLength: 200 }
         reviewer: { type: [string, "null"], maxLength: 200 }
+    Mentions:
+      type: array
+      maxItems: 20
+      description: |
+        Which parts of the text beside it mean which people, in the order they
+        are in it and without overlap. The text itself says "@" and a name; an
+        "@name" that is not listed here is only text.
+      items:
+        type: object
+        additionalProperties: false
+        required: [at, length, person]
+        properties:
+          at: { type: integer, minimum: 0, description: "The @, in characters (Unicode code points) from the start of the text" }
+          length: { type: integer, minimum: 2, description: Characters from the @ to the end of the name }
+          person: { type: string, maxLength: 200, description: "subject of an active person" }
     TicketRow:
       type: object
       required: [id, kind, state, turn, title, rank, priority, project, milestone, due, reporter, assignee, reviewer, updated]
@@ -634,7 +676,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/TicketRow"
         - type: object
-          required: [rev, body, steps, actual, expected, acceptance, foundVersion, fixedVersion, created, closed, sender, editable, actions, files, events]
+          required: [rev, body, steps, actual, expected, acceptance, foundVersion, fixedVersion, created, closed, sender, editable, actions, files, events, links]
           properties:
             rev: { type: integer }
             body: { type: string }
@@ -651,6 +693,15 @@ components:
             actions: { type: array, items: { $ref: "#/components/schemas/Action" } }
             files: { type: array, items: { $ref: "#/components/schemas/File" } }
             events: { type: array, items: { $ref: "#/components/schemas/Event" }, description: Oldest first }
+            links: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Link" }, description: "The tickets linked to this one, by number" }
+    Link:
+      type: object
+      required: [id, kind, title, state]
+      properties:
+        id: { type: integer }
+        kind: { $ref: "#/components/schemas/Kind" }
+        title: { type: string }
+        state: { $ref: "#/components/schemas/State" }
     File:
       type: object
       required: [id, name, type, size, addedBy, added, removable]
@@ -664,13 +715,13 @@ components:
         removable: { type: boolean }
     Event:
       type: object
-      required: [id, at, actor, kind, note, action, from, to, changes]
+      required: [id, at, actor, kind, note, action, from, to, changes, mentions, link]
       properties:
         id: { type: integer }
         at: { type: string, format: date-time }
         actor: { $ref: "#/components/schemas/Who" }
-        kind: { type: string, enum: [created, commented, moved, edited, file_added, file_removed] }
-        note: { type: string }
+        kind: { type: string, enum: [created, commented, moved, edited, file_added, file_removed, linked, unlinked] }
+        note: { type: string, description: "The comment, why it was edited or moved, the name of the file, or the title the other ticket had when it was linked or unlinked" }
         action: { type: string, description: "Button label, empty unless moved" }
         from: { type: string, description: "State name, empty unless moved" }
         to: { type: string }
@@ -683,13 +734,24 @@ components:
               field: { $ref: "#/components/schemas/Field" }
               before: { type: string }
               after: { type: string }
+        mentions:
+          type: array
+          description: Which parts of note mean whom, as in Mentions, with the name each has now
+          items:
+            type: object
+            required: [at, length, person]
+            properties:
+              at: { type: integer }
+              length: { type: integer }
+              person: { $ref: "#/components/schemas/Who" }
+        link: { type: integer, description: "The other ticket when linked or unlinked, else 0" }
     Notice:
       type: object
       description: About a ticket (ticket and event are set) or about a daily report (daily is set).
       required: [id, reason, read, ticket, title, event, daily]
       properties:
         id: { type: integer }
-        reason: { type: string, enum: [turn, comment, watch, help], description: "help is about a daily report, the others about a ticket" }
+        reason: { type: string, enum: [turn, comment, watch, mention, help], description: "help is about a daily report, the others about a ticket" }
         read: { type: boolean }
         ticket: { type: [integer, "null"] }
         title: { type: string, description: "Of the ticket, else empty" }

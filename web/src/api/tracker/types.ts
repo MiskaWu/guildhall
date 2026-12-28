@@ -26,6 +26,7 @@ export type TrackerNotice = S['Notice']
 export type TrackerDaily = S['Daily']
 export type TrackerDailyTicket = S['DailyTicket']
 export type TrackerTeamEntry = S['TeamDailyEntry']
+export type TrackerLink = S['Link']
 
 export type TrackerMe = Ok<'trackerMe', 200>
 export type TrackerHome = Ok<'trackerHome', 200>
@@ -41,6 +42,7 @@ export type TrackerPersonInput = Body<'trackerSetPerson'>
 export type TrackerCreateInput = Body<'trackerCreate'>
 export type TrackerEditInput = Body<'trackerEdit'>
 export type TrackerActInput = Body<'trackerAct'>
+export type TrackerCommentInput = Body<'trackerComment'>
 
 /**
  * Team Tracker 的請求。被拒絕時丟出 ApiError：code 是契約的原因（core/tracker/reasons.ts），
@@ -60,7 +62,10 @@ export interface TrackerApi {
   ticket(id: number, signal?: AbortSignal): Promise<TrackerTicket>
   edit(id: number, input: TrackerEditInput, signal?: AbortSignal): Promise<TrackerTicket>
   act(id: number, action: string, input: TrackerActInput, signal?: AbortSignal): Promise<TrackerTicket>
-  comment(id: number, text: string, signal?: AbortSignal): Promise<TrackerEvent>
+  comment(id: number, input: TrackerCommentInput, signal?: AbortSignal): Promise<TrackerEvent>
+  /** 加與移除關聯，都回 id 那張單。滿了的時候 code 是 full。 */
+  link(id: number, other: number, signal?: AbortSignal): Promise<TrackerTicket>
+  unlink(id: number, other: number, signal?: AbortSignal): Promise<TrackerTicket>
   /** 附件被拒絕時沒有原因代碼，訊息已經說明是太大、類型不收還是滿了。 */
   addFile(id: number, file: File, signal?: AbortSignal): Promise<TrackerFile>
   removeFile(file: string, signal?: AbortSignal): Promise<void>

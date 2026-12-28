@@ -1,0 +1,32 @@
+/* 有格式的文字，和寫它的輸入框。顏色只用變數。 */
+.text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.text code { padding: 1px 5px; border: 1px solid var(--color-border); border-radius: 5px; background: var(--color-surface-2); font-family: var(--font-mono); font-size: .92em; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list > li { display: flex; min-width: 0; }
+.list > li > div { flex: 1; min-width: 0; }
+/* 編號照原本打的字，後面的空格也留著；折行的字對齊第一行。 */
+.marker { flex: none; white-space: pre; }
+.dot { flex: none; width: 1.2em; }
+.dot::before { content: '•'; }
+.quote { margin: 2px 0; padding: 0 0 0 var(--space-3); border-left: 3px solid var(--color-border); color: var(--color-muted); }
+.mention { padding: 1px 6px; border-radius: 5px; background: var(--color-tint); color: var(--color-link); font-weight: 600; }
+
+/* 格式按鈕：手機上也排成一行，小一點但維持手指按得到的高度。 */
+.tools { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.tool { font: inherit; font-size: .83rem; font-weight: 600; min-width: var(--control-height); min-height: var(--control-height); padding: 0 10px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface-2); color: var(--color-text); cursor: pointer; white-space: nowrap; }
+.tool:hover { border-color: var(--color-primary); }
+.tool[aria-pressed='true'], .tool[aria-expanded='true'] { border-color: var(--color-link); background: var(--color-tint); }
+.more { position: relative; }
+.moreList { position: absolute; z-index: 11; top: calc(100% + 4px); left: 0; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+.moreList .tool { min-width: 110px; border-color: transparent; background: none; text-align: left; }
+.moreList .tool:hover { background: var(--color-tint); }
+.preview { min-height: 84px; padding: 10px 12px; border: 1px dashed var(--color-border); border-radius: var(--radius); background: var(--color-surface-2); }
+.notice { color: var(--color-muted); font-size: .83rem; }
+
+/* 標註的選單接在輸入框下面，蓋在其他東西上，不推開版面。 */
+.anchor { position: relative; }
+.people { position: absolute; z-index: 11; top: 0; left: 0; width: min(100%, 320px); max-height: 232px; overflow-y: auto; margin: 0; padding: var(--space-1); list-style: none; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+p.people { padding: var(--space-3); }
+.person { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--control-height); padding: 0 var(--space-3); border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.person[aria-selected='true'], .person:hover { background: var(--color-tint); }
+.account { color: var(--color-muted); font-size: .8rem; }

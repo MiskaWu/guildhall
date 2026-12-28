@@ -34,6 +34,8 @@ const out = {
   maxLength: Object.fromEntries(Object.entries(fields).filter(([name, f]) => f.maxLength && name !== 'assignee' && name !== 'reviewer').map(([name, f]) => [name, f.maxLength])),
   noteMax: max(jsonBody('/api/tracker/tickets/{id}/actions/{action}', 'post'), 'note'),
   commentMax: max(jsonBody('/api/tracker/tickets/{id}/comments', 'post'), 'text'),
+  mentionsMax: need(schemas.Mentions?.maxItems, 'Mentions 的 maxItems'),
+  linksMax: need(schemas.Ticket?.allOf?.[1]?.properties?.links?.maxItems, 'Ticket.links 的 maxItems'),
   displayNameMax: max(jsonBody('/api/tracker/people', 'put'), 'displayName'),
   queryMax: need(q?.schema?.maxLength, '清單參數 q 的 maxLength'),
   fileMaxBytes: need(upload['x-max-bytes'], '附件的 x-max-bytes'),

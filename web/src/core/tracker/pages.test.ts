@@ -29,7 +29,7 @@ describe('清單', () => {
     expect(changeQuery({kind: 'bug', state: 'fixing', q: '閃退'}, {kind: '', rank: 'S', q: '  '})).toEqual({state: 'fixing', rank: 'S'})
   })
   it('通知說得出誰做了什麼', () => {
-    const event = {id: 1, at: '2026-12-22T03:00:00Z', actor: {subject: 'b', name: '示範工程師'}, kind: 'moved' as const, note: '', action: '送驗', from: '', to: '', changes: []}
+    const event = {id: 1, at: '2026-12-22T03:00:00Z', actor: {subject: 'b', name: '示範工程師'}, kind: 'moved' as const, note: '', action: '送驗', from: '', to: '', changes: [], mentions: [], link: 0}
     expect(noticeText({reason: 'turn', event})).toBe('輪到你了：示範工程師 按了「送驗」')
     expect(noticeText({reason: 'watch', event: {...event, kind: 'edited', changes: [{field: 'due', before: '', after: 'x'}]}})).toBe('有進度：示範工程師 修改了期限')
     expect([unreadBadge(3), unreadBadge(100)]).toEqual(['3', '99+'])

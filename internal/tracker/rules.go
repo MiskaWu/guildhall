@@ -165,8 +165,9 @@ func (p Person) on(seat Seat, who string) bool {
 }
 
 // recipients lists who gets a notice of something I did to t, by Subject
-// (rule 28). moved says whether t came to its state by it.
-func (sc *scene) recipients(t Ticket, moved bool) (out []Recipient) {
+// (rules 28 and 36). moved says whether t came to its state by it, mentions
+// whom I mentioned.
+func (sc *scene) recipients(t Ticket, moved bool, mentions []Mention) (out []Recipient) {
 	seat, who := sc.turn(t)
 	for subject, p := range sc.people {
 		if subject == sc.me.Subject || !p.Active {
@@ -175,6 +176,8 @@ func (sc *scene) recipients(t Ticket, moved bool) (out []Recipient) {
 		switch {
 		case moved && p.on(seat, who):
 			out = append(out, Recipient{subject, ReasonTurn})
+		case slices.ContainsFunc(mentions, func(m Mention) bool { return m.Person == subject }):
+			out = append(out, Recipient{subject, ReasonMention})
 		case !t.takesPart(subject):
 		case moved:
 			out = append(out, Recipient{subject, ReasonWatch})
@@ -220,6 +223,24 @@ func plainLine(s string, limit int) bool {
 	return plain(s, limit) && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+// mentionable reports whether mentions can be those of text (rule 35), which is plain.
+func (sc *scene) mentionable(text string, mentions []Mention) bool {
+	if len(mentions) > MaxMentions {
+		return false
+	}
+	all, end := []rune(text), 0
+	for _, m := range mentions {
+		if m.At < end || m.Len < 2 || m.At > len(all) || m.Len > len(all)-m.At || !sc.people[m.Person].Active {
+			return false
+		}
+		end = m.At + m.Len
+		if all[m.At] != '@' || slices.ContainsFunc(all[m.At:end], unicode.IsControl) {
+			return false
+		}
+	}
+	return true
+}
+
 // allowed reports whether a ticket of kind k can be given value, already tidy, for f.
 func (sc *scene) allowed(k Kind, f Field, value string) bool {
 	if value == "" {
@@ -255,10 +276,11 @@ func permit(c Changes, can []Field, needs []Need) error {
 }
 
 // apply puts c, which is permitted, into t and then checks what came out:
-// values, the reviewer, and what is needed (rules 14, 16 and 23). barred is
+// values, the note with its mentions, the reviewer, and what is needed (rules
+// 14, 16, 23 and 35). barred is
 // who cannot be the reviewer besides the assignee. It returns each changed
 // field before and after; nil if there is none.
-func (sc *scene) apply(t *Ticket, c Changes, note string, needs []Need, barred ...string) (map[Field][2]string, error) {
+func (sc *scene) apply(t *Ticket, c Changes, note string, mentions []Mention, needs []Need, barred ...string) (map[Field][2]string, error) {
 	var changed map[Field][2]string
 	var bad []Field
 	for _, f := range FieldsOf(t.Kind) {
@@ -280,7 +302,7 @@ func (sc *scene) apply(t *Ticket, c Changes, note string, needs []Need, barred .
 			bad = append(bad, f)
 		}
 	}
-	if len(bad) > 0 || !plain(note, MaxNote) {
+	if len(bad) > 0 || !plain(note, MaxNote) || !sc.mentionable(note, mentions) {
 		return nil, &InvalidError{bad}
 	}
 	if t.Reviewer != "" && (t.Reviewer == t.Assignee || slices.Contains(barred, t.Reviewer)) {
@@ -352,6 +374,9 @@ func (sc *scene) detail(r Record) Detail {
 	for _, e := range r.Events {
 		d.Events = append(d.Events, sc.event(t.Kind, e))
 	}
+	for _, l := range r.Links {
+		d.Links = append(d.Links, Link{ID: l.ID, Kind: l.Kind, Title: l.Title, State: sc.flow.view(l.Kind, l.State)})
+	}
 	return d
 }
 
@@ -377,7 +402,11 @@ func (sc *scene) event(k Kind, e Event) EventView {
 		changes[f] = v
 	}
 	e.Changes = changes
-	return EventView{Event: e, By: sc.who(e.Actor)}
+	out := EventView{Event: e, By: sc.who(e.Actor)}
+	for _, m := range e.Mentions {
+		out.Mentioned = append(out.Mentioned, sc.who(m.Person))
+	}
+	return out
 }
 
 // urgency orders the lists of Home (rule 21).

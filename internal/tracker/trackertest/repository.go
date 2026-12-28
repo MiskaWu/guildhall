@@ -55,6 +55,11 @@ func RunRepository(t *testing.T, open func(t *testing.T) tracker.Repository) {
 		{"last moves", (*repoSuite).lastMoves},
 		{"reading a ticket", (*repoSuite).readTicket},
 		{"no shared memory", (*repoSuite).noSharedMemory},
+		{"mentions", (*repoSuite).mentions},
+		{"links", (*repoSuite).links},
+		{"links of a closed ticket", (*repoSuite).linksOfClosed},
+		{"links while the ticket closes", (*repoSuite).linksWhileClosing},
+		{"links at once", (*repoSuite).linksAtOnce},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := &repoSuite{T: t, r: open(t), ctx: context.Background()}
@@ -146,14 +151,20 @@ func (s *repoSuite) load(id int64) tracker.Record {
 	return tidied(repoMust[tracker.Record](s, "Load")(s.r.Load(s.ctx, id)))
 }
 
-// tidied is rec with an empty Changes, and no files, as nil: the two mean the same.
+// tidied is rec with empty Changes and Mentions, and no files and links, as nil: the two mean the same.
 func tidied(rec tracker.Record) tracker.Record {
+	if len(rec.Links) == 0 {
+		rec.Links = nil
+	}
 	if len(rec.Files) == 0 {
 		rec.Files = nil
 	}
 	for i := range rec.Events {
 		if len(rec.Events[i].Changes) == 0 {
 			rec.Events[i].Changes = nil
+		}
+		if len(rec.Events[i].Mentions) == 0 {
+			rec.Events[i].Mentions = nil
 		}
 	}
 	return rec
@@ -170,6 +181,9 @@ func (s *repoSuite) noticesOf(person string, limit int) []tracker.StoredNotice {
 	for i := range list {
 		if len(list[i].Event.Changes) == 0 {
 			list[i].Event.Changes = nil
+		}
+		if len(list[i].Event.Mentions) == 0 {
+			list[i].Event.Mentions = nil
 		}
 	}
 	return list
@@ -519,7 +533,7 @@ func (s *repoSuite) comment() {
 		s.Fatalf("Comment returned event %d; stored are %+v", got.ID, rec.Events)
 	}
 	e.ID = got.ID
-	got.Changes = nil
+	got.Changes, got.Mentions = nil, nil
 	s.equal("what Comment returned", got, e)
 	s.equal("the stored comment", rec.Events[1], e)
 	t.Updated = repoAt(10)

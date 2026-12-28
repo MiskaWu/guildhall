@@ -1,16 +1,22 @@
 // 還沒送出的留言與修改，暫存在瀏覽器，依登入者與工單分開。儲存空間可能不能用或是滿的，讀寫都可以失敗。
 import {trackerContract} from './contract.gen.ts'
 import type {Field} from './labels.ts'
+import {parseTags, type Said, type Tagged} from './said.ts'
 import {hasContent, type Pending, type Snapshot, type Values} from './ticketMerge.ts'
 
 export type Draft = {
   comment: string
+  /** comment 裡哪幾段是標註。 */
+  tags?: readonly Tagged[]
   /** 正在填的動作；key 是動作代碼，name 是當時按鈕上的字。 */
   act: (Pending & {key: string; name: string}) | null
   edit: Pending | null
 }
 
-export const emptyDraft: Draft = {comment: '', act: null, edit: null}
+export const emptyDraft: Draft = {comment: '', tags: [], act: null, edit: null}
+
+export const replyIn = ({comment, tags = []}: Draft): Said => ({text: comment, tags})
+export const withReply = (d: Draft, {text, tags}: Said): Draft => ({...d, comment: text, tags})
 
 export const hasDraft = (d: Draft): boolean => d.comment.trim() !== '' || (d.act !== null && hasContent(d.act)) || (d.edit !== null && hasContent(d.edit))
 
@@ -26,7 +32,7 @@ export function writeDraft(open: Open, subject: string, id: number, d: Draft): b
     const store = open()
     const act = d.act && hasContent(d.act) ? d.act : null
     const edit = d.edit && hasContent(d.edit) ? d.edit : null
-    if (hasDraft(d)) store.setItem(keyOf(subject, id), JSON.stringify({comment: d.comment, act, edit}))
+    if (hasDraft(d)) store.setItem(keyOf(subject, id), JSON.stringify({comment: d.comment, tags: d.tags, act, edit}))
     else store.removeItem(keyOf(subject, id))
     return true
   } catch {
@@ -43,7 +49,7 @@ export function readDraft(open: Open, subject: string, id: number): Draft {
     const act = record(d.act)
     const pending = act && parsePending(act)
     return {
-      comment: text(d.comment),
+      ...{comment: text(d.comment), tags: parseTags(d.tags, text(d.comment))},
       act: pending && text(act.key) ? {...pending, key: text(act.key), name: text(act.name)} : null,
       edit: parsePending(record(d.edit)),
     }
@@ -61,7 +67,7 @@ function parsePending(v: Record<string, unknown> | null): Pending | null {
   const mine = record(v.mine) ?? {}
   const kept = trackerContract.fields.filter((f) => typeof mine[f] === 'string').map((f): [Field, string] => [f, mine[f] as string])
   // 看過的版本不沿用：隔一陣子回來，工單變過就再給他看一次。
-  return {base, seen: base.rev, mine: Object.fromEntries(kept), note: text(v.note)}
+  return {base, seen: base.rev, mine: Object.fromEntries(kept), note: text(v.note), tags: parseTags(v.tags, text(v.note))}
 }
 
 function parseSnapshot(v: Record<string, unknown> | null): Snapshot | null {

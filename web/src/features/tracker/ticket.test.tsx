@@ -177,7 +177,7 @@ describe('歷程', () => {
 
   it('可以只看送驗與驗收；送出回覆之後換回全部，才看得到剛寫的', async () => {
     const {api, server} = open(tickets[115]!)
-    api.tracker.comment = async (_, note) => {
+    api.tracker.comment = async (_, {text: note}) => {
       const e = {...tickets[115]!.events[0]!, id: 9, kind: 'commented' as const, note}
       server.now = {...server.now, events: [...server.now.events, e]}
       return e

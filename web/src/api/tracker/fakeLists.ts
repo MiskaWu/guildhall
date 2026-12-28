@@ -84,6 +84,9 @@ const listed: Record<string, {tickets: TrackerRow[]; next: string | null}> = {
   'kind=bug': {tickets: [waiting, reviewing], next: null},
   'q=設定': {tickets: [waiting], next: null},
   'kind=bug&q=設定': {tickets: [waiting], next: null},
+  // 加關聯工單時用標題與編號找。
+  'q=教學': {tickets: [tickets[112]!, tickets[111]!], next: null},
+  'q=114': {tickets: [tickets[114]!], next: null},
 }
 const listKey = (query: object, after?: string) =>
   Object.entries({...query, after})
@@ -92,7 +95,7 @@ const listKey = (query: object, after?: string) =>
     .sort()
     .join('&')
 
-const comment: TrackerNotice['event'] = {id: 3, at: '2026-12-23T01:30:00Z', actor: who('amy'), kind: 'commented', note: '這邊有新的重現方式。', action: '', from: '', to: '', changes: []}
+const comment: TrackerNotice['event'] = {id: 3, at: '2026-12-23T01:30:00Z', actor: who('amy'), kind: 'commented', note: '這邊有新的重現方式。', action: '', from: '', to: '', changes: [], mentions: [], link: 0}
 // 伺服器把說明收成一行、最長 200 字；這一則接近上限，看得出列上只露兩行。
 const longHandoff =
   '第二次進場仍會發生： 1. 離開房間 2. 再加入同一個房間 預期第二次進場也看到正確的血量，實際上血量停在離開之前的數字，要等到下一次受傷才會更新；房主換過一次武器之後一定會發生，沒有換過武器時大約三次會有一次，兩個平台都一樣，附上的影片從第四十秒開始看得最清楚。'
@@ -186,7 +189,8 @@ export function createFakeLists(delayMs: number): Pick<TrackerApi, 'me' | 'flow'
         editable: [],
         actions: [],
         files: [],
-        events: [{id: 100 + id, at: now, actor: me, kind: 'created', note: '', action: '', from: '', to: state.name, changes: []}],
+        events: [{id: 100 + id, at: now, actor: me, kind: 'created', note: '', action: '', from: '', to: state.name, changes: [], mentions: [], link: 0}],
+        links: [],
       }
       tickets[id] = made
       return made

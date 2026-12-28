@@ -69,7 +69,7 @@ func TestFlowStateInUse(t *testing.T) {
 	d := ok[Detail](t)(s.Create(ctx, reporter, Bug, Changes{Title: "少一個步驟"}, ""))
 	ok[Me](t)(s.Me(ctx, boss))
 	id := d.Ticket.ID
-	d = ok[Detail](t)(s.Act(ctx, boss, id, d.Ticket.Rev, "ask", nil, "哪一版？"))
+	d = ok[Detail](t)(s.Act(ctx, boss, id, d.Ticket.Rev, "ask", nil, "哪一版？", nil))
 
 	without := ok[*Flow](t)(ParseFlow(changed(t, needInfo, "", ask, "", supply, "")))
 	if _, err := NewService(ctx, repo, without); err == nil || !strings.Contains(err.Error(), `bug "need_info"`) || !strings.Contains(err.Error(), "rule 18") {
@@ -97,7 +97,7 @@ func TestFlowStateInUse(t *testing.T) {
 			t.Errorf("%+v finds %d", q, len(p.Tickets))
 		}
 	}
-	ok[Detail](t)(s.Act(ctx, reporter, id, d.Ticket.Rev, "supply", nil, "v1.2"))
+	ok[Detail](t)(s.Act(ctx, reporter, id, d.Ticket.Rev, "supply", nil, "v1.2", nil))
 	// Now that it is empty, the state can go; an event that names it shows the key.
 	s = newTestService(t, repo, without, &now)
 	if e := ok[Detail](t)(s.Ticket(ctx, reporter, id)).Events; e[1].To != "need_info" || e[2].From != "need_info" || e[2].To != "待 QA 認證" {
@@ -129,7 +129,7 @@ func TestUpdatedNeverGoesBack(t *testing.T) {
 	d := ok[Detail](t)(s.Create(ctx, reporter, Task, Changes{Title: "時鐘"}, ""))
 	now = now.Add(time.Hour)
 	late := now
-	ok[EventView](t)(s.Comment(ctx, reporter, d.Ticket.ID, "晚一點"))
+	ok[EventView](t)(s.Comment(ctx, reporter, d.Ticket.ID, "晚一點", nil))
 	now = now.Add(-30 * time.Minute)
 	d = ok[Detail](t)(s.Edit(ctx, reporter, d.Ticket.ID, d.Ticket.Rev, Changes{Body: "x"}, "補充"))
 	if !d.Ticket.Updated.Equal(late) || d.Ticket.Rev != 2 {
@@ -163,9 +163,9 @@ func TestFlowMovesNoTickets(t *testing.T) {
 	s := newTestService(t, repo, DefaultFlow(), &now)
 	ok[Me](t)(s.Me(ctx, boss))
 	doing := ok[Detail](t)(s.Create(ctx, boss, Task, Changes{Title: "做到一半", Assignee: "boss"}, ""))
-	ok[Detail](t)(s.Act(ctx, boss, doing.Ticket.ID, 1, "start", nil, ""))
+	ok[Detail](t)(s.Act(ctx, boss, doing.Ticket.ID, 1, "start", nil, "", nil))
 	dropped := ok[Detail](t)(s.Create(ctx, boss, Improvement, Changes{Title: "算了"}, ""))
-	ok[Detail](t)(s.Act(ctx, boss, dropped.Ticket.ID, 1, "drop", nil, "不需要"))
+	ok[Detail](t)(s.Act(ctx, boss, dropped.Ticket.ID, 1, "drop", nil, "不需要", nil))
 	for name, tc := range map[string]struct{ change, says []string }{
 		"work under way is done": {[]string{
 			`{"key": "doing", "name": "處理中", "category": "doing", "turn": "assignee"}`,
@@ -275,7 +275,7 @@ func TestFilesOfATicketJustClosed(t *testing.T) {
 		"add":    func() error { _, err := s.AddFile(ctx, reporter, id, "b.png", png); return err },
 		"remove": func() error { return s.RemoveFile(ctx, reporter, f.ID) },
 	} {
-		repo.then = func() { d = ok[Detail](t)(s.Act(ctx, boss, id, d.Ticket.Rev, "drop", nil, "不做了")) }
+		repo.then = func() { d = ok[Detail](t)(s.Act(ctx, boss, id, d.Ticket.Rev, "drop", nil, "不做了", nil)) }
 		if err := call(); !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: %v", what, err)
 		}
@@ -283,7 +283,7 @@ func TestFilesOfATicketJustClosed(t *testing.T) {
 		if last := d.Events[len(d.Events)-1]; last.Kind != Moved || len(d.Files) != 1 {
 			t.Errorf("%s: the last event is %s, with %d files", what, last.Kind, len(d.Files))
 		}
-		d = ok[Detail](t)(s.Act(ctx, boss, id, d.Ticket.Rev, "reopen", nil, "再看看"))
+		d = ok[Detail](t)(s.Act(ctx, boss, id, d.Ticket.Rev, "reopen", nil, "再看看", nil))
 	}
 }
 

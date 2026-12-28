@@ -43,7 +43,7 @@ export function changeQuery(query: ListQuery, patch: Partial<Record<keyof ListQu
   return Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined && String(v).trim() !== '')) as ListQuery
 }
 
-export const noticeVerb: Record<S['Notice']['reason'], string> = {turn: '輪到你了', comment: '有新留言', watch: '有進度', help: '請你幫忙'}
+export const noticeVerb: Record<S['Notice']['reason'], string> = {turn: '輪到你了', comment: '有新留言', watch: '有進度', mention: '有人提到你', help: '請你幫忙'}
 
 /** 通知的第二行：誰做了什麼。 */
 export function noticeText({reason, event}: {reason: S['Notice']['reason']; event: S['Event']}): string {
@@ -54,6 +54,8 @@ export function noticeText({reason, event}: {reason: S['Notice']['reason']; even
     edited: event.changes.length ? `修改了${event.changes.map((c) => fieldLabels[c.field]).join('、')}` : '修改了內容',
     file_added: '加了附件',
     file_removed: '移除了附件',
+    linked: '關聯了工單',
+    unlinked: '移除了關聯工單',
   }
   return `${noticeVerb[reason]}：${event.actor.name} ${did[event.kind]}`
 }

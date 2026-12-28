@@ -1,5 +1,5 @@
 import {isTrackerReason, trackerReasons} from '../../core/tracker/reasons.ts'
-import {dailyWhy, fileWhy, peopleWhy} from '../../core/tracker/whyNot.ts'
+import {dailyWhy, fileWhy, linkWhy, peopleWhy, tagWhy} from '../../core/tracker/whyNot.ts'
 import {ApiError, problemError} from '../client.ts'
 import type {components} from './schema.gen.ts'
 
@@ -25,6 +25,18 @@ export function fileError(status: number, body?: unknown): ApiError {
 const saying = (forbidden: string) => (status: number, body?: unknown) => {
   const e = trackerError(status, body)
   return e.code === 'forbidden' ? new ApiError(status, e.code, forbidden) : e
+}
+/** 帶標註的留言或說明：指不出是哪個欄位的「不合規定」，就是標註的人不行。 */
+export function tagError(status: number, body?: unknown): ApiError {
+  const e = trackerError(status, body)
+  return e.code === 'invalid' && !e.invalid.length ? new ApiError(status, e.code, tagWhy.refused) : e
+}
+
+/** 關聯：409 沒有原因代碼，是其中一張滿了；哪一張由畫面照自己這張的數量說。 */
+export function linkError(status: number, body?: unknown): ApiError {
+  const e = trackerError(status, body)
+  if (e.code === 'forbidden') return new ApiError(status, e.code, linkWhy.forbidden)
+  return isTrackerReason(e.code) || status !== 409 ? e : new ApiError(status, 'full', linkWhy.otherFull)
 }
 export const removeFileError = saying(fileWhy.refusedRemove)
 export const personError = saying(peopleWhy.forbidden)

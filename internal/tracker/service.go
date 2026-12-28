@@ -327,10 +327,10 @@ func (s *service) Create(ctx context.Context, v Visitor, k Kind, c Changes, key 
 	if s.flow.view(k, t.State).Category == Review {
 		barred = []string{v.Subject}
 	}
-	if _, err := sc.apply(&t, c, "", start.Needs, barred...); err != nil {
+	if _, err := sc.apply(&t, c, "", nil, start.Needs, barred...); err != nil {
 		return Detail{}, err
 	}
-	r, err := s.repo.Create(ctx, t, key, Event{At: sc.now, Actor: v.Subject, Kind: Created, To: t.State}, sc.recipients(t, true))
+	r, err := s.repo.Create(ctx, t, key, Event{At: sc.now, Actor: v.Subject, Kind: Created, To: t.State}, sc.recipients(t, true, nil))
 	if err != nil {
 		return Detail{}, err
 	}
@@ -363,7 +363,7 @@ func (s *service) Edit(ctx context.Context, v Visitor, id, rev int64, c Changes,
 		return Detail{}, err
 	}
 	sender, worker := s.flow.sending(r)
-	changes, err := sc.apply(&t, c, note, []Need{Note}, sender, worker)
+	changes, err := sc.apply(&t, c, note, nil, []Need{Note}, sender, worker)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -377,7 +377,7 @@ func (s *service) Edit(ctx context.Context, v Visitor, id, rev int64, c Changes,
 	return sc.detail(r), nil
 }
 
-func (s *service) Act(ctx context.Context, v Visitor, id, rev int64, action string, c Changes, note string) (Detail, error) {
+func (s *service) Act(ctx context.Context, v Visitor, id, rev int64, action string, c Changes, note string, mentions []Mention) (Detail, error) {
 	sc, r, err := s.current(ctx, v, id, rev)
 	if err != nil {
 		return Detail{}, err
@@ -400,22 +400,22 @@ func (s *service) Act(ctx context.Context, v Visitor, id, rev int64, action stri
 	case to.Category == Review || to.Outcome == outcomeDone:
 		sender, worker = s.flow.sending(r)
 	}
-	changes, err := sc.apply(&t, c, note, a.Needs, sender, worker)
+	changes, err := sc.apply(&t, c, note, mentions, a.Needs, sender, worker)
 	if err != nil {
 		return Detail{}, err
 	}
-	e := Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: Moved, Action: a.Key, From: t.State, To: a.To, Note: unblank(note), Changes: changes}
+	e := Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: Moved, Action: a.Key, From: t.State, To: a.To, Note: unblank(note), Changes: changes, Mentions: mentions}
 	t.State, t.Updated, t.Closed = a.To, sc.now, time.Time{}
 	if s.flow.view(t.Kind, t.State).Category == Closed {
 		t.Closed = sc.now
 	}
-	if r, err = s.repo.Update(ctx, t, e, sc.recipients(t, true)); err != nil {
+	if r, err = s.repo.Update(ctx, t, e, sc.recipients(t, true, mentions)); err != nil {
 		return Detail{}, err
 	}
 	return sc.detail(r), nil
 }
 
-func (s *service) Comment(ctx context.Context, v Visitor, id int64, text string) (EventView, error) {
+func (s *service) Comment(ctx context.Context, v Visitor, id int64, text string, mentions []Mention) (EventView, error) {
 	sc, err := s.enter(ctx, v)
 	if err != nil {
 		return EventView{}, err
@@ -424,13 +424,13 @@ func (s *service) Comment(ctx context.Context, v Visitor, id int64, text string)
 	if err != nil {
 		return EventView{}, err
 	}
-	if !plain(text, MaxNote) {
+	if !plain(text, MaxNote) || !sc.mentionable(text, mentions) {
 		return EventView{}, &InvalidError{}
 	}
 	if unblank(text) == "" {
 		return EventView{}, &MissingError{[]Need{Note}}
 	}
-	e, err := s.repo.Comment(ctx, Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: Commented, Note: text}, sc.recipients(t, false))
+	e, err := s.repo.Comment(ctx, Event{Ticket: id, At: sc.now, Actor: v.Subject, Kind: Commented, Note: text, Mentions: mentions}, sc.recipients(t, false, mentions))
 	if err != nil {
 		return EventView{}, err
 	}

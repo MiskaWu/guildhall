@@ -5,9 +5,9 @@
 // 115 被退回兩次、過期、輪到我
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {wait} from '../wait.ts'
-import {fileError, trackerError} from './errors.ts'
+import {fileError, linkError, trackerError} from './errors.ts'
 import {people, states, who} from './fakeData.ts'
-import type {TrackerAction, TrackerApi, TrackerEvent, TrackerField, TrackerFields, TrackerFile, TrackerState, TrackerTicket, TrackerWho} from './types.ts'
+import type {TrackerAction, TrackerApi, TrackerCommentInput, TrackerEvent, TrackerField, TrackerFields, TrackerFile, TrackerLink, TrackerState, TrackerTicket, TrackerWho} from './types.ts'
 
 const review: TrackerState = {key: 'review', name: '待驗收', category: 'review'}
 const dropped: TrackerState = {key: 'dropped', name: '不做了', category: 'closed'}
@@ -15,6 +15,9 @@ const dropped: TrackerState = {key: 'dropped', name: '不做了', category: 'clo
 const action = (key: string, name: string, to: TrackerState, ...needs: TrackerAction['needs']): TrackerAction => ({key, name, to, needs})
 const fail = action('fail', '退回', states.failed, 'note')
 const reopen = action('reopen', '重開', states.failed, 'note')
+
+/** 沒有標註也沒有關聯的歷程。 */
+const plain = {mentions: [], link: 0}
 
 const bug: TrackerTicket = {
   id: 101,
@@ -45,9 +48,10 @@ const bug: TrackerTicket = {
   editable: ['title', 'body', 'steps', 'actual', 'expected', 'rank', 'priority', 'project', 'milestone', 'foundVersion', 'due', 'reviewer'],
   actions: [action('pass', '通過', states.bugDone), fail],
   files: [],
+  links: [],
   events: [
-    {id: 1, at: '2026-12-20T02:00:00Z', actor: who('amy'), kind: 'created', note: '', action: '', from: '', to: '待 QA 認證', changes: []},
-    {id: 2, at: '2026-12-22T03:00:00Z', actor: who('ben'), kind: 'moved', note: '改成先存檔再離開。', action: '送驗', from: '修正中', to: '待複驗', changes: [{field: 'fixedVersion', before: '', after: 'v1.1.1'}]},
+    {id: 1, at: '2026-12-20T02:00:00Z', actor: who('amy'), kind: 'created', note: '', action: '', from: '', to: '待 QA 認證', changes: [], ...plain},
+    {id: 2, at: '2026-12-22T03:00:00Z', actor: who('ben'), kind: 'moved', note: '改成先存檔再離開。', action: '送驗', from: '修正中', to: '待複驗', changes: [{field: 'fixedVersion', before: '', after: 'v1.1.1'}], ...plain},
   ],
 }
 
@@ -116,9 +120,9 @@ const closed: TrackerTicket = {
   files: [attached(1, '修好的畫面.png', 'image/png', '2026-12-22T04:00:00Z'), attached(2, '操作過程.mp4', 'video/mp4', '2026-12-22T05:00:00Z')],
   events: [
     ...bug.events,
-    {id: 3, at: '2026-12-22T04:00:00Z', actor: who('ben'), kind: 'file_added', note: '修好的畫面.png', action: '', from: '', to: '', changes: []},
-    {id: 4, at: '2026-12-22T05:00:00Z', actor: who('ben'), kind: 'file_added', note: '操作過程.mp4', action: '', from: '', to: '', changes: []},
-    {id: 5, at: '2026-12-23T03:00:00Z', actor: who('demo'), kind: 'moved', note: '', action: '通過', from: '待複驗', to: '已結案', changes: []},
+    {id: 3, at: '2026-12-22T04:00:00Z', actor: who('ben'), kind: 'file_added', note: '修好的畫面.png', action: '', from: '', to: '', changes: [], ...plain},
+    {id: 4, at: '2026-12-22T05:00:00Z', actor: who('ben'), kind: 'file_added', note: '操作過程.mp4', action: '', from: '', to: '', changes: [], ...plain},
+    {id: 5, at: '2026-12-23T03:00:00Z', actor: who('demo'), kind: 'moved', note: '', action: '通過', from: '待複驗', to: '已結案', changes: [], ...plain},
   ],
 }
 
@@ -140,11 +144,11 @@ const returned: TrackerTicket = {
   reviewer: who('amy'),
   actions: [action('start', '開始修正', states.fixing), action('submit', '送驗', states.verify, 'note')],
   events: [
-    {id: 1, at: '2026-12-20T02:00:00Z', actor: who('amy'), kind: 'created', note: '', action: '', from: '', to: '待 QA 認證', changes: []},
-    {id: 2, at: '2026-12-21T03:00:00Z', actor: who('demo'), kind: 'moved', note: '改成每次受擊都重送血量。', action: '送驗', from: '修正中', to: '待複驗', changes: [{field: 'fixedVersion', before: '', after: 'v1.1.2'}]},
-    {id: 3, at: '2026-12-22T03:00:00Z', actor: who('amy'), kind: 'moved', note: '第三個人加入後還是會。', action: '退回', from: '待複驗', to: '複驗未過', changes: []},
-    {id: 4, at: '2026-12-23T03:00:00Z', actor: who('demo'), kind: 'moved', note: '加入時先補送一次。', action: '送驗', from: '複驗未過', to: '待複驗', changes: [{field: 'fixedVersion', before: 'v1.1.2', after: 'v1.1.3'}]},
-    {id: 5, at: '2026-12-24T03:00:00Z', actor: who('amy'), kind: 'moved', note: '第二次進場仍會發生：\n1. 離開房間\n2. 再加入同一個房間\n預期第二次進場也看到正確的血量。', action: '退回', from: '待複驗', to: '複驗未過', changes: []},
+    {id: 1, at: '2026-12-20T02:00:00Z', actor: who('amy'), kind: 'created', note: '', action: '', from: '', to: '待 QA 認證', changes: [], ...plain},
+    {id: 2, at: '2026-12-21T03:00:00Z', actor: who('demo'), kind: 'moved', note: '改成每次受擊都重送血量。', action: '送驗', from: '修正中', to: '待複驗', changes: [{field: 'fixedVersion', before: '', after: 'v1.1.2'}], ...plain},
+    {id: 3, at: '2026-12-22T03:00:00Z', actor: who('amy'), kind: 'moved', note: '第三個人加入後還是會。', action: '退回', from: '待複驗', to: '複驗未過', changes: [], ...plain},
+    {id: 4, at: '2026-12-23T03:00:00Z', actor: who('demo'), kind: 'moved', note: '加入時先補送一次。', action: '送驗', from: '複驗未過', to: '待複驗', changes: [{field: 'fixedVersion', before: 'v1.1.2', after: 'v1.1.3'}], ...plain},
+    {id: 5, at: '2026-12-24T03:00:00Z', actor: who('amy'), kind: 'moved', note: '第二次進場仍會發生：\n1. 離開房間\n2. 再加入同一個房間\n預期第二次進場也看到正確的血量。', action: '退回', from: '待複驗', to: '複驗未過', changes: [], ...plain},
   ],
 }
 
@@ -158,7 +162,7 @@ const outcomes: Record<string, Partial<TrackerTicket>> = {
   [dropped.key]: {turn: null, editable: [], actions: [], closed: '2026-12-24T02:00:00Z', sender: null},
 }
 
-export function createFakeTicket(delayMs: number): Pick<TrackerApi, 'ticket' | 'edit' | 'act' | 'comment' | 'addFile' | 'removeFile' | 'fileUrl'> {
+export function createFakeTicket(delayMs: number): Pick<TrackerApi, 'ticket' | 'edit' | 'act' | 'comment' | 'link' | 'unlink' | 'addFile' | 'removeFile' | 'fileUrl'> {
   // 改過的單只留在這一份假資料裡，不動上面共用的內容，測試之間才不會互相影響。
   const changed = new Map<number, TrackerTicket>()
   const urls = new Map<string, string>()
@@ -171,7 +175,7 @@ export function createFakeTicket(delayMs: number): Pick<TrackerApi, 'ticket' | '
     if (!t) throw trackerError(404)
     return t
   }
-  const event = (over: Partial<TrackerEvent>): TrackerEvent => ({id: ++n, at: new Date().toISOString(), actor: who('demo'), kind: 'commented', note: '', action: '', from: '', to: '', changes: [], ...over})
+  const event = (over: Partial<TrackerEvent>): TrackerEvent => ({id: ++n, at: new Date().toISOString(), actor: who('demo'), kind: 'commented', note: '', action: '', from: '', to: '', changes: [], ...plain, ...over})
   const store = (t: TrackerTicket, e: TrackerEvent) => {
     const next = {...t, updated: e.at, events: [...t.events, e]}
     changed.set(t.id, next)
@@ -197,18 +201,33 @@ export function createFakeTicket(delayMs: number): Pick<TrackerApi, 'ticket' | '
       const t = await current(id, rev, signal)
       return store({...t, ...applied(fields), rev: rev + 1}, event({kind: 'edited', note, changes: changesOf(t, fields)}))
     },
-    async act(id, key, {rev, fields = {}, note = ''}, signal) {
+    async act(id, key, {rev, fields = {}, note = '', mentions}, signal) {
       const t = await current(id, rev, signal)
       const a = t.actions.find((x) => x.key === key)
       if (!a) throw trackerError(409, {reason: 'unavailable_action'})
       const after = {...t, ...applied(fields), rev: rev + 1, state: a.to}
       const outcome = outcomes[a.to.key] ?? {turn: {seat: 'reviewer', who: after.reviewer, mine: false}, actions: [], sender: who('demo')}
-      return store({...after, ...outcome}, event({kind: 'moved', note, action: a.name, from: t.state.name, to: a.to.name, changes: changesOf(t, fields)}))
+      return store({...after, ...outcome}, event({kind: 'moved', note, mentions: tagged(mentions), action: a.name, from: t.state.name, to: a.to.name, changes: changesOf(t, fields)}))
     },
-    async comment(id, text, signal) {
-      const e = event({note: text})
+    async comment(id, {text, mentions}, signal) {
+      const e = event({note: text, mentions: tagged(mentions)})
       store(await find(id, signal), e)
       return e
+    },
+    // 兩張單都看得到對方；歷程也各記一筆。
+    async link(id, other, signal) {
+      const [t, o] = [await find(id, signal), await find(other)]
+      if (id === other) throw linkError(422, {reason: 'invalid'})
+      if (t.links.some((l) => l.id === other)) return t
+      if (t.links.length >= trackerContract.linksMax || o.links.length >= trackerContract.linksMax) throw linkError(409)
+      store({...o, links: byId([...o.links, linkTo(t)])}, event({kind: 'linked', note: t.title, link: id}))
+      return store({...t, links: byId([...t.links, linkTo(o)])}, event({kind: 'linked', note: o.title, link: other}))
+    },
+    async unlink(id, other, signal) {
+      const [t, o] = [await find(id, signal), await find(other)]
+      if (!t.links.some((l) => l.id === other)) return t
+      store({...o, links: o.links.filter((l) => l.id !== id)}, event({kind: 'unlinked', note: t.title, link: id}))
+      return store({...t, links: t.links.filter((l) => l.id !== other)}, event({kind: 'unlinked', note: o.title, link: other}))
     },
     async addFile(id, file, signal) {
       const t = await find(id, signal)
@@ -230,6 +249,10 @@ export function createFakeTicket(delayMs: number): Pick<TrackerApi, 'ticket' | '
     fileUrl: (file) => urls.get(file) ?? picture('示範截圖'),
   }
 }
+
+const linkTo = ({id, kind, title, state}: TrackerTicket): TrackerLink => ({id, kind, title, state})
+const byId = (links: TrackerLink[]) => links.toSorted((a, b) => a.id - b.id)
+const tagged = (mentions: TrackerCommentInput['mentions'] = []): TrackerEvent['mentions'] => mentions.map((m) => ({...m, person: who(m.person)}))
 
 const person = (subject: string | null | undefined): TrackerWho | null => (people.some((p) => p.subject === subject) ? who(subject!) : null)
 

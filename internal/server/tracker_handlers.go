@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,8 +35,10 @@ var (
 )
 
 // ticketID 讀路徑上的工單編號。寫法不是契約那種正整數的，就是沒有這張單。
-func ticketID(r *http.Request) (int64, error) {
-	raw := r.PathValue("id")
+func ticketID(r *http.Request) (int64, error) { return ticketNumber(r, "id") }
+
+func ticketNumber(r *http.Request, name string) (int64, error) {
+	raw := r.PathValue(name)
 	if !versionPattern.MatchString(raw) { // 和版本號同一種寫法
 		return 0, tracker.ErrNotFound
 	}
@@ -75,6 +78,11 @@ func readMembers(w http.ResponseWriter, r *http.Request, members ...member) erro
 		}
 		return badRequest()
 	}
+	return readObject(raw, members...)
+}
+
+// readObject 是 readMembers 不管本文怎麼讀的那一半：巢狀的物件也用同一套規矩。
+func readObject(raw []byte, members ...member) error {
 	var object map[string]json.RawMessage
 	if json.Unmarshal(raw, &object) != nil {
 		return badRequest()
@@ -132,6 +140,25 @@ func (c *wireChanges) UnmarshalJSON(raw []byte) error {
 		return &tracker.InvalidError{Fields: bad}
 	}
 	*c = out
+	return nil
+}
+
+// wireMentions 是契約的 Mentions。位置對不對、是不是還在的人由 Service 判斷。
+type wireMentions []tracker.Mention
+
+func (l *wireMentions) UnmarshalJSON(raw []byte) error {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return badRequest()
+	}
+	out := make(wireMentions, len(items))
+	for i, item := range items {
+		m := &out[i]
+		if err := readObject(item, required("at", &m.At), required("length", &m.Len), required("person", &m.Person)); err != nil {
+			return err
+		}
+	}
+	*l = out
 	return nil
 }
 
@@ -291,13 +318,14 @@ func (s *Server) trackerAct(w http.ResponseWriter, r *http.Request, v tracker.Vi
 	var rev int64
 	fields := wireChanges{}
 	var note string
-	if err := readMembers(w, r, required("rev", &rev), optional("fields", &fields), optional("note", &note)); err != nil {
+	var mentions wireMentions
+	if err := readMembers(w, r, required("rev", &rev), optional("fields", &fields), optional("note", &note), optional("mentions", &mentions)); err != nil {
 		return err
 	}
 	if rev < 1 {
 		return badRequest()
 	}
-	d, err := s.tracker.Act(r.Context(), v, id, rev, action, tracker.Changes(fields), note)
+	d, err := s.tracker.Act(r.Context(), v, id, rev, action, tracker.Changes(fields), note, mentions)
 	if err != nil {
 		return err
 	}
@@ -311,15 +339,36 @@ func (s *Server) trackerComment(w http.ResponseWriter, r *http.Request, v tracke
 		return err
 	}
 	var text string
-	if err := readMembers(w, r, required("text", &text)); err != nil {
+	var mentions wireMentions
+	if err := readMembers(w, r, required("text", &text), optional("mentions", &mentions)); err != nil {
 		return err
 	}
-	e, err := s.tracker.Comment(r.Context(), v, id, text)
+	e, err := s.tracker.Comment(r.Context(), v, id, text, mentions)
 	if err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusCreated, toTrackerEvent(e))
 	return nil
+}
+
+// trackerRelate 是加關聯與移除關聯：請求一樣，只差叫 Service 的哪一個。
+func (s *Server) trackerRelate(do func(tracker.Service, context.Context, tracker.Visitor, int64, int64) (tracker.Detail, error)) trackerHandler {
+	return func(w http.ResponseWriter, r *http.Request, v tracker.Visitor) error {
+		id, err := ticketID(r)
+		if err != nil {
+			return err
+		}
+		other, err := ticketNumber(r, "other")
+		if err != nil {
+			return err
+		}
+		d, err := do(s.tracker, r.Context(), v, id, other)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, toTicket(d))
+		return nil
+	}
 }
 
 // ---- 附件 ----

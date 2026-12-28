@@ -49,6 +49,7 @@ func RunModel(t *testing.T, open Open, size Size) {
 		{"opening", openings}, {"values", values}, {"not text", notText}, {"files", files}, {"people", people}, {"inactive", inactive},
 		{"nobody left", nobodyLeft}, {"handing on", handingOn}, {"lists", lists}, {"notices", notices},
 		{"handoffs", handoffs}, {"reading tickets", readTickets}, {"late", lateness}, {"at once", atOnce},
+		{"mentions", mentions}, {"links", links},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, open) })
 	}
@@ -111,6 +112,9 @@ type call struct {
 	person tracker.PersonChange
 	upload sample
 	file   string // ID
+	// of a comment or an action
+	mentions []tracker.Mention
+	other    int // of link and unlink: the number of the other ticket
 }
 
 const (
@@ -121,6 +125,8 @@ const (
 	opComment    = "comment"
 	opAddFile    = "addFile"
 	opRemoveFile = "removeFile"
+	opLink       = "link"
+	opUnlink     = "unlink"
 )
 
 func (c call) String() string {
@@ -148,6 +154,12 @@ func (c call) String() string {
 	}
 	if c.note != "" {
 		out += " note=" + short(c.note)
+	}
+	if len(c.mentions) > 0 {
+		out += fmt.Sprintf(" mentions=%+v", c.mentions)
+	}
+	if c.other != 0 {
+		out += fmt.Sprint(" other=#", c.other)
 	}
 	return out
 }
@@ -236,7 +248,7 @@ func tell(err error) string {
 	}
 	v := verdict{}
 	for _, known := range []error{tracker.ErrNotFound, tracker.ErrInactive, tracker.ErrConflict, tracker.ErrUnavailable, tracker.ErrForbidden, tracker.ErrInvalid,
-		tracker.ErrSelfReview, tracker.ErrMissing, tracker.ErrFileTooLarge, tracker.ErrFileType, tracker.ErrTooManyFiles} {
+		tracker.ErrSelfReview, tracker.ErrMissing, tracker.ErrFileTooLarge, tracker.ErrFileType, tracker.ErrTooManyFiles, tracker.ErrTooManyLinks} {
 		if errors.Is(err, known) {
 			v.err = known
 		}
@@ -352,9 +364,9 @@ func (p *play) do(c call) verdict {
 	want, f := p.now.judge(c)
 	p.trace = append(p.trace, fmt.Sprintf("%-60s => %s", c, want))
 
-	id, rev := int64(1)<<40+int64(c.ticket), int64(1)
+	id, rev := p.idOf(c.ticket), int64(1)
 	if c.ticket > 0 && c.ticket <= len(p.ids.ticket) {
-		id, rev = p.ids.ticket[c.ticket-1], p.now.tickets[c.ticket-1].Rev
+		rev = p.now.tickets[c.ticket-1].Rev
 	}
 	if who := p.now.people[c.person.Subject]; c.op == opSetPerson && who != nil {
 		rev = who.Rev
@@ -381,13 +393,17 @@ func (p *play) do(c call) verdict {
 	case opEdit:
 		d, err = p.svc.Edit(ctx, v, id, rev, set, c.note)
 	case opAct:
-		d, err = p.svc.Act(ctx, v, id, rev, c.action, set, c.note)
+		d, err = p.svc.Act(ctx, v, id, rev, c.action, set, c.note, c.mentions)
 	case opComment:
-		e, err = p.svc.Comment(ctx, v, id, c.note)
+		e, err = p.svc.Comment(ctx, v, id, c.note, c.mentions)
 	case opAddFile:
 		file, err = p.svc.AddFile(ctx, v, id, c.upload.name, c.upload.raw)
 	case opRemoveFile:
 		err = p.svc.RemoveFile(ctx, v, c.file)
+	case opLink:
+		d, err = p.svc.Link(ctx, v, id, p.idOf(c.other))
+	case opUnlink:
+		d, err = p.svc.Unlink(ctx, v, id, p.idOf(c.other))
 	}
 	if got := tell(err); got != want.String() {
 		p.fail("%s\nexpected %s\ngot      %s", c, want, got)
@@ -417,6 +433,11 @@ func (p *play) do(c call) verdict {
 		f.file.ID, f.file.Ticket, f.file.Added = file.ID, id, p.time()
 	}
 	n := p.add(*f)
+	if f.other != 0 { // the other side of it
+		back := *f
+		back.ticket, back.other = f.other, f.ticket
+		p.add(back)
+	}
 	switch c.op {
 	case opSetPerson:
 		if late := p.asked[c.person.Subject].Sub(who.LastSeen); late < 0 || late >= time.Hour {
@@ -432,7 +453,7 @@ func (p *play) do(c call) verdict {
 	case opAddFile:
 		t := p.now.tickets[c.ticket-1]
 		p.same("the answer to "+c.String(), p.now.fileView(c.by, t, t.files[len(t.files)-1]), file)
-	case opCreate, opEdit, opAct:
+	case opCreate, opEdit, opAct, opLink, opUnlink:
 		t := p.now.tickets[f.ticket-1]
 		p.learn(t, d)
 		p.same("the answer to "+c.String(), p.now.detail(c.by, t, &p.ids), d)
@@ -440,9 +461,18 @@ func (p *play) do(c call) verdict {
 	for _, who := range cast {
 		if !p.quiet {
 			p.see(who.subject, f.ticket)
+			p.see(who.subject, f.other)
 		}
 	}
 	return want
+}
+
+// idOf is the ID of a ticket the model counts, or one there is not.
+func (p *play) idOf(ticket int) int64 {
+	if ticket < 1 || ticket > len(p.ids.ticket) {
+		return int64(1)<<40 + int64(ticket)
+	}
+	return p.ids.ticket[ticket-1]
 }
 
 // must makes a request the model expects to succeed.
@@ -680,6 +710,8 @@ func matrix(t *testing.T, open Open, k kindTable, state string, s seating) {
 	}
 	actions = append(actions, "nonsense")
 	p := start(t, open)
+	p.must(call{op: opCreate, by: "member", kind: tracker.Task, set: map[tracker.Field]string{tracker.Title: "別人的單"}})
+	stranger := len(p.now.tickets)
 	n := p.build(k.kind, state, s)
 	p.look()
 	try := func(c call) {
@@ -730,6 +762,8 @@ func matrix(t *testing.T, open Open, k kindTable, state string, s seating) {
 		try(call{op: opEdit, by: who.subject, note: "什麼都沒改"})
 		try(call{op: opComment, by: who.subject, note: "看一下"})
 		try(call{op: opAddFile, by: who.subject, upload: samples[0]})
+		try(call{op: opLink, by: who.subject, other: stranger})
+		try(call{op: opUnlink, by: who.subject, other: stranger})
 	}
 	p.look()
 }
@@ -833,8 +867,12 @@ func notText(t *testing.T, open Open) {
 				return err
 			},
 			"the note of an edit that changes nothing": func() error { _, err := p.svc.Edit(ctx, pm, id, rev, nil, bad); return err },
-			"the note of an action":                    func() error { _, err := p.svc.Act(ctx, pm, id, rev, "start", nil, bad); return err },
-			"a comment":                                func() error { _, err := p.svc.Comment(ctx, pm, id, bad); return err },
+			"the note of an action":                    func() error { _, err := p.svc.Act(ctx, pm, id, rev, "start", nil, bad, nil); return err },
+			"a comment":                                func() error { _, err := p.svc.Comment(ctx, pm, id, bad, nil); return err },
+			"who is mentioned": func() error {
+				_, err := p.svc.Comment(ctx, pm, id, "@x", []tracker.Mention{{Len: 2, Person: bad}})
+				return err
+			},
 			"a display name": func() error {
 				_, err := p.svc.SetPerson(ctx, p.visitor("root"), tracker.PersonChange{Rev: p.now.people["dev"].Rev, Subject: "dev", Role: tracker.Member, DisplayName: bad, Active: true})
 				return err
@@ -1063,8 +1101,10 @@ func inactive(t *testing.T, open Open) {
 		"Ticket 0":     func() error { _, err := p.svc.Ticket(ctx, v, 0); return err },
 		"Create":       func() error { _, err := p.svc.Create(ctx, v, "x", nil, ""); return err },
 		"Edit":         func() error { _, err := p.svc.Edit(ctx, v, id, 0, nil, ""); return err },
-		"Act":          func() error { _, err := p.svc.Act(ctx, v, id, 0, "x", nil, ""); return err },
-		"Comment":      func() error { _, err := p.svc.Comment(ctx, v, id, ""); return err },
+		"Act":          func() error { _, err := p.svc.Act(ctx, v, id, 0, "x", nil, "", nil); return err },
+		"Comment":      func() error { _, err := p.svc.Comment(ctx, v, id, "", nil); return err },
+		"Link":         func() error { _, err := p.svc.Link(ctx, v, id, id); return err },
+		"Unlink":       func() error { _, err := p.svc.Unlink(ctx, v, id, 0); return err },
 		"AddFile":      func() error { _, err := p.svc.AddFile(ctx, v, id, "", nil); return err },
 		"RemoveFile":   func() error { return p.svc.RemoveFile(ctx, v, file) },
 		"OpenFile":     func() error { _, _, err := p.svc.OpenFile(ctx, v, file); return err },
@@ -1350,7 +1390,7 @@ func walk(t *testing.T, open Open, seed uint64) {
 		if n <= len(p.now.tickets) {
 			t = p.now.tickets[n-1]
 		}
-		switch pick := r.IntN(20); {
+		switch pick := r.IntN(23); {
 		case pick < 10: // act, usually as somebody who can
 			c.op, c.action = opAct, "nonsense"
 			if t == nil {
@@ -1374,6 +1414,9 @@ func walk(t *testing.T, open Open, seed uint64) {
 				f := tracker.Fields()[r.IntN(15)]
 				c.set[f] = value(f)
 			}
+			if r.IntN(4) == 0 {
+				c.note, c.mentions = said("請", "@"+one(subjects), "看")
+			}
 		case pick < 14:
 			c.op = opEdit
 			for range 1 + r.IntN(3) {
@@ -1384,6 +1427,9 @@ func walk(t *testing.T, open Open, seed uint64) {
 			}
 		case pick < 15:
 			c.op = opComment
+			c.note, c.mentions = said("看", "@"+one(subjects), "與", "@"+one(subjects))
+		case pick >= 20:
+			c.op, c.other = one([]string{opLink, opLink, opUnlink}), 1+r.IntN(len(p.now.tickets))
 		case pick < 16:
 			c.op, c.upload = opAddFile, samples[r.IntN(len(samples))]
 		case pick < 17:

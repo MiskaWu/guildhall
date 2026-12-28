@@ -2,18 +2,20 @@
 import {useMutation} from '@tanstack/react-query'
 import {useEffect, useRef, useState, type FormEvent} from 'react'
 import {flushSync} from 'react-dom'
-import {ApiError, type TrackerField, type TrackerFields, type TrackerNeed, type TrackerRole, type TrackerTicket} from '../../api/index.ts'
+import {ApiError, type TrackerActInput, type TrackerField, type TrackerFields, type TrackerNeed, type TrackerRole, type TrackerTicket} from '../../api/index.ts'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {askFor, fieldLabels, needLabels} from '../../core/tracker/labels.ts'
-import {differenceSince, fieldsToSend, lockedFields, mustShowFirst, setField, stillMissing, valuesOf, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
+import {differenceSince, fieldsToSend, lockedFields, mustShowFirst, saidIn, setField, stillMissing, valuesOf, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
+import {toSend} from '../../core/tracker/said.ts'
 import {seatClash, type ReviewCase} from '../../core/tracker/whyNot.ts'
-import {Button, Form, TextArea} from '../../ui/index.ts'
+import {Button, Form} from '../../ui/index.ts'
 import {useSession} from '../session.tsx'
 import {FieldInput} from './parts.tsx'
+import {RichInput} from './RichInput.tsx'
 import styles from './ticket.module.css'
 import {useNameOf} from './ticketHooks.ts'
 
-export type ChangeInput = {rev: number; fields: TrackerFields; note: string}
+export type ChangeInput = {rev: number; fields: TrackerFields; note: string; mentions?: TrackerActInput['mentions']}
 
 type Props = {
   ticket: TrackerTicket
@@ -28,6 +30,8 @@ type Props = {
   noteLabel: string
   /** 說明那一格空著時的提示。 */
   notePlaceholder?: string
+  /** 說明裡可以標註同事；改內容的原因不行（契約沒有）。 */
+  tagging?: boolean
   /** 送出前的一句話：照現在選的人，按下去會怎樣。 */
   outcome?: (people: {assignee: string; assigneeChanged: boolean; reviewer: string; canPick: boolean}) => string
   submitLabel: string
@@ -49,7 +53,7 @@ type Errors = Partial<Record<TrackerField | 'note', string>>
 
 const emptyMessage = (n: TrackerNeed | 'title', noteLabel = '') => (n === 'note' ? `請寫${noteLabel}` : askFor(n))
 
-export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, notePlaceholder, outcome, submitLabel, reviewerRoles, sending, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
+export function TicketChangeForm({ticket, pending, onChange, title, hint, fields, needs, noteLabel, notePlaceholder, tagging, outcome, submitLabel, reviewerRoles, sending, autoFocus, send, onDone, reload, onMissing, onCancel}: Props) {
   const {subject: me} = useSession()
   const nameOf = useNameOf(ticket)
   const form = useRef<HTMLDivElement>(null)
@@ -115,7 +119,8 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
       setShowMissing(true)
     })
     if (titleGone || clash || stillMissing(pending, needs, now).length) return focusError()
-    const input = {rev: ticket.rev, fields: fieldsToSend(pending, ticket, allowed), note: pending.note.trim()}
+    const {text: note, mentions} = toSend(tagging ? saidIn(pending) : {text: pending.note, tags: []})
+    const input = {rev: ticket.rev, fields: fieldsToSend(pending, ticket, allowed), note, ...(mentions ? {mentions} : {})}
     if (!needed.length && fields.length && !Object.keys(input.fields).length) return setRefused({message: '還沒有改任何欄位。', fields: {}})
     save.mutate(input)
   }
@@ -163,14 +168,15 @@ export function TicketChangeForm({ticket, pending, onChange, title, hint, fields
             ))}
           </div>
         ) : null}
-        <TextArea
+        <RichInput
           label={noteRequired ? noteLabel : `${noteLabel}（選填）`}
           rows={3}
           maxLength={trackerContract.noteMax}
           required={noteRequired}
           placeholder={notePlaceholder}
-          value={pending.note}
-          onChange={(note) => onChange((p) => ({...p, note}))}
+          tagging={tagging}
+          said={saidIn(pending)}
+          onSaid={({text, tags}) => onChange((p) => ({...p, note: text, tags}))}
           error={errors.note}
         />
         {refused.message && !(difference && save.error instanceof ApiError && save.error.code === 'conflict') ? (

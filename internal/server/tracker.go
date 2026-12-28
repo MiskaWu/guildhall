@@ -30,6 +30,8 @@ func (s *Server) registerTracker() {
 	s.tracking("PATCH /api/tracker/tickets/{id}", s.trackerEdit)
 	s.tracking("POST /api/tracker/tickets/{id}/actions/{action}", s.trackerAct)
 	s.tracking("POST /api/tracker/tickets/{id}/comments", s.trackerComment)
+	s.tracking("PUT /api/tracker/tickets/{id}/links/{other}", s.trackerRelate(tracker.Service.Link))
+	s.tracking("DELETE /api/tracker/tickets/{id}/links/{other}", s.trackerRelate(tracker.Service.Unlink))
 	s.tracking("POST /api/tracker/tickets/{id}/files", s.trackerAddFile)
 	s.tracking("POST /api/tracker/tickets/{id}/read", s.trackerReadTicket)
 	s.tracking("DELETE /api/tracker/files/{file}", s.trackerRemoveFile)

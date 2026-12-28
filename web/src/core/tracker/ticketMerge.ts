@@ -5,6 +5,7 @@
 import type {components} from '../../api/tracker/schema.gen.ts'
 import {trackerContract} from './contract.gen.ts'
 import {priorityLabels, type Field, type Need} from './labels.ts'
+import type {Said, Tagged} from './said.ts'
 
 type S = components['schemas']
 type Ticket = S['Ticket']
@@ -19,6 +20,8 @@ export type Pending = {
   /** 只有動過、而且和現在不同的欄位。 */
   mine: Partial<Values>
   note: string
+  /** note 裡哪幾段是標註。 */
+  tags?: readonly Tagged[]
 }
 
 export function valuesOf(t: Ticket): Values {
@@ -33,7 +36,9 @@ export function valuesOf(t: Ticket): Values {
 
 export const snapshotOf = (t: Ticket): Snapshot => ({rev: t.rev, state: t.state.name, values: valuesOf(t)})
 
-export const startPending = (t: Ticket, note = ''): Pending => ({base: snapshotOf(t), seen: t.rev, mine: {}, note})
+export const startPending = (t: Ticket, note = '', tags: readonly Tagged[] = []): Pending => ({base: snapshotOf(t), seen: t.rev, mine: {}, note, tags})
+
+export const saidIn = ({note, tags = []}: Pending): Said => ({text: note, tags})
 
 export const hasContent = (p: Pending): boolean => p.note.trim() !== '' || Object.keys(p.mine).length > 0
 

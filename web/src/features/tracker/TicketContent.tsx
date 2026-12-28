@@ -7,32 +7,17 @@ import {formatCapturedAt} from '../../core/time.ts'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {fieldLabels} from '../../core/tracker/labels.ts'
 import {valuesOf, valueText} from '../../core/tracker/ticketMerge.ts'
-import {categoryFinder, eventSentence, eventTag, filesByEvent, isReviewEvent, splitLinks} from '../../core/tracker/ticketText.ts'
+import {categoryFinder, eventSentence, eventTag, filesByEvent, hasWords, isReviewEvent, mentionsMe} from '../../core/tracker/ticketText.ts'
 import {fileRules, fileWhy} from '../../core/tracker/whyNot.ts'
 import {Avatar, Button} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
+import {useSession} from '../session.tsx'
 import {PersonName, RankBadge, StateBadge, Tag} from './parts.tsx'
+import {RichText} from './RichText.tsx'
 import styles from './ticket.module.css'
 import {useTicketCache, type Upload} from './ticketHooks.ts'
 
 export const EventTime = ({at}: {at: string}) => <time dateTime={at}>{formatCapturedAt(at, 'Asia/Taipei')}</time>
-
-/** 純文字，保留換行，網址可以點。 */
-export function PlainText({text}: {text: string}) {
-  return (
-    <p className={styles.prewrap}>
-      {splitLinks(text).map((p, i) =>
-        p.link ? (
-          <a key={i} href={p.text} target="_blank" rel="noopener noreferrer">
-            {p.text}
-          </a>
-        ) : (
-          p.text
-        ),
-      )}
-    </p>
-  )
-}
 
 const longFields = ['body', 'steps', 'actual', 'expected', 'acceptance'] as const
 /** Bug 的三段各有一個顏色，一眼分得出來；其他的照一般文字。 */
@@ -46,7 +31,7 @@ export function TicketBody({ticket}: {ticket: TrackerTicket}) {
       {filled.map((f) => (
         <div key={f} className={partClass[f] ? `${styles.part} ${partClass[f]}` : styles.text}>
           <h2>{fieldLabels[f]}</h2>
-          <PlainText text={ticket[f]} />
+          <RichText text={ticket[f]} />
         </div>
       ))}
     </section>
@@ -245,28 +230,35 @@ export function TicketFiles({ticket, uploads, onAdd, onRetry, onDrop}: FilesProp
   )
 }
 
-export type TimelineView = 'all' | 'review'
+export type TimelineView = 'all' | 'review' | 'mentions'
+const nothing: Record<TimelineView, string> = {all: '', review: '還沒有送驗或驗收的紀錄。', mentions: '這張單還沒有人提到你。'}
 type TimelineProps = {ticket: TrackerTicket; /** 這個類型的所有狀態。 */ states: readonly TrackerState[]; view: TimelineView; onView: (view: TimelineView) => void}
 
-/** 最新的在最上面，緊接在回覆框下方。單子長了以後，可以只看送驗與驗收那幾筆。 */
+/** 最新的在最上面，緊接在回覆框下方。單子長了以後，可以只看送驗與驗收，或只看提到我的。 */
 export function TicketTimeline({ticket, states, view, onView}: TimelineProps) {
   const categoryOf = categoryFinder([...states, ...ticket.actions.map((a) => a.to), ticket.state])
   const files = filesByEvent(ticket.events, ticket.files)
-  const reviews = ticket.events.filter((e) => isReviewEvent(e, categoryOf))
-  const shown = view === 'all' ? ticket.events : reviews
+  const {subject} = useSession()
+  const views: Record<TimelineView, TrackerEvent[]> = {
+    all: ticket.events,
+    review: ticket.events.filter((e) => isReviewEvent(e, categoryOf)),
+    mentions: ticket.events.filter((e) => mentionsMe(e, subject)),
+  }
+  const shown = views[view]
   return (
     <>
       <div className={styles.views} role="group" aria-label="歷程要看哪些">
         {([
-          ['all', '全部', ticket.events.length],
-          ['review', '送驗與驗收', reviews.length],
-        ] as const).map(([key, name, count]) => (
+          ['all', '全部'],
+          ['review', '送驗與驗收'],
+          ['mentions', '提及我'],
+        ] as const).map(([key, name]) => (
           <button key={key} type="button" className={styles.view} aria-pressed={view === key} onClick={() => onView(key)}>
-            {name}（{count}）
+            {name}（{views[key].length}）
           </button>
         ))}
       </div>
-      {shown.length ? null : <p className={styles.muted}>還沒有送驗或驗收的紀錄。</p>}
+      {shown.length ? null : <p className={styles.muted}>{nothing[view]}</p>}
       <ol className={styles.timeline} aria-label="歷程，新的在前">
         {shown.toReversed().map((e) => {
           const file = files.get(e.id)
@@ -282,7 +274,7 @@ export function TicketTimeline({ticket, states, view, onView}: TimelineProps) {
                   </span>
                 </p>
                 {e.kind === 'commented' ? null : <p className={styles.muted}>{eventSentence(e)}</p>}
-                {e.note && e.kind !== 'file_added' && e.kind !== 'file_removed' ? <PlainText text={e.note} /> : null}
+                {hasWords(e) ? <RichText text={e.note} mentions={e.mentions} /> : null}
                 {e.changes.length ? <Changes event={e} /> : null}
                 {file ? <Media file={file} /> : null}
                 {e.kind === 'file_added' && !file ? <p className={styles.muted}>這個附件已經移除。</p> : null}

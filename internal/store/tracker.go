@@ -59,7 +59,8 @@ func trackerFail(ctx context.Context, op string, err error) error {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return tracker.ErrNotFound
-	case errors.Is(err, tracker.ErrNotFound), errors.Is(err, tracker.ErrConflict), errors.Is(err, tracker.ErrForbidden), errors.Is(err, tracker.ErrTooManyFiles):
+	case errors.Is(err, tracker.ErrNotFound), errors.Is(err, tracker.ErrConflict), errors.Is(err, tracker.ErrForbidden),
+		errors.Is(err, tracker.ErrTooManyFiles), errors.Is(err, tracker.ErrTooManyLinks):
 		return err
 	}
 	err = fail(ctx, "tracker: "+op, err)
@@ -221,14 +222,24 @@ func scanTicket(row pgx.CollectableRow) (t tracker.Ticket, err error) {
 	return t, err
 }
 
-const eventColumns = `e.id, e.ticket, e.at, e.actor, e.kind, e.action, e.from_state, e.to_state, e.note, e.changes`
+// newer_kind and mentioned: see migration 0012.
+const (
+	// All of them have a value also without an event, as a notice about a daily report is.
+	eventColumns = `coalesce(e.id, 0), coalesce(e.ticket, 0), coalesce(e.at, 'epoch'), coalesce(e.actor, ''), coalesce(nullif(e.newer_kind, ''), e.kind, ''),
+		coalesce(e.action, ''), coalesce(e.from_state, ''), coalesce(e.to_state, ''), coalesce(e.note, ''), coalesce(e.changes, '{}'),
+		coalesce(e.mentions, '[]'), coalesce(e.link, 0)`
+	noticeReason = `CASE WHEN n.mentioned THEN 'mention' ELSE n.reason END`
+)
 
 // eventInto is where to scan eventColumns; done finishes the event after it.
 func eventInto(e *tracker.Event) (into []any, done func()) {
-	return []any{&e.ID, &e.Ticket, &e.At, &e.Actor, &e.Kind, &e.Action, &e.From, &e.To, &e.Note, &e.Changes}, func() {
+	return []any{&e.ID, &e.Ticket, &e.At, &e.Actor, &e.Kind, &e.Action, &e.From, &e.To, &e.Note, &e.Changes, &e.Mentions, &e.Link}, func() {
 		e.At = e.At.UTC()
 		if len(e.Changes) == 0 {
 			e.Changes = nil
+		}
+		if len(e.Mentions) == 0 {
+			e.Mentions = nil
 		}
 	}
 }
@@ -255,7 +266,7 @@ func (s *TrackerStore) Ticket(ctx context.Context, id int64) (tracker.Ticket, er
 	return one(ctx, s, "read ticket", scanTicket, `SELECT `+ticketColumns+` FROM tracker_tickets WHERE id = $1`, id)
 }
 
-// Load implements tracker.Repository. Its three statements see one snapshot.
+// Load implements tracker.Repository. Its statements see one snapshot.
 func (s *TrackerStore) Load(ctx context.Context, id int64) (tracker.Record, error) {
 	return s.record(ctx, "load ticket", pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(pgx.Tx) (int64, error) { return id, nil })
 }
@@ -287,6 +298,10 @@ func (s *TrackerStore) record(ctx context.Context, op string, opts pgx.TxOptions
 		b.Queue(`SELECT `+fileColumns+` FROM tracker_files WHERE ticket = $1 AND removed IS NULL
 			ORDER BY added, id COLLATE "C"`, id).Query(func(rows pgx.Rows) (err error) {
 			rec.Files, err = pgx.CollectRows(rows, scanFile)
+			return err
+		})
+		b.Queue(linksOf, id).Query(func(rows pgx.Rows) (err error) {
+			rec.Links, err = pgx.CollectRows(rows, scanTicket)
 			return err
 		})
 		return tx.SendBatch(ctx, b).Close()
@@ -462,19 +477,35 @@ func tell(ctx context.Context, tx pgx.Tx, ticket int64, e tracker.Event, to []tr
 			return 0, err
 		}
 	}
-	people, reasons := make([]string, len(to)), make([]string, len(to))
+	mentions := []byte(`[]`)
+	if len(e.Mentions) > 0 {
+		if mentions, err = json.Marshal(e.Mentions); err != nil {
+			return 0, err
+		}
+	}
+	kind, newer := e.Kind, tracker.EventKind("")
+	if kind == tracker.Linked || kind == tracker.Unlinked {
+		kind, newer = tracker.Edited, kind
+	}
+	people, reasons, mentioned := make([]string, len(to)), make([]string, len(to)), make([]bool, len(to))
 	for i, r := range to {
+		if mentioned[i] = r.Reason == tracker.ReasonMention; mentioned[i] {
+			r.Reason = tracker.ReasonWatch
+			if e.Kind == tracker.Commented {
+				r.Reason = tracker.ReasonComment
+			}
+		}
 		people[i], reasons[i] = r.Person, string(r.Reason)
 	}
 	err = tx.QueryRow(ctx, `WITH e AS (
-			INSERT INTO tracker_events (ticket, at, actor, kind, action, from_state, to_state, note, changes)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id
+			INSERT INTO tracker_events (ticket, at, actor, kind, action, from_state, to_state, note, changes, newer_kind, mentions, link)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, nullif($12::bigint, 0)) RETURNING id
 		), n AS (
-			INSERT INTO tracker_notices (person, event, reason)
-			SELECT r.person, e.id, r.reason FROM e, unnest($10::text[], $11::text[]) AS r (person, reason)
+			INSERT INTO tracker_notices (person, event, reason, mentioned)
+			SELECT r.person, e.id, r.reason, r.mentioned FROM e, unnest($13::text[], $14::text[], $15::bool[]) AS r (person, reason, mentioned)
 		)
 		SELECT id FROM e`,
-		ticket, e.At, e.Actor, e.Kind, e.Action, e.From, e.To, e.Note, changes, people, reasons).Scan(&id)
+		ticket, e.At, e.Actor, kind, e.Action, e.From, e.To, e.Note, changes, newer, mentions, e.Link, people, reasons, mentioned).Scan(&id)
 	return id, err
 }
 
@@ -649,9 +680,7 @@ func (s *TrackerStore) Notices(ctx context.Context, person string, limit int) ([
 		}
 		done()
 		return n, err
-	}, `SELECT n.id, n.reason, n.read IS NOT NULL, coalesce(t.kind, ''), coalesce(t.title, ''), d.person, to_char(d.day, 'YYYY-MM-DD'), n.at,
-			coalesce(e.id, 0), coalesce(e.ticket, 0), coalesce(e.at, n.at), coalesce(e.actor, ''), coalesce(e.kind, ''), coalesce(e.action, ''),
-			coalesce(e.from_state, ''), coalesce(e.to_state, ''), coalesce(e.note, ''), coalesce(e.changes, '{}')
+	}, `SELECT n.id, `+noticeReason+`, n.read IS NOT NULL, coalesce(t.kind, ''), coalesce(t.title, ''), d.person, to_char(d.day, 'YYYY-MM-DD'), n.at, `+eventColumns+`
 		FROM (SELECT * FROM tracker_notices WHERE person = $1 ORDER BY id DESC LIMIT $2) n
 		LEFT JOIN tracker_events e ON e.id = n.event LEFT JOIN tracker_tickets t ON t.id = e.ticket
 		LEFT JOIN tracker_dailies d ON d.id = n.daily

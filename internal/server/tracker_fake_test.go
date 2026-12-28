@@ -107,8 +107,9 @@ func fakeEvent() tracker.EventView {
 		Event: tracker.Event{ID: 11, Ticket: 7, At: fakeAt, Actor: "u-bob", Kind: tracker.Moved, Note: "理由",
 			Action: "開始修正", From: "待修正", To: "修正中",
 			// 故意不照欄位順序寫：寫出去要照 tracker.Fields()。
-			Changes: map[tracker.Field][2]string{tracker.Assignee: {"", "Bob"}, tracker.Title: {"舊", "新"}, tracker.Rank: {"A", "S"}}},
-		By: fakeBob,
+			Changes:  map[tracker.Field][2]string{tracker.Assignee: {"", "Bob"}, tracker.Title: {"舊", "新"}, tracker.Rank: {"A", "S"}},
+			Mentions: []tracker.Mention{{At: 3, Len: 6, Person: "u-carol"}, {At: 12, Len: 5, Person: "u-erin"}}, Link: 8},
+		By: fakeBob, Mentioned: []tracker.Who{fakeCarol, fakeErin},
 	}
 }
 
@@ -128,6 +129,7 @@ func fakeDetail(row tracker.Row) tracker.Detail {
 		}
 		d.Files = []tracker.FileView{fakeFile()}
 		d.Events = []tracker.EventView{fakeEvent()}
+		d.Links = []tracker.Link{{ID: 8, Kind: tracker.Task, Title: "空的", State: fakeDone}}
 	}
 	return d
 }
@@ -190,12 +192,20 @@ func (f *fakeTracker) Edit(_ context.Context, v tracker.Visitor, id, rev int64, 
 	return fakeDetail(fakeRow()), f.called("Edit", v, id, rev, c, note)
 }
 
-func (f *fakeTracker) Act(_ context.Context, v tracker.Visitor, id, rev int64, action string, c tracker.Changes, note string) (tracker.Detail, error) {
-	return fakeDetail(fakeRow()), f.called("Act", v, id, rev, action, c, note)
+func (f *fakeTracker) Act(_ context.Context, v tracker.Visitor, id, rev int64, action string, c tracker.Changes, note string, mentions []tracker.Mention) (tracker.Detail, error) {
+	return fakeDetail(fakeRow()), f.called("Act", v, id, rev, action, c, note, mentions)
 }
 
-func (f *fakeTracker) Comment(_ context.Context, v tracker.Visitor, id int64, text string) (tracker.EventView, error) {
-	return fakeEvent(), f.called("Comment", v, id, text)
+func (f *fakeTracker) Comment(_ context.Context, v tracker.Visitor, id int64, text string, mentions []tracker.Mention) (tracker.EventView, error) {
+	return fakeEvent(), f.called("Comment", v, id, text, mentions)
+}
+
+func (f *fakeTracker) Link(_ context.Context, v tracker.Visitor, id, other int64) (tracker.Detail, error) {
+	return fakeDetail(fakeRow()), f.called("Link", v, id, other)
+}
+
+func (f *fakeTracker) Unlink(_ context.Context, v tracker.Visitor, id, other int64) (tracker.Detail, error) {
+	return fakeDetail(fakeRow()), f.called("Unlink", v, id, other)
 }
 
 func (f *fakeTracker) AddFile(_ context.Context, v tracker.Visitor, id int64, name string, raw []byte) (tracker.FileView, error) {

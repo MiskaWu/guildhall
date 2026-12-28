@@ -49,7 +49,7 @@ it('網址上的範圍與排序：不認得的當成沒給', () => {
 describe('通知合併', () => {
   const notice = (id: number, ticket: number, event: number, read = false): Notice => ({
     id, ticket, read, reason: 'turn', title: `單 ${ticket}`, daily: null,
-    event: {id: event, at: '2026-12-22T03:00:00Z', actor: {subject: 'b', name: '示範工程師'}, kind: 'commented', note: '', action: '', from: '', to: '', changes: []},
+    event: {id: event, at: '2026-12-22T03:00:00Z', actor: {subject: 'b', name: '示範工程師'}, kind: 'commented', note: '', action: '', from: '', to: '', changes: [], mentions: [], link: 0},
   })
   it('同一張單一則，照最新的排，標已讀到最新的事件為止', () => {
     const groups = groupNotices([notice(9, 1, 90), notice(8, 2, 80), notice(7, 1, 70, true), notice(6, 3, 60, true)])

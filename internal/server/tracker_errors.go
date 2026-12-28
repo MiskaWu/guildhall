@@ -18,7 +18,7 @@ import (
 type trackerRule struct {
 	err        error
 	status     int
-	reason     string // 契約 Problem.reason；附件被拒沒有原因，看狀態碼
+	reason     string // 契約 Problem.reason；附件與關聯被拒沒有原因，看狀態碼
 	detail     string
 	retryAfter int // 秒
 }
@@ -36,6 +36,7 @@ var trackerRules = []trackerRule{
 	{err: tracker.ErrFileTooLarge, status: http.StatusRequestEntityTooLarge},
 	{err: tracker.ErrFileType, status: http.StatusUnsupportedMediaType},
 	{err: tracker.ErrTooManyFiles, status: http.StatusConflict},
+	{err: tracker.ErrTooManyLinks, status: http.StatusConflict},
 	{err: errTooLarge, status: http.StatusRequestEntityTooLarge, detail: "request too large"},
 	// 和知識路由一樣：資料庫單一陳述式超過時間上限是暫時的。
 	{err: store.ErrTimeout, status: http.StatusServiceUnavailable, detail: "busy; try again shortly", retryAfter: 1},

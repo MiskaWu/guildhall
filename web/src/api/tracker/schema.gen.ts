@@ -167,6 +167,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tracker/tickets/{id}/links/{other}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["TicketID"];
+                other: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Link two tickets
+         * @description 409 without a reason means that one of the two has 20 links already.
+         */
+        put: operations["trackerLink"];
+        post?: never;
+        /** Take a link away */
+        delete: operations["trackerUnlink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tracker/tickets/{id}/files": {
         parameters: {
             query?: never;
@@ -490,6 +514,19 @@ export interface components {
             assignee?: string | null;
             reviewer?: string | null;
         };
+        /**
+         * @description Which parts of the text beside it mean which people, in the order they
+         *     are in it and without overlap. The text itself says "@" and a name; an
+         *     "@name" that is not listed here is only text.
+         */
+        Mentions: {
+            /** @description The @, in characters (Unicode code points) from the start of the text */
+            at: number;
+            /** @description Characters from the @ to the end of the name */
+            length: number;
+            /** @description subject of an active person */
+            person: string;
+        }[];
         TicketRow: {
             id: number;
             kind: components["schemas"]["Kind"];
@@ -536,6 +573,14 @@ export interface components {
             files: components["schemas"]["File"][];
             /** @description Oldest first */
             events: components["schemas"]["Event"][];
+            /** @description The tickets linked to this one, by number */
+            links: components["schemas"]["Link"][];
+        };
+        Link: {
+            id: number;
+            kind: components["schemas"]["Kind"];
+            title: string;
+            state: components["schemas"]["State"];
         };
         File: {
             id: string;
@@ -554,7 +599,8 @@ export interface components {
             at: string;
             actor: components["schemas"]["Who"];
             /** @enum {string} */
-            kind: "created" | "commented" | "moved" | "edited" | "file_added" | "file_removed";
+            kind: "created" | "commented" | "moved" | "edited" | "file_added" | "file_removed" | "linked" | "unlinked";
+            /** @description The comment, why it was edited or moved, the name of the file, or the title the other ticket had when it was linked or unlinked */
             note: string;
             /** @description Button label, empty unless moved */
             action: string;
@@ -566,6 +612,14 @@ export interface components {
                 before: string;
                 after: string;
             }[];
+            /** @description Which parts of note mean whom, as in Mentions, with the name each has now */
+            mentions: {
+                at: number;
+                length: number;
+                person: components["schemas"]["Who"];
+            }[];
+            /** @description The other ticket when linked or unlinked, else 0 */
+            link: number;
         };
         /** @description About a ticket (ticket and event are set) or about a daily report (daily is set). */
         Notice: {
@@ -574,7 +628,7 @@ export interface components {
              * @description help is about a daily report, the others about a ticket
              * @enum {string}
              */
-            reason: "turn" | "comment" | "watch" | "help";
+            reason: "turn" | "comment" | "watch" | "mention" | "help";
             read: boolean;
             ticket: number | null;
             /** @description Of the ticket, else empty */
@@ -1014,6 +1068,7 @@ export interface operations {
                     rev: number;
                     fields?: components["schemas"]["Fields"];
                     note?: string;
+                    mentions?: components["schemas"]["Mentions"];
                 };
             };
         };
@@ -1043,6 +1098,7 @@ export interface operations {
             content: {
                 "application/json": {
                     text: string;
+                    mentions?: components["schemas"]["Mentions"];
                 };
             };
         };
@@ -1054,6 +1110,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Event"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["TicketID"];
+                other: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ticket id now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ticket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    trackerUnlink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["TicketID"];
+                other: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ticket id now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ticket"];
                 };
             };
             default: components["responses"]["Problem"];

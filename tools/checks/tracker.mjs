@@ -11,7 +11,7 @@ import {spawn} from 'node:child_process'
 import assert from 'node:assert/strict'
 
 const dir=mkdtempSync(join(tmpdir(),'guildhall-tracker-'))
-const sources=Object.fromEntries(['service','rules','flow','lists','daily','daily_memory'].map(name=>[name,readFileSync(resolve(`internal/tracker/${name}.go`),'utf8')]))
+const sources=Object.fromEntries(['service','rules','flow','lists','daily','daily_memory','links'].map(name=>[name,readFileSync(resolve(`internal/tracker/${name}.go`),'utf8')]))
 const run=(test,overlay)=>new Promise((done,fail)=>{
   const args=['test','-count=1','-failfast','-vet=off','-parallel=4','-run',test]
   if(overlay)args.push('-overlay='+overlay)
@@ -60,13 +60,28 @@ const mutations=[
   ['one unread ticket marks them all','lists','slices.Contains(unread, r.Ticket.ID)','len(unread) > 0'],
   ['opening a ticket reads what happened since','lists','s.repo.ReadTicket(ctx, v.Subject, id, upTo, sc.now)','s.repo.ReadTicket(ctx, v.Subject, id, 1<<62, sc.now)'],
   ['a ticket that does not exist can be read','lists','_, err := s.repo.Ticket(ctx, id); err != nil','_, err := s.repo.Ticket(ctx, id); err != nil && false'],
-  ['late goes by the day in UTC','lists','sc.now.In(taipei)','sc.now'],
+  ['late goes by the day in UTC','lists','DayOf(sc.now)','sc.now.UTC().Format(time.DateOnly)'],
   ['closed tickets are late, too','lists','\tf.Open = true\n',''],
   ['A counts as severe','lists','[]string{"V", "S"}','[]string{"V", "S", "A"}'],
   ['descending is ascending','lists','slices.Reverse(o.Values)',''],
   ['people are ordered by account, not by name','lists','cmp.Compare(a.Name(), b.Name()), ',''],
   ['states are ordered by kind first','lists','if st.Category == c {','if c == Todo {'],
   ['the next page forgets where the order was','lists','c.Value = t.valueOf(o.By)',''],
+  ['somebody deactivated can be mentioned','rules',' || !sc.people[m.Person].Active {',' {'],
+  ['a mention covers text that is not a name','rules',"all[m.At] != '@' || ",''],
+  ['mentions overlap','rules','m.At < end || ','m.At < 0 || '],
+  ['a text mentions as many as it likes','rules','len(mentions) > MaxMentions','false'],
+  ['a mention goes on in the next line','rules',' || slices.ContainsFunc(all[m.At:end], unicode.IsControl)',''],
+  ['whoever is mentioned is told no more than the others','rules','out = append(out, Recipient{subject, ReasonMention})',''],
+  ['the note of an action mentions nobody','service','sc.recipients(t, true, mentions)','sc.recipients(t, true, nil)'],
+  ['the comment forgets whom it mentions','service','Note: text, Mentions: mentions}','Note: text}'],
+  ['the mentions of an action are not looked at','service','sc.apply(&t, c, note, mentions, a.Needs','sc.apply(&t, c, note, nil, a.Needs'],
+  ['anybody can link tickets','links','len(s.flow.editable(t, sc.me)) == 0','false'],
+  ['linking needs a right to the other ticket, too','links','len(s.flow.editable(t, sc.me)) == 0','len(s.flow.editable(t, sc.me)) == 0 || len(s.flow.editable(o, sc.me)) == 0'],
+  ['a ticket is linked to itself','links','id == other','false'],
+  ['the other ticket does not know of the link','links','\t\tm.record(o, back, nil)\n',''],
+  ['the other ticket can have too many links','links',' || len(m.linksOf(p[1])) >= max',''],
+  ['linking twice is written down twice','links','m.links[p] == from','m.links[p] == from || !from'],
   ['a flow file lets a ticket be done without a review','flow','to.Outcome == outcomeDone && s.Category != Review','s.Category == ""',FLOW],
   ['a flow file lets others than the reviewer pass','flow','to.Outcome == outcomeDone && !slices.Equal(a.Who, []string{string(SeatReviewer)})','false',FLOW],
   ['a flow file has a state nobody can reach','flow','!reached[s.Key] && !s.Retired','false',FLOW],

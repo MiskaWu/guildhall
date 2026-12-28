@@ -23,6 +23,7 @@ type Memory struct {
 	notices []memoryNotice      // like tickets
 	opened  map[[2]string]int64 // the ticket a reporter opened with a key
 	dailies []Daily             // the one with ID n is at n-1
+	links   map[pair]bool       // the ones there are
 }
 
 type memoryNotice struct {
@@ -38,7 +39,7 @@ var _ Repository = (*Memory)(nil)
 
 // NewMemory returns an empty one.
 func NewMemory() *Memory {
-	return &Memory{raw: map[string][]byte{}, opened: map[[2]string]int64{}}
+	return &Memory{raw: map[string][]byte{}, opened: map[[2]string]int64{}, links: map[pair]bool{}}
 }
 
 // person returns where subject is or belongs in m.people. m.mu is held.
@@ -136,7 +137,7 @@ func (m *Memory) load(id int64) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	r := Record{Ticket: *t}
+	r := Record{Ticket: *t, Links: m.linksOf(id)}
 	for _, e := range m.events {
 		if e.Ticket == id {
 			r.Events = append(r.Events, e.clone())
@@ -150,9 +151,9 @@ func (m *Memory) load(id int64) (Record, error) {
 	return r, nil
 }
 
-// clone copies the only part of e that is not copied by assigning it.
+// clone copies the parts of e that are not copied by assigning it.
 func (e Event) clone() Event {
-	e.Changes = maps.Clone(e.Changes)
+	e.Changes, e.Mentions = maps.Clone(e.Changes), slices.Clone(e.Mentions)
 	return e
 }
 

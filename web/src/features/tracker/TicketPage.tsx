@@ -5,19 +5,23 @@ import {ApiError, type TrackerAction, type TrackerNeed, type TrackerTicket} from
 import {shouldSubmitOnEnter} from '../../core/ime.ts'
 import {trackerContract} from '../../core/tracker/contract.gen.ts'
 import {fieldLabels, needLabels} from '../../core/tracker/labels.ts'
-import {hasDraft, type Draft} from '../../core/tracker/ticketDraft.ts'
+import {hasDraft, replyIn, withReply, type Draft} from '../../core/tracker/ticketDraft.ts'
 import {parseTicketId} from '../../core/tracker/ticketId.ts'
-import {differenceSince, hasContent, snapshotOf, startPending, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
+import {join, nothingSaid, toSend, trimmed, type Said} from '../../core/tracker/said.ts'
+import {differenceSince, hasContent, saidIn, snapshotOf, startPending, valueText, type Pending, type Snapshot} from '../../core/tracker/ticketMerge.ts'
 import {latestHandoff, notePrompt, outcomeText, sendsToReview, submitText, turnSentence} from '../../core/tracker/ticketText.ts'
 import {lockedInEdit, whyNot} from '../../core/tracker/whyNot.ts'
-import {Button, Form, TextArea} from '../../ui/index.ts'
+import {Button, Form} from '../../ui/index.ts'
 import {useApi} from '../apiContext.tsx'
 import {useSession} from '../session.tsx'
 import {useUnsavedGuard} from '../unsaved.tsx'
 import {KindTag, ReasonTags} from './parts.tsx'
 import {useTrackerFlow} from './queries.ts'
 import {ChangeNotice, TicketChangeForm, type ChangeInput} from './TicketChangeForm.tsx'
-import {EventTime, PlainText, TicketBody, TicketFacts, TicketFiles, TicketTimeline, type TimelineView} from './TicketContent.tsx'
+import {RichInput} from './RichInput.tsx'
+import {RichText} from './RichText.tsx'
+import {EventTime, TicketBody, TicketFacts, TicketFiles, TicketTimeline, type TimelineView} from './TicketContent.tsx'
+import {TicketLinks} from './TicketLinks.tsx'
 import {useDraft, useFileIntake, useNameOf, useTicket, useTicketCache, useUploads} from './ticketHooks.ts'
 import styles from './ticket.module.css'
 import {useReadTicket} from './useReadTicket.ts'
@@ -91,7 +95,7 @@ function TicketView({ticket, reload}: ViewProps) {
     setOpened(true)
     setRefused(null)
     // 換一個動作時，已經打好的說明帶過去。
-    update((d) => ({...d, act: {...startPending(ticket, d.act?.note), key: a.key, name: a.name}}))
+    update((d) => ({...d, act: {...startPending(ticket, d.act?.note, d.act?.tags), key: a.key, name: a.name}}))
   }
   const closeAct = () => {
     if (!act || (hasContent(act) && !discard())) return
@@ -135,8 +139,8 @@ function TicketView({ticket, reload}: ViewProps) {
     focusOn('[data-edit]')
   }
 
-  const keepAsReply = (text: string, clear: Partial<Draft>) => {
-    update((d) => ({...d, ...clear, comment: [d.comment, text].filter(Boolean).join('\n')}))
+  const keepAsReply = (said: Said, clear: Partial<Draft>) => {
+    update((d) => withReply({...d, ...clear}, join(replyIn(d), said)))
     focusOn('[data-reply] textarea')
   }
 
@@ -206,7 +210,7 @@ function TicketView({ticket, reload}: ViewProps) {
               </p>
             </div>
             <div className={styles.handoffNote}>
-              <PlainText text={handoff.event.note} />
+              <RichText text={handoff.event.note} mentions={handoff.event.mentions} />
             </div>
           </div>
         ) : null}
@@ -235,7 +239,8 @@ function TicketView({ticket, reload}: ViewProps) {
             reviewerRoles={kind?.reviewerRoles}
             sending={sendsToReview(move)}
             autoFocus={opened}
-            send={({rev, fields, note}: ChangeInput) => tracker.act(ticket.id, acting.key, {rev, fields, note})}
+            tagging
+            send={(input: ChangeInput) => tracker.act(ticket.id, acting.key, input)}
             onDone={(t) => {
               update((d) => ({...d, act: null}))
               void done(t, `已按「${acting.name}」`)
@@ -246,7 +251,7 @@ function TicketView({ticket, reload}: ViewProps) {
           />
         ) : null}
         {act && !acting && hasContent(act) ? (
-          <Leftover title={`現在不能做「${act.name}」了，你打的內容還沒送出。`} ticket={ticket} pending={act} onKeep={(text) => keepAsReply(text, {act: null})} onDiscard={() => update((d) => ({...d, act: null}))} />
+          <Leftover title={`現在不能做「${act.name}」了，你打的內容還沒送出。`} ticket={ticket} pending={act} onKeep={(said) => keepAsReply(said, {act: null})} onDiscard={() => update((d) => ({...d, act: null}))} />
         ) : null}
       </section>
 
@@ -279,9 +284,10 @@ function TicketView({ticket, reload}: ViewProps) {
             <TicketBody ticket={ticket} />
           )}
           {draft.edit && !canEdit && hasContent(draft.edit) ? (
-            <Leftover title="這張單現在不能編輯了，你改的內容還沒送出。" ticket={ticket} pending={draft.edit} onKeep={(text) => keepAsReply(text, {edit: null})} onDiscard={() => update((d) => ({...d, edit: null}))} />
+            <Leftover title="這張單現在不能編輯了，你改的內容還沒送出。" ticket={ticket} pending={draft.edit} onKeep={(said) => keepAsReply(said, {edit: null})} onDiscard={() => update((d) => ({...d, edit: null}))} />
           ) : null}
           <TicketFiles ticket={ticket} uploads={files.uploads} onAdd={files.add} onRetry={files.retry} onDrop={files.drop} />
+          <TicketLinks ticket={ticket} onSaid={setSaid} />
         </div>
         <TicketFacts ticket={ticket} />
         <section className={`${styles.card} ${styles.talk}`} aria-label="討論與歷程">
@@ -289,8 +295,8 @@ function TicketView({ticket, reload}: ViewProps) {
           <Reply
             id={ticket.id}
             closed={closed}
-            text={draft.comment}
-            onChange={(change) => update((d) => ({...d, comment: change(d.comment)}))}
+            said={replyIn(draft)}
+            onChange={(change) => update((d) => withReply(d, change(replyIn(d))))}
             onSent={() => {
               setSaid('已送出回覆')
               setView('all')
@@ -308,27 +314,28 @@ function TicketView({ticket, reload}: ViewProps) {
   )
 }
 
-type ReplyProps = {id: number; closed: boolean; text: string; onChange: (change: (text: string) => string) => void; onSent: () => void}
+type ReplyProps = {id: number; closed: boolean; said: Said; onChange: (change: (said: Said) => Said) => void; onSent: () => void}
 
-function Reply({id, closed, text, onChange, onSent}: ReplyProps) {
+function Reply({id, closed, said, onChange, onSent}: ReplyProps) {
   const {tracker} = useApi()
   const cache = useTicketCache(id)
   const box = useRef<HTMLDivElement>(null)
   const [error, setError] = useState<string | null>(null)
   const send = useMutation({
-    mutationFn: (sent: string) => tracker.comment(id, sent.trim()),
+    mutationFn: (sent: Said) => tracker.comment(id, toSend(sent)),
     async onSuccess(e, sent) {
-      onChange((now) => (now === sent ? '' : now)) // 等回應時又打的字不能清掉
+      onChange((now) => (now.text === sent.text ? nothingSaid : now)) // 等回應時又打的字不能清掉
       await cache.patch((t) => (t.events.some((x) => x.id === e.id) ? t : {...t, events: [...t.events, e]}))
       onSent()
     },
   })
   const submit = () => {
     if (send.isPending) return
-    const problem = !text.trim() ? '請先寫內容' : text.trim().length > trackerContract.commentMax ? `太長了，最多 ${trackerContract.commentMax} 個字` : null
+    const {text} = trimmed(said)
+    const problem = !text ? '請先寫內容' : text.length > trackerContract.commentMax ? `太長了，最多 ${trackerContract.commentMax} 個字` : null
     setError(problem)
     if (problem) box.current?.querySelector('textarea')?.focus()
-    else send.mutate(text)
+    else send.mutate(said)
   }
   return (
     <div ref={box} data-reply>
@@ -341,17 +348,18 @@ function Reply({id, closed, text, onChange, onSent}: ReplyProps) {
           submit()
         }}
       >
-        <TextArea
+        <RichInput
           label="回覆"
           rows={3}
-          value={text}
-          onChange={(v) => {
+          tagging
+          said={said}
+          onSaid={(next) => {
             setError(null)
-            onChange(() => v)
+            onChange(() => next)
           }}
           error={error}
           hint="回覆不會改變工單的狀態。"
-          placeholder={closed ? '寫下想說的' : '寫下想說的，或直接貼上截圖'}
+          placeholder={closed ? '寫下想說的，輸入 @ 標註同事' : '補充進度或提出問題。輸入 @ 標註同事，也可以直接貼上截圖'}
           onKeyDown={(e: KeyboardEvent) => {
             if ((e.ctrlKey || e.metaKey) && shouldSubmitOnEnter(e.nativeEvent)) submit()
           }}
@@ -371,19 +379,19 @@ function Reply({id, closed, text, onChange, onSent}: ReplyProps) {
   )
 }
 
-type LeftoverProps = {title: string; ticket: TrackerTicket; pending: Pending; onKeep: (text: string) => void; onDiscard: () => void}
+type LeftoverProps = {title: string; ticket: TrackerTicket; pending: Pending; onKeep: (said: Said) => void; onDiscard: () => void}
 
 /** 打好的內容已經沒有地方可以送了：讓人拿去回覆，或丟掉，不能默默不見。 */
 function Leftover({title, ticket, pending, onKeep, onDiscard}: LeftoverProps) {
   const nameOf = useNameOf(ticket)
   const fields = trackerContract.fields.flatMap((f) => (pending.mine[f] === undefined ? [] : [`${fieldLabels[f]}：${valueText(f, pending.mine[f], nameOf)}`]))
-  const text = [pending.note.trim(), ...fields].filter(Boolean).join('\n')
+  const said = join(trimmed(saidIn(pending)), {text: fields.join('\n'), tags: []})
   return (
     <div className={styles.notice} role="alert">
       <p>{title}</p>
-      <blockquote className={styles.quote}>{text}</blockquote>
+      <blockquote className={styles.quote}>{said.text}</blockquote>
       <div className={styles.row}>
-        <Button onClick={() => onKeep(text)}>放進回覆框</Button>
+        <Button onClick={() => onKeep(said)}>放進回覆框</Button>
         <Button onClick={onDiscard}>丟掉</Button>
       </div>
     </div>

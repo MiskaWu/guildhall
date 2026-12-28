@@ -89,6 +89,14 @@ type ticketJSON struct {
 	Actions      []actionJSON       `json:"actions"`
 	Files        []trackerFileJSON  `json:"files"`
 	Events       []trackerEventJSON `json:"events"`
+	Links        []linkJSON         `json:"links"`
+}
+
+type linkJSON struct {
+	ID    int64            `json:"id"`
+	Kind  tracker.Kind     `json:"kind"`
+	Title string           `json:"title"`
+	State trackerStateJSON `json:"state"`
 }
 
 type trackerFileJSON struct {
@@ -107,6 +115,12 @@ type changeJSON struct {
 	After  string        `json:"after"`
 }
 
+type mentionJSON struct {
+	At     int     `json:"at"`
+	Length int     `json:"length"`
+	Person whoJSON `json:"person"`
+}
+
 type trackerEventJSON struct {
 	ID      int64             `json:"id"`
 	At      string            `json:"at"`
@@ -117,6 +131,9 @@ type trackerEventJSON struct {
 	From    string            `json:"from"`
 	To      string            `json:"to"`
 	Changes []changeJSON      `json:"changes"`
+
+	Mentions []mentionJSON `json:"mentions"`
+	Link     int64         `json:"link"`
 }
 
 type trackerNoticeJSON struct {
@@ -197,6 +214,7 @@ func toTicket(d tracker.Detail) ticketJSON {
 		}),
 		Files:  each(d.Files, toTrackerFile),
 		Events: each(d.Events, toTrackerEvent),
+		Links:  each(d.Links, func(l tracker.Link) linkJSON { return linkJSON{l.ID, l.Kind, l.Title, toTrackerState(l.State)} }),
 	}
 }
 
@@ -212,7 +230,11 @@ func toTrackerEvent(e tracker.EventView) trackerEventJSON {
 			changes = append(changes, changeJSON{f, c[0], c[1]})
 		}
 	}
-	return trackerEventJSON{e.ID, timeJSON(e.At), toWho(e.By), e.Kind, e.Note, e.Action, e.From, e.To, changes}
+	mentions := make([]mentionJSON, len(e.Mentions))
+	for i, m := range e.Mentions {
+		mentions[i] = mentionJSON{m.At, m.Len, toWho(e.Mentioned[i])}
+	}
+	return trackerEventJSON{e.ID, timeJSON(e.At), toWho(e.By), e.Kind, e.Note, e.Action, e.From, e.To, changes, mentions, e.Link}
 }
 
 func toTrackerNotice(n tracker.Notice) trackerNoticeJSON {

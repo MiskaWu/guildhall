@@ -144,7 +144,7 @@ func TestOlderBuildOnANewerDatabase(t *testing.T) {
 	if err := store.MigrateFS(ctx, pool, files(t, 1, nil), w.add); err != nil {
 		t.Fatalf("a build that knows only migration 1 on a database with the non-breaking ones after it: %v", err)
 	}
-	if len(w) != latest(t)-1 || !strings.Contains(w[0], "0002_recorded_by") || !strings.Contains(w[1], "0003_search_text") {
+	if len(w) != len(files(t, latest(t), nil))-1 || !strings.Contains(w[0], "0002_recorded_by") || !strings.Contains(w[1], "0003_search_text") {
 		t.Fatalf("warnings = %q; want one for each unknown migration, in order", w)
 	}
 
@@ -188,7 +188,7 @@ func TestBuildBeforeTheTrackerOnItsDatabase(t *testing.T) {
 	if err := store.MigrateFS(ctx, pool, files(t, 9, nil), w.add); err != nil {
 		t.Fatalf("the build before 0010: %v", err)
 	}
-	if len(w) != latest(t)-9 || !strings.Contains(w[0], "0010_tracker") {
+	if len(w) != len(files(t, latest(t), nil))-len(files(t, 9, nil)) || !strings.Contains(w[0], "0010_tracker") {
 		t.Fatalf("warnings = %q; want 0010_tracker first", w)
 	}
 	repo := store.New(pool)

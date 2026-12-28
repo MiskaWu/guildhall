@@ -28,7 +28,7 @@ func trackerRoutes(f *fixture) []string {
 
 func trackerProbe(pattern string) (method, path string) {
 	method, path, _ = strings.Cut(pattern, " ")
-	return method, strings.NewReplacer("{id}", "1", "{action}", "pass", "{file}", strings.Repeat("f", 22)).Replace(path)
+	return method, strings.NewReplacer("{id}", "1", "{other}", "2", "{action}", "pass", "{file}", strings.Repeat("f", 22)).Replace(path)
 }
 
 // 誰能用：群組的成員與網站管理者。其他人、以及沒開這個功能的網站，每一條路由都和不存在的路徑回得一模一樣。
@@ -199,6 +199,13 @@ func strs[T ~string](list []T) []string {
 	return out
 }
 
+func itemsMax(s *openapi3.Schema) int {
+	if s.MaxItems == nil {
+		return -1
+	}
+	return int(*s.MaxItems)
+}
+
 // 契約與 internal/tracker/port.go 各寫一份的清單與上限必須相同：只改其中一邊，這裡就紅。
 func TestTrackerListsMatchContract(t *testing.T) {
 	schemas := loadTrackerContract(t).Components.Schemas
@@ -265,6 +272,14 @@ func TestTrackerListsMatchContract(t *testing.T) {
 	}
 	if m := property("DailySave", "tickets").MaxItems; m == nil || *m != tracker.MaxDailyTickets {
 		t.Error("日報能連結幾張單，契約和 daily_port.go 不同")
+	}
+	for name, pair := range map[string][2]int{
+		"Mentions":     {itemsMax(schemas["Mentions"].Value), tracker.MaxMentions},
+		"Ticket.links": {itemsMax(schemas["Ticket"].Value.AllOf[1].Value.Properties["links"].Value), tracker.MaxLinks},
+	} {
+		if pair[0] != pair[1] {
+			t.Errorf("%s 最多幾個：契約 %d，port.go %d", name, pair[0], pair[1])
+		}
 	}
 	if n := len(schemas["Fields"].Value.Properties); n != len(tracker.Fields()) {
 		t.Errorf("契約的 Fields 有 %d 個欄位，port.go 有 %d 個", n, len(tracker.Fields()))

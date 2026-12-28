@@ -186,6 +186,8 @@ type fact struct {
 	note       string
 	key        string
 	file       tracker.File
+	mentions   []tracker.Mention
+	other      int // the ticket it was linked to or unlinked from; the same happens to that one, as the next fact
 }
 
 // history is what the facts about one ticket add up to.
@@ -194,6 +196,7 @@ type history struct {
 	n              int
 	events         []happened
 	files          []tracker.File
+	links          []int // numbers, in no order
 	// While the ticket is in review: who sent it there, and whose work it was
 	// when they did.
 	sender, worker string
@@ -249,7 +252,7 @@ func (w *world) happen(f fact) int {
 		}
 		return i
 	}
-	e := tracker.Event{At: f.at, Actor: f.by, Kind: f.what, Note: f.note}
+	e := tracker.Event{At: f.at, Actor: f.by, Kind: f.what, Note: f.note, Mentions: f.mentions, Link: int64(f.other)}
 	if f.what == tracker.Created {
 		t := &history{n: len(w.tickets) + 1}
 		t.Kind, t.State, t.Reporter, t.Created, t.Rev = f.kind, f.to, f.by, f.at, 1
@@ -301,6 +304,12 @@ func (w *world) happen(f fact) int {
 			}
 		}
 		e.Note = f.file.Name
+	case tracker.Linked:
+		t.links = append(t.links, f.other)
+		e.Note = w.tickets[f.other-1].Title
+	case tracker.Unlinked:
+		t.links = slices.DeleteFunc(slices.Clone(t.links), func(n int) bool { return n == f.other })
+		e.Note = w.tickets[f.other-1].Title
 	}
 	t.events = append(t.events, happened{e, i})
 	w.tell(i, f, t)
@@ -309,7 +318,7 @@ func (w *world) happen(f fact) int {
 
 func inReview(k tracker.Kind, state string) bool { return stageOf(k, state).category == tracker.Review }
 
-// tell is rule 28: who gets a notice of fact i about t.
+// tell is rules 28 and 36: who gets a notice of fact i about t.
 func (w *world) tell(i int, f fact, t *history) {
 	moved := f.what == tracker.Moved || f.what == tracker.Created
 	if !moved && f.what != tracker.Commented {
@@ -328,6 +337,11 @@ func (w *world) tell(i int, f fact, t *history) {
 			reason = tracker.ReasonWatch
 		case takesPart:
 			reason = tracker.ReasonComment
+		}
+		for _, m := range f.mentions {
+			if m.Person == subject && reason != tracker.ReasonTurn {
+				reason = tracker.ReasonMention
+			}
 		}
 		if reason != "" {
 			w.notices[subject] = append(w.notices[subject], told{fact: i, ticket: t.n, reason: reason})
@@ -507,6 +521,26 @@ var longest = map[tracker.Field]int{
 // storable is whether a database can keep s as text.
 func storable(s string) bool { return utf8.ValidString(s) && !strings.Contains(s, "\x00") }
 
+// meant is rule 35: whether mentions can be those of text.
+func (w *world) meant(text string, mentions []tracker.Mention) bool {
+	var chars []string
+	for _, r := range text {
+		chars = append(chars, string(r))
+	}
+	free := 0 // the first character no mention has yet
+	for _, m := range mentions {
+		if m.At < free || m.Len < 0 || max(m.At, m.Len) > len(chars) || m.At+m.Len > len(chars) {
+			return false
+		}
+		said := strings.Join(chars[m.At:m.At+m.Len], "")
+		if !strings.HasPrefix(said, "@") || said == "@" || strings.ContainsFunc(said, unicode.IsControl) || !w.active(m.Person) {
+			return false
+		}
+		free = m.At + m.Len
+	}
+	return len(mentions) <= 20
+}
+
 // valid is whether v, as stored, can be the new value of f.
 func (w *world) valid(k tracker.Kind, f tracker.Field, v string) bool {
 	switch f {
@@ -537,7 +571,7 @@ func (w *world) valid(k tracker.Kind, f tracker.Field, v string) bool {
 // settle judges new values for t, which this person may set, together with
 // what has to be there afterwards. sender and worker are those of the review t
 // is in then, if it is in one. It returns the values that change.
-func (w *world) settle(t *history, set map[tracker.Field]string, required []tracker.Need, why, sender, worker string) (map[tracker.Field]string, verdict) {
+func (w *world) settle(t *history, set map[tracker.Field]string, required []tracker.Need, why string, mentions []tracker.Mention, sender, worker string) (map[tracker.Field]string, verdict) {
 	after, changed := t.Values, map[tracker.Field]string{}
 	var bad []tracker.Field
 	for _, f := range tableOf(t.Kind).fields {
@@ -554,7 +588,7 @@ func (w *world) settle(t *history, set map[tracker.Field]string, required []trac
 			bad = append(bad, f)
 		}
 	}
-	if len(bad) > 0 || !storable(why) || len([]rune(why)) > 5000 {
+	if len(bad) > 0 || !storable(why) || len([]rune(why)) > 5000 || !w.meant(why, mentions) {
 		return nil, verdict{err: tracker.ErrInvalid, fields: bad}
 	}
 	// Rule 14, seen from the reviewer: it is neither who has the ticket now
@@ -628,7 +662,7 @@ func (w *world) judge(c call) (verdict, *fact) {
 		t := &history{}
 		t.Kind = c.kind
 		to, required := opens(c.kind, w.role(c.by))
-		set, v := w.settle(t, c.set, required, "", "", "")
+		set, v := w.settle(t, c.set, required, "", nil, "", "")
 		if v.err != nil || w.opened[[2]string{c.by, c.key}] > 0 { // the same request again
 			return v, nil
 		}
@@ -649,7 +683,7 @@ func (w *world) judge(c call) (verdict, *fact) {
 		case s.category == tracker.Closed || !w.mayAll(c.by, t, c.set, nil):
 			return refuse(tracker.ErrForbidden), nil
 		}
-		set, v := w.settle(t, c.set, needs(note), c.note, t.sender, t.worker)
+		set, v := w.settle(t, c.set, needs(note), c.note, nil, t.sender, t.worker)
 		if f.set = set; len(set) == 0 {
 			f = nil
 		}
@@ -671,20 +705,21 @@ func (w *world) judge(c call) (verdict, *fact) {
 		if inReview(t.Kind, m.to) {
 			sender, worker = c.by, t.Assignee
 		}
-		set, v := w.settle(t, c.set, m.needs, c.note, sender, worker)
+		set, v := w.settle(t, c.set, m.needs, c.note, c.mentions, sender, worker)
 		if v.err != nil {
 			return v, nil
 		}
-		f.action, f.to, f.set = m.key, m.to, set
+		f.action, f.to, f.set, f.mentions = m.key, m.to, set, c.mentions
 		return v, f
 	case opComment:
 		f.what = tracker.Commented
 		switch {
-		case !storable(c.note) || len([]rune(c.note)) > 5000:
+		case !storable(c.note) || len([]rune(c.note)) > 5000 || !w.meant(c.note, c.mentions):
 			return refuse(tracker.ErrInvalid), nil
 		case strings.TrimSpace(c.note) == "":
 			return verdict{err: tracker.ErrMissing, needs: needs(note)}, nil
 		}
+		f.mentions = c.mentions
 		return verdict{}, f
 	case opAddFile:
 		f.what = tracker.FileAdded
@@ -716,6 +751,23 @@ func (w *world) judge(c call) (verdict, *fact) {
 			return refuse(tracker.ErrForbidden), nil
 		}
 		f.file = t.files[i]
+		return verdict{}, f
+	}
+	if c.op == opLink || c.op == opUnlink {
+		some := slices.ContainsFunc(tableOf(t.Kind).fields, func(f tracker.Field) bool { return w.canChange(c.by, t, f) })
+		switch {
+		case c.other < 1 || c.other > len(w.tickets):
+			return refuse(tracker.ErrNotFound), nil
+		case !some:
+			return refuse(tracker.ErrForbidden), nil
+		case c.other == c.ticket:
+			return refuse(tracker.ErrInvalid), nil
+		case slices.Contains(t.links, c.other) == (c.op == opLink): // as they want it already
+			return verdict{}, nil
+		case c.op == opLink && (len(t.links) == 20 || len(w.tickets[c.other-1].links) == 20):
+			return refuse(tracker.ErrTooManyLinks), nil
+		}
+		f.what, f.other = map[string]tracker.EventKind{opLink: tracker.Linked, opUnlink: tracker.Unlinked}[c.op], c.other
 		return verdict{}, f
 	}
 	panic("model: unknown call " + c.op)
@@ -777,7 +829,14 @@ func (w *world) eventView(t *history, h happened, ids *ids) tracker.EventView {
 		shown[f] = v
 	}
 	e.Changes = shown
-	return tracker.EventView{Event: e, By: w.who(e.Actor)}
+	if e.Link != 0 {
+		e.Link = ids.ticket[e.Link-1]
+	}
+	v := tracker.EventView{Event: e, By: w.who(e.Actor)}
+	for _, m := range e.Mentions {
+		v.Mentioned = append(v.Mentioned, w.who(m.Person))
+	}
+	return v
 }
 
 func (w *world) detail(subject string, t *history, ids *ids) tracker.Detail {
@@ -803,6 +862,10 @@ func (w *world) detail(subject string, t *history, ids *ids) tracker.Detail {
 	}
 	for _, e := range t.events {
 		d.Events = append(d.Events, w.eventView(t, e, ids))
+	}
+	for _, n := range slices.Sorted(slices.Values(t.links)) { // later ones have higher IDs
+		o := w.tickets[n-1]
+		d.Links = append(d.Links, tracker.Link{ID: ids.ticket[n-1], Kind: o.Kind, Title: o.Title, State: stateView(o.Kind, o.State)})
 	}
 	return d
 }

@@ -50,7 +50,8 @@ func TestTrackerContractConformance(t *testing.T) {
 	const js = "application/json"
 	for _, body := range []trackerRequest{
 		{"POST", "/api/tracker/tickets", js, `{"kind":"bug","fields":{"title":"t","body":"b","steps":"s","actual":"a","expected":"e","rank":"S","priority":"low","project":"p","milestone":"m","foundVersion":"1","due":"2026-01-02","assignee":"a","reviewer":null},"key":"Kq3_-9"}`},
-		{"POST", "/api/tracker/tickets/7/actions/submit", js, `{"rev":3,"fields":{"fixedVersion":"1.1","due":null},"note":"ok"}`},
+		{"POST", "/api/tracker/tickets/7/actions/submit", js, `{"rev":3,"fields":{"fixedVersion":"1.1","due":null},"note":"ok @b","mentions":[{"at":3,"length":2,"person":"u-b"}]}`},
+		{"POST", "/api/tracker/tickets/7/comments", js, `{"text":"@b","mentions":[{"at":0,"length":2,"person":"u-b"}]}`},
 	} {
 		f.do(t, client, body)
 	}
@@ -62,7 +63,7 @@ func TestTrackerContractConformance(t *testing.T) {
 		tracker.ErrNotFound, tracker.ErrInactive, tracker.ErrConflict, tracker.ErrUnavailable, tracker.ErrForbidden,
 		&tracker.InvalidError{Fields: tracker.Fields()}, &tracker.InvalidError{}, tracker.ErrSelfReview,
 		&tracker.MissingError{Needs: tracker.Needs()}, &tracker.MissingError{},
-		tracker.ErrFileTooLarge, tracker.ErrFileType, tracker.ErrTooManyFiles, store.ErrTimeout,
+		tracker.ErrFileTooLarge, tracker.ErrFileType, tracker.ErrTooManyFiles, tracker.ErrTooManyLinks, store.ErrTimeout,
 		tracker.ErrNotToday, &tracker.DailyError{Err: tracker.ErrMissing, Fields: tracker.DailyFields()},
 	} {
 		fake.failWith(err)

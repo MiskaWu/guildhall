@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch'
 import {call as request} from '../client.ts'
-import {dailyError, fileError, personError, removeFileError, trackerError} from './errors.ts'
+import {dailyError, fileError, linkError, personError, removeFileError, tagError, trackerError} from './errors.ts'
 import type {paths} from './schema.gen.ts'
 import type {TrackerApi} from './types.ts'
 
@@ -11,6 +11,8 @@ export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
   })
   const call = <T>(run: Parameters<typeof request<T>>[0]) => request(run, trackerError)
   const ticket = (id: number) => ({path: {id}})
+  /** 有標註的，被拒絕時要說是標註的問題。 */
+  const saying = (mentions: unknown[] | undefined) => (mentions?.length ? tagError : trackerError)
   return {
     me: (signal) => call(() => http.GET('/api/tracker/me', {signal})),
     flow: async (signal) => (await call(() => http.GET('/api/tracker/flow', {signal}))).kinds,
@@ -22,8 +24,10 @@ export function makeRealTracker(fetchImpl?: typeof fetch): TrackerApi {
     create: (body, signal) => call(() => http.POST('/api/tracker/tickets', {body, signal})),
     ticket: (id, signal) => call(() => http.GET('/api/tracker/tickets/{id}', {params: ticket(id), signal})),
     edit: (id, body, signal) => call(() => http.PATCH('/api/tracker/tickets/{id}', {params: ticket(id), body, signal})),
-    act: (id, action, body, signal) => call(() => http.POST('/api/tracker/tickets/{id}/actions/{action}', {params: {path: {id, action}}, body, signal})),
-    comment: (id, text, signal) => call(() => http.POST('/api/tracker/tickets/{id}/comments', {params: ticket(id), body: {text}, signal})),
+    act: (id, action, body, signal) => request(() => http.POST('/api/tracker/tickets/{id}/actions/{action}', {params: {path: {id, action}}, body, signal}), saying(body.mentions)),
+    comment: (id, body, signal) => request(() => http.POST('/api/tracker/tickets/{id}/comments', {params: ticket(id), body, signal}), saying(body.mentions)),
+    link: (id, other, signal) => request(() => http.PUT('/api/tracker/tickets/{id}/links/{other}', {params: {path: {id, other}}, signal}), linkError),
+    unlink: (id, other, signal) => request(() => http.DELETE('/api/tracker/tickets/{id}/links/{other}', {params: {path: {id, other}}, signal}), linkError),
     addFile: (id, file, signal) =>
       request(
         () =>
