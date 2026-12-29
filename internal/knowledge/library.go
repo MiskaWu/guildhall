@@ -416,6 +416,7 @@ type versionHit struct {
 	ok          bool
 	snippet     string
 	sheet, cell string
+	page        int
 }
 
 func hitOf(d Document, ver Version, terms []string) versionHit {
@@ -429,15 +430,27 @@ func hitOf(d Document, ver Version, terms []string) versionHit {
 		}
 	}
 	hit := versionHit{ok: true, snippet: snippet(ver.Text, terms)}
-	if strings.EqualFold(filepath.Ext(ver.Name), ".xlsx") {
-		for _, term := range terms {
-			if i := strings.Index(text, term); i >= 0 {
-				hit.sheet, hit.cell = cellOf(ver.Text, strings.Count(text[:i], "\n"))
-				break
-			}
+	switch strings.ToLower(filepath.Ext(ver.Name)) {
+	case ".xlsx":
+		if n := lineOf(text, terms); n >= 0 {
+			hit.sheet, hit.cell = cellOf(ver.Text, n)
+		}
+	case ".pptx":
+		if n := lineOf(text, terms); n >= 0 {
+			hit.page = slideOf(ver.Text, n)
 		}
 	}
 	return hit
+}
+
+// lineOf is the line, from 0, of the first occurrence of the first term found; -1 when none is.
+func lineOf(text string, terms []string) int {
+	for _, term := range terms {
+		if i := strings.Index(text, term); i >= 0 {
+			return strings.Count(text[:i], "\n")
+		}
+	}
+	return -1
 }
 
 // matchDoc applies every rule of Search to one candidate.
@@ -459,7 +472,7 @@ func matchDoc(d Document, v Viewer, q Query, terms []string) (Result, bool, erro
 			hits[s.Version] = hit
 		}
 		if hit.ok {
-			matches = append(matches, Match{Sharing: s, Title: ver.Title, Author: ver.Author, Snippet: hit.snippet, Sheet: hit.sheet, Cell: hit.cell})
+			matches = append(matches, Match{Sharing: s, Title: ver.Title, Author: ver.Author, Snippet: hit.snippet, Sheet: hit.sheet, Cell: hit.cell, Page: hit.page})
 		}
 	}
 	if len(matches) == 0 {

@@ -44,6 +44,23 @@ type Config struct {
 	Discord *Discord `yaml:"discord"`
 	// Tracker 有寫這一段才開 Team Tracker（工單）；沒寫就沒有它的路由，選單也不出現。
 	Tracker *Tracker `yaml:"tracker"`
+	// Slides 有寫這一段，簡報才看得到畫面；沒寫就只逐張顯示文字。
+	Slides *Slides `yaml:"slides"`
+}
+
+// Slides 是簡報預覽的設定。
+type Slides struct {
+	// ConverterURL 是轉檔服務（Gotenberg）的位址，例如 http://converter:3000。它收得到簡報的原檔，只能放在自己的內部網路。
+	ConverterURL string `yaml:"converter_url"`
+}
+
+func (s *Slides) validate() error {
+	u, err := url.Parse(s.ConverterURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		// 不印出值：寫錯的網址裡可能有密碼。
+		return errors.New("slides.converter_url 要寫轉檔服務的位址，例如 http://converter:3000（不帶帳號密碼與參數）；不開簡報預覽就整段拿掉")
+	}
+	return nil
 }
 
 // Discord 是右鍵收錄的設定。
@@ -230,6 +247,11 @@ func ParseConfig(raw []byte) (Config, error) {
 	}
 	if c.Tracker != nil {
 		if err := c.Tracker.validate(); err != nil {
+			return Config{}, err
+		}
+	}
+	if c.Slides != nil {
+		if err := c.Slides.validate(); err != nil {
 			return Config{}, err
 		}
 	}

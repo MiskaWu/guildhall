@@ -44,6 +44,10 @@ auth:
 #   groups: [example-org/everyone] # 這些群組的成員才能用；網站管理者一定能用
 #   # flow_file: /etc/guildhall/tracker-flow.json # 選填；自己的流程檔，不寫用內建的
 
+# 簡報的畫面（選用）：拿掉下面每一行開頭的「# 」就開啟，整段不寫就只列出每一張的文字。要多起一個轉檔容器，看 deploy/README.md 的「簡報的畫面」。
+# slides:
+#   converter_url: http://converter:3000 # compose.slides.yaml 裡轉檔容器的服務名；只在內部網路，不要對外開
+
 # 從 Discord 收錄（選用）：拿掉下面每一行開頭的「# 」就開啟，整段不寫就不連 Discord。機器人怎麼開看 deploy/README.md 的「從 Discord 收錄」。
 # discord:
 #   token_file: /run/secrets/discord_token # 機器人權杖；公開網站不准寫在這份檔案裡（也可用 token_env 指定環境變數）

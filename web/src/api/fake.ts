@@ -1,8 +1,9 @@
 import {searchToParams, withDefaults, type SearchQuery} from '../core/search.ts'
 import {problemError} from './client.ts'
 import {scheduleBook, scheduleV1Book, textOf} from './fakeSheets.ts'
+import {colorPdf, deckText, plannedDeck, plannedV1Deck} from './fakeSlides.ts'
 import {createFakeTracker} from './tracker/fake.ts'
-import type {Api, CaptureInput, DiscordLink, Group, LinkInput, Page, RefetchInput, Result, SearchResult, Sharing, Version, Workbook} from './types.ts'
+import type {Api, CaptureInput, Deck, DiscordLink, Group, LinkInput, Page, RefetchInput, Result, SearchResult, Sharing, Version, Workbook} from './types.ts'
 import {wait} from './wait.ts'
 
 // 假資料只放「固定的回應」：給什麼請求，就回事先寫好的那一份，沒有任何搜尋、過濾、去重或權限規則。
@@ -49,6 +50,14 @@ const refetchedPage = (version: number | null): Page => ({
 })
 const books: Record<string, Workbook> = {'schedule@1': scheduleV1Book, 'schedule@2': scheduleBook, 'schedule@3': scheduleBook}
 
+// 簡報：第 2 版有畫面，第 1 版轉不出畫面。
+const plannedSharing1: Sharing = {id: sid('a'), group: planning, source: 'drive', channel: '企劃', sharedBy: '米娜', sharedOn: '2026-12-11', url: '', version: 1, recordedBy: {subject: 'u-米娜', name: '米娜'}, recorded: '2026-12-11T03:00:00Z'}
+const plannedSharing2: Sharing = {id: sid('b'), group: planning, source: 'drive', channel: '企劃', sharedBy: '小安', sharedOn: '2026-12-20', url: 'https://example.invalid/slides/plan', version: 2, recordedBy: {subject: 'demo', name: '示範使用者'}, recorded: '2026-12-20T03:00:00Z'}
+const plannedV1: Version = {n: 1, digest: digest('b'), title: '春季改版企劃', author: '', name: 'plan.pptx', text: deckText(plannedV1Deck), captured: '2026-12-11T03:00:00Z'}
+const plannedV2: Version = {n: 2, digest: digest('c'), title: '春季改版企劃', author: '', name: 'plan.pptx', text: deckText(plannedDeck), captured: '2026-12-20T03:00:00Z'}
+const plannedPage = (version: Version): Page => ({doc: 'plan', version, versions: [1, 2], sharings: [plannedSharing2, plannedSharing1], missing: false, restored: false, checked: '2026-12-20T03:00:00Z', refetchable: false})
+const decks: Record<string, Deck> = {'plan@1': plannedV1Deck, 'plan@2': plannedDeck}
+
 const newV1: Version = {n: 1, digest: digest('e'), title: '新收錄的文件', author: '', name: 'new.md', text: '# 新收錄的文件\n', captured: '2026-12-18T01:00:00Z'}
 
 const ok = {missing: false, restored: false}
@@ -63,6 +72,9 @@ const pages: Record<string, Page> = {
   'schedule@latest': schedulePage(scheduleV2),
   'schedule@2': schedulePage(scheduleV2),
   'schedule@1': schedulePage(scheduleV1),
+  'plan@latest': plannedPage(plannedV2),
+  'plan@2': plannedPage(plannedV2),
+  'plan@1': plannedPage(plannedV1),
   'doc-100@latest': {doc: 'doc-100', version: newV1, versions: [1], sharings: [], ...ok, checked: '2026-12-18T01:00:00Z', refetchable: false},
 }
 pages['balance@1'] = pages['balance@latest']!
@@ -71,7 +83,7 @@ pages['gap@3'] = pages['gap@latest']!
 pages['gap@1'] = {...pages['gap@latest']!, version: gapV1}
 pages['doc-100@1'] = pages['doc-100@latest']!
 
-const heroMatch = (sharing: Sharing, v: Version) => ({sharing, title: v.title, author: v.author, snippet: v.text.replace(/^#.*\n+/, '').trim(), sheet: '', cell: ''})
+const heroMatch = (sharing: Sharing, v: Version) => ({sharing, title: v.title, author: v.author, snippet: v.text.replace(/^#.*\n+/, '').trim(), sheet: '', cell: '', page: 0})
 const heroResult = (...matches: ReturnType<typeof heroMatch>[]): Result => ({doc: 'hero', latest: 2, ...ok, checked: '2026-12-03T01:20:00Z', matches})
 const balanceResult: Result = {doc: 'balance', latest: 1, missing: true, restored: false, checked: '2026-12-08T00:00:00Z', matches: [heroMatch(balanceSharing, balanceV1)]}
 const legacyResult: Result = {doc: 'legacy', latest: 1, missing: false, restored: true, checked: null, matches: [heroMatch(legacySharing, legacyV1)]}
@@ -83,7 +95,14 @@ const scheduleResult: Result = {
   latest: 2,
   ...ok,
   checked: '2026-12-18T03:00:00Z',
-  matches: [{sharing: scheduleSharing2, title: scheduleV2.title, author: '', snippet: '[甘特圖 B12] 配音錄製 [甘特圖 C12] 小路', sheet: '甘特圖', cell: 'B12'}],
+  matches: [{sharing: scheduleSharing2, title: scheduleV2.title, author: '', snippet: '[甘特圖 B12] 配音錄製 [甘特圖 C12] 小路', sheet: '甘特圖', cell: 'B12', page: 0}],
+}
+const plannedResult: Result = {
+  doc: 'plan',
+  latest: 2,
+  ...ok,
+  checked: '2026-12-20T03:00:00Z',
+  matches: [{sharing: plannedSharing2, title: plannedV2.title, author: '', snippet: '[第 7 張] 里程碑 3/2 內部試玩 3/16 送審', sheet: '', cell: '', page: 7}],
 }
 
 const key = (q: Partial<SearchQuery>) => searchToParams(withDefaults(q)).toString()
@@ -91,6 +110,7 @@ const searches = new Map<string, SearchResult>([
   [key({}), {results: [balanceResult, heroResult(heroMatch(xiaofang, heroV2), heroMatch(xiaoming, heroV1)), legacyResult], truncated: false}],
   [key({q: '升星'}), {results: [heroResult(heroMatch(xiaofang, heroV2), heroMatch(xiaoming, heroV1))], truncated: false}],
   [key({q: '配音'}), {results: [scheduleResult], truncated: false}],
+  [key({q: '里程碑'}), {results: [plannedResult], truncated: false}],
   [key({q: '缺號'}), {results: [gapResult], truncated: false}],
   [key({q: '8 枚'}), {results: [heroResult(heroMatch(xiaoming, heroV1))], truncated: false}],
   [key({q: '12 枚'}), {results: [heroResult(heroMatch(xiaofang, heroV2))], truncated: false}],
@@ -138,6 +158,17 @@ export function createFakeApi(delayMs = 120): FakeApi {
       const book = access.get(id) === false ? undefined : books[`${id}@${n}`]
       if (!book) throw problemError(404)
       return book
+    },
+    async slides(id, n, signal) {
+      await wait(delayMs, signal)
+      const deck = access.get(id) === false ? undefined : decks[`${id}@${n}`]
+      if (!deck) throw problemError(404)
+      return deck
+    },
+    async preview(id, n, signal) {
+      await wait(delayMs * 5, signal)
+      if (access.get(id) === false || `${id}@${n}` !== 'plan@2') throw problemError(404)
+      return colorPdf()
     },
     rawUrl: (id, n) => `data:text/plain;charset=utf-8,${encodeURIComponent(`${id} v${n}`)}`,
     async capture(input, signal) {

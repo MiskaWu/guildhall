@@ -23,8 +23,7 @@ var sheetPart = regexp.MustCompile(`^xl/worksheets/sheet[0-9]+\.xml$`)
 // book is an opened spreadsheet: its sheets in tab order, and what their cells
 // refer to by number.
 type book struct {
-	z      *zip.Reader
-	budget int64 // bytes that may still be expanded
+	archive
 	cells  cells
 	sheets []sheetRef
 }
@@ -32,13 +31,19 @@ type book struct {
 // sheetRef is one sheet: its part of the file and the name on its tab.
 type sheetRef struct{ part, name string }
 
+// archive is an Office file: parts that refer to each other.
+type archive struct {
+	z      *zip.Reader
+	budget int64 // bytes that may still be expanded
+}
+
 // read hands the content of one part to into. A part that is not there is skipped.
-func (b *book) read(name string, into func([]byte) error) error {
-	i := slices.IndexFunc(b.z.File, func(f *zip.File) bool { return f.Name == name })
+func (a *archive) read(name string, into func([]byte) error) error {
+	i := slices.IndexFunc(a.z.File, func(f *zip.File) bool { return f.Name == name })
 	if i < 0 {
 		return nil
 	}
-	data, err := readPart(b.z.File[i], &b.budget)
+	data, err := readPart(a.z.File[i], &a.budget)
 	if err == nil {
 		err = into(data)
 	}
@@ -50,7 +55,7 @@ func (b *book) read(name string, into func([]byte) error) error {
 
 // targets lists what a part refers to, by the id it uses: other parts, or
 // addresses outside the file.
-func (b *book) targets(part string) (map[string]string, error) {
+func (a *archive) targets(part string) (map[string]string, error) {
 	var in struct {
 		Links []struct {
 			ID     string `xml:"Id,attr"`
@@ -58,7 +63,7 @@ func (b *book) targets(part string) (map[string]string, error) {
 		} `xml:"Relationship"`
 	}
 	dir, file := path.Split(part)
-	err := b.read(dir+"_rels/"+file+".rels", func(d []byte) error { return xml.Unmarshal(d, &in) })
+	err := a.read(dir+"_rels/"+file+".rels", func(d []byte) error { return xml.Unmarshal(d, &in) })
 	out := map[string]string{}
 	for _, l := range in.Links {
 		out[l.ID] = l.Target
@@ -66,8 +71,16 @@ func (b *book) targets(part string) (map[string]string, error) {
 	return out, err
 }
 
+// partAt is the part that a target written in a part of dir names.
+func partAt(dir, target string) string {
+	if strings.HasPrefix(target, "/") {
+		return target[1:]
+	}
+	return path.Join(dir, target)
+}
+
 func openBook(z *zip.Reader) (*book, error) {
-	b := &book{z: z, budget: maxExpanded}
+	b := &book{archive: archive{z: z, budget: maxExpanded}}
 	var index struct {
 		Properties struct {
 			Date1904 string `xml:"date1904,attr"`
@@ -89,11 +102,7 @@ func openBook(z *zip.Reader) (*book, error) {
 	b.cells.date1904 = index.Properties.Date1904 == "1" || index.Properties.Date1904 == "true"
 
 	for _, s := range index.Sheets {
-		target := targets[s.ID]
-		part := path.Join("xl", target)
-		if strings.HasPrefix(target, "/") {
-			part = target[1:]
-		}
+		part := partAt("xl", targets[s.ID])
 		name := []rune(strings.Join(strings.Fields(s.Name), " "))
 		if sheetPart.MatchString(part) && len(name) > 0 {
 			b.sheets = append(b.sheets, sheetRef{part, string(name[:min(len(name), 100)])})

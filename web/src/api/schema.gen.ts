@@ -210,6 +210,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/docs/{id}/versions/{n}/slides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One version of a presentation, slide by slide
+         * @description Read from the original file on every request, like openSheets. Also 404
+         *     when the version is not a presentation or cannot be read as one; its
+         *     text is still there in openVersion.
+         */
+        get: operations["openSlides"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/docs/{id}/versions/{n}/slides/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One version of a presentation as a PDF for the page to draw
+         * @description One page per slide of openSlides, hidden slides included. The first
+         *     request for a version may take many seconds; visibility is checked
+         *     again after that, so a revoke that lands meanwhile still answers 404.
+         *     Also 404 when this site has no converter (openSlides says so in
+         *     preview) or the file cannot be converted; 503 when the converter is
+         *     busy or down. Sent with the same headers as downloadRaw, except for
+         *     the ETag, because it is made from an untrusted file. It is a static
+         *     picture: no animations, no sound, and other fonts where the converter
+         *     lacks the ones the deck asks for.
+         */
+        get: operations["previewSlides"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs/{id}/access": {
         parameters: {
             query?: never;
@@ -497,6 +547,8 @@ export interface components {
                 sheet: string;
                 /** @description The cell in that sheet, such as B3; empty when sheet is */
                 cell: string;
+                /** @description The slide of a presentation the snippet was found on, from 1 in show order; 0 otherwise */
+                page: number;
             }[];
         };
         Version: {
@@ -520,6 +572,16 @@ export interface components {
             sharings: components["schemas"]["Sharing"][];
             /** @description One of these sharings has a Google link that refetch can fetch again */
             refetchable: boolean;
+        };
+        Deck: {
+            slides: {
+                /** @description What the slide says, one line per paragraph; speaker notes are left out */
+                text: string;
+                /** @description Left out when the deck is shown */
+                hidden: boolean;
+            }[];
+            /** @description previewSlides can draw them on this site */
+            preview: boolean;
         };
         /**
          * @description A spreadsheet the way it looks. Hidden sheets, rows and columns are
@@ -895,6 +957,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Workbook"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    openSlides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DocID"];
+                /** @description Version number from 1. Anything else answers 404, like a version that does not exist. */
+                n: components["parameters"]["VersionN"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The slides in show order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Deck"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    previewSlides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DocID"];
+                /** @description Version number from 1. Anything else answers 404, like a version that does not exist. */
+                n: components["parameters"]["VersionN"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The slides as pages */
+            200: {
+                headers: {
+                    /** @description attachment; filename*=UTF-8''slides.pdf */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
                 };
             };
             401: components["responses"]["Unauthenticated"];

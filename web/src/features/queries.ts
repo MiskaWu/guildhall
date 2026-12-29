@@ -85,6 +85,20 @@ export const usePage = (id: string, version: number | null, enabled = true) => {
   })
 }
 
+/** 一版簡報每一張的文字；和表格一樣，同一版不會變。 */
+export const useDeck = (id: string, version: number, enabled: boolean) => {
+  const api = useApi()
+  const {subject} = useSession()
+  return useQuery({queryKey: contentKey(subject, 'slides', id, version), queryFn: ({signal}) => api.slides(id, version, signal), enabled, staleTime: Infinity})
+}
+
+/** 一版簡報的畫面（PDF）。 */
+export const usePreview = (id: string, version: number, enabled: boolean) => {
+  const api = useApi()
+  const {subject} = useSession()
+  return useQuery({queryKey: contentKey(subject, 'preview', id, version), queryFn: ({signal}) => api.preview(id, version, signal), enabled, staleTime: Infinity})
+}
+
 /** 一版試算表的表格。同一版的內容不會變，看過就不必再問；看不看得到由 usePage 每次確認。 */
 export const useSheets = (id: string, version: number, enabled: boolean) => {
   const api = useApi()

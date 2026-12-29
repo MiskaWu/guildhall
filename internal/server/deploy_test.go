@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -147,6 +148,82 @@ func TestDeployExampleDiscordBlock(t *testing.T) {
 		if !strings.Contains(string(compose), line) {
 			t.Errorf("compose.yaml 要示範掛 discord_token：少了 %q", line)
 		}
+	}
+}
+
+// 簡報的畫面：範本註解掉的 slides 拿掉「# 」之後伺服器要收，而且指向 compose.slides.yaml 裡的那個服務。
+// 轉檔容器打開的是同事上傳的檔案，要連不出去、碰不到資料庫與金鑰，這幾條改壞了不會有錯誤訊息，所以釘住。
+func TestDeployExampleSlidesConverter(t *testing.T) {
+	raw, err := os.ReadFile(deployPath("config.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := regexp.MustCompile(`(?m)^# (slides:|  converter_url: .*)$`).ReplaceAllString(string(raw), "$1")
+	dir := t.TempDir()
+	for name, content := range goodSecrets {
+		write(t, filepath.Join(dir, name), content+"\n")
+	}
+	cfg, err := ParseConfig([]byte(strings.ReplaceAll(opened, "/run/secrets/", dir+"/")))
+	if err != nil || cfg.Slides == nil {
+		t.Fatalf("開啟之後要被伺服器接受：%v %+v", err, cfg)
+	}
+
+	raw, err = os.ReadFile(deployPath("compose.slides.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Services map[string]struct {
+			Image       string         `yaml:"image"`
+			Ports       []string       `yaml:"ports"`
+			Networks    []string       `yaml:"networks"`
+			Secrets     []string       `yaml:"secrets"`
+			Volumes     []string       `yaml:"volumes"`
+			Command     []string       `yaml:"command"`
+			CapDrop     []string       `yaml:"cap_drop"`
+			ReadOnly    bool           `yaml:"read_only"`
+			MemLimit    string         `yaml:"mem_limit"`
+			Healthcheck map[string]any `yaml:"healthcheck"`
+		} `yaml:"services"`
+		Networks map[string]struct {
+			Internal bool `yaml:"internal"`
+		} `yaml:"networks"`
+	}
+	if err := yaml.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	at, err := url.Parse(cfg.Slides.ConverterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, ok := c.Services[at.Hostname()]
+	if !ok {
+		t.Fatalf("converter_url 的主機 %q 要是 compose.slides.yaml 裡的服務", at.Hostname())
+	}
+	if len(conv.Networks) != 1 || !c.Networks[conv.Networks[0]].Internal {
+		t.Errorf("轉檔容器只能在一個 internal 的網路裡：%v", conv.Networks)
+	}
+	if app := c.Services["guildhall"].Networks; !slices.Contains(app, "default") || !slices.Contains(app, conv.Networks[0]) {
+		t.Errorf("Guildhall 要同時連得到資料庫和轉檔容器：%v", app)
+	}
+	if len(conv.Ports) != 0 || len(conv.Secrets) != 0 {
+		t.Errorf("轉檔容器不開埠、不掛金鑰：%v %v", conv.Ports, conv.Secrets)
+	}
+	for _, v := range conv.Volumes {
+		if !strings.HasSuffix(v, ":ro") {
+			t.Errorf("掛進轉檔容器的只能唯讀：%q", v)
+		}
+	}
+	if !conv.ReadOnly || !slices.Contains(conv.CapDrop, "ALL") || conv.MemLimit == "" || conv.Healthcheck == nil {
+		t.Error("轉檔容器要唯讀、丟掉所有 capability、有記憶體上限與 healthcheck")
+	}
+	for _, want := range []string{"--libreoffice-deny-private-ips", "--libreoffice-deny-public-ips", "--webhook-disable", "--api-disable-download-from"} {
+		if !slices.Contains(conv.Command, want) {
+			t.Errorf("轉檔容器的對外功能要關掉：少了 %s", want)
+		}
+	}
+	if !regexp.MustCompile(`:[0-9.]+-libreoffice@sha256:[0-9a-f]{64}$`).MatchString(conv.Image) {
+		t.Errorf("轉檔的映像要寫版本並釘 digest：%s", conv.Image)
 	}
 }
 

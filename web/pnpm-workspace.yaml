@@ -1,0 +1,3 @@
+# pdfjs-dist 在 Node 裡畫圖才用得到；網頁用瀏覽器的 canvas。裝了的話 jsdom 也會換用它，測試就跟著變。
+ignoredOptionalDependencies:
+  - '@napi-rs/canvas'

@@ -10,6 +10,7 @@ import (
 
 	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
+	"guildhall/internal/preview"
 	"guildhall/internal/server/problem"
 	"guildhall/internal/store"
 )
@@ -22,6 +23,8 @@ const (
 	opOpen    op = "open"
 	opRaw     op = "raw"
 	opSheets  op = "sheets"
+	opSlides  op = "slides"
+	opPreview op = "preview"
 	opAccess  op = "access"
 	opCapture op = "capture"
 	opCorrect op = "correct"
@@ -47,13 +50,13 @@ type errorRule struct {
 }
 
 var (
-	readOps  = []op{opSearch, opOpen, opRaw, opSheets}
+	readOps  = []op{opSearch, opOpen, opRaw, opSheets, opSlides, opPreview}
 	writeOps = []op{opAccess, opCapture, opCorrect, opLink}
 )
 
 func all(status int) map[op]int { return byKind(status, status) }
 
-// byKind 讀取類操作（搜尋、開啟、下載、看表格）一個狀態碼，寫入類操作（撤下、上傳、改分享者）另一個。
+// byKind 讀取類操作（搜尋、開啟、下載、看表格、看簡報）一個狀態碼，寫入類操作（撤下、上傳、改分享者）另一個。
 func byKind(read, write int) map[op]int {
 	m := map[op]int{}
 	for _, o := range readOps {
@@ -81,20 +84,27 @@ func flag(ops ...op) map[op]bool {
 	return m
 }
 
-// linkRule 是連結本身的問題，只會在收錄連結時出現；在別的操作出現就是程式有誤。
-func linkRule(err error, status int, reason string) errorRule {
-	others := slices.DeleteFunc(slices.Concat(readOps, writeOps), func(o op) bool { return o == opLink })
-	r := errorRule{err: err, status: all(http.StatusInternalServerError), bug: flag(others...), reason: reason,
-		detail: func(o op, _ error) string {
-			if o == opLink {
-				return "the link cannot be captured"
+// onlyRule 是只會在一種操作出現的錯誤；在別的操作出現就是程式有誤。
+func onlyRule(o op, err error, status int, detail string) errorRule {
+	others := slices.DeleteFunc(slices.Concat(readOps, writeOps), func(other op) bool { return other == o })
+	r := errorRule{err: err, status: all(http.StatusInternalServerError), bug: flag(others...),
+		detail: func(at op, _ error) string {
+			if at == o {
+				return detail
 			}
 			return ""
 		}}
-	r.status[opLink] = status
+	r.status[o] = status
 	if status == http.StatusServiceUnavailable {
-		r.retryAfter = onOps(30, opLink)
+		r.retryAfter = onOps(30, o)
 	}
+	return r
+}
+
+// linkRule 是連結本身的問題，只會在收錄連結時出現。
+func linkRule(err error, status int, reason string) errorRule {
+	r := onlyRule(opLink, err, status, "the link cannot be captured")
+	r.reason = reason
 	return r
 }
 
@@ -130,6 +140,7 @@ var errorTable = []errorRule{
 	linkRule(gdocs.ErrFormat, http.StatusUnprocessableEntity, "unsupported_format"),
 	linkRule(gdocs.ErrUnreadable, http.StatusUnprocessableEntity, "unreadable"),
 	linkRule(gdocs.ErrUnavailable, http.StatusServiceUnavailable, "source_unavailable"),
+	onlyRule(opPreview, preview.ErrUnavailable, http.StatusServiceUnavailable, "the preview is not ready; try again shortly"),
 }
 
 func invalidDetail(_ op, err error) string {

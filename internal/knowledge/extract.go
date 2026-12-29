@@ -19,8 +19,6 @@ const maxExpanded = 24 << 20
 // ErrUnsupported: Extract does not read this kind of file.
 var ErrUnsupported = errors.New("unsupported type")
 
-var slidePart = regexp.MustCompile(`^ppt/slides/slide[0-9]+\.xml$`)
-
 // Extract is for explicitly granted local fixtures only. Hidden sheets and
 // slides may be indexed. Never evaluate embedded code, formulas or external links.
 func Extract(name string, raw []byte) (Version, error) {
@@ -67,21 +65,7 @@ func officeText(z *zip.Reader, ext string) (string, error) {
 	if ext == ".xlsx" {
 		return workbookText(z)
 	}
-	budget := int64(maxExpanded)
-	var b strings.Builder
-	for _, f := range z.File {
-		if !slidePart.MatchString(f.Name) {
-			continue
-		}
-		content, err := readPart(f, &budget)
-		if err == nil {
-			err = appendSlide(&b, f.Name, content)
-		}
-		if err != nil {
-			return "", fmt.Errorf("%s: %w", f.Name, err)
-		}
-	}
-	return b.String(), nil
+	return deckText(z)
 }
 
 var (
@@ -164,30 +148,7 @@ func sharedStrings(data []byte) ([]string, error) {
 	}
 }
 
-// appendSlide adds the text of one slide.
-func appendSlide(b *strings.Builder, name string, data []byte) error {
-	d := xml.NewDecoder(bytes.NewReader(data))
-	for {
-		tok, err := d.Token()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if t, ok := tok.(xml.StartElement); ok && t.Name.Local == "t" {
-			var text string
-			if err = d.DecodeElement(&text, &t); err == nil {
-				err = appendText(b, name, "", text)
-			}
-			if err != nil {
-				return err
-			}
-		}
-	}
-}
-
-// appendText adds one piece of text and where it stands: a slide, or a sheet and a cell.
+// appendText adds the text of one cell and where it stands.
 func appendText(b *strings.Builder, name, cell, text string) error {
 	if text == "" {
 		return nil

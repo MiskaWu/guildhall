@@ -1,7 +1,7 @@
 import {crc32} from 'node:zlib'
 
-/** 最小的 zip（不壓縮）：真伺服器的測試要一份真的 .xlsx，資料全是合成的，不放二進位檔進版控。 */
-function zip(files: Record<string, string>): Buffer {
+/** 最小的 zip（不壓縮）：真伺服器的測試要一份真的 .xlsx 或 .pptx，資料全是合成的，不放二進位檔進版控。 */
+export function zip(files: Record<string, string>): Buffer {
   const parts: Buffer[] = []
   const index: Buffer[] = []
   let at = 0

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
+	"guildhall/internal/preview"
 )
 
 // 這個檔案只做翻譯：HTTP 請求轉成 Library 的呼叫，結果轉成契約的 JSON。
@@ -27,6 +29,8 @@ func (s *Server) registerKnowledge() {
 	s.knowledge("GET /api/docs/{id}/versions/{n}", opOpen, s.openVersion)
 	s.knowledge("GET /api/docs/{id}/versions/{n}/raw", opRaw, s.downloadRaw)
 	s.knowledge("GET /api/docs/{id}/versions/{n}/sheets", opSheets, s.openSheets)
+	s.knowledge("GET /api/docs/{id}/versions/{n}/slides", opSlides, s.openSlides)
+	s.knowledge("GET /api/docs/{id}/versions/{n}/slides/preview", opPreview, s.previewSlides)
 	s.knowledge("PUT /api/docs/{id}/access", opAccess, s.setAccess)
 	s.knowledge("PUT /api/docs/{id}/sharings/{sharing}/shared-by", opCorrect, s.setSharedBy)
 	s.knowledge("POST /api/captures", opCapture, s.capture)
@@ -95,6 +99,7 @@ type matchJSON struct {
 	Snippet string      `json:"snippet"`
 	Sheet   string      `json:"sheet"`
 	Cell    string      `json:"cell"`
+	Page    int         `json:"page"`
 }
 
 type resultJSON struct {
@@ -173,7 +178,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, v knowledge.View
 		rj := resultJSON{Doc: d.Doc, Latest: d.Latest, Matches: make([]matchJSON, 0, len(d.Matches)),
 			statusJSON: statusJSON{d.Missing, d.Restored, checkedJSON(d.Checked)}}
 		for _, m := range d.Matches {
-			rj.Matches = append(rj.Matches, matchJSON{s.toSharing(m.Sharing), m.Title, m.Author, m.Snippet, m.Sheet, m.Cell})
+			rj.Matches = append(rj.Matches, matchJSON{s.toSharing(m.Sharing), m.Title, m.Author, m.Snippet, m.Sheet, m.Cell, m.Page})
 		}
 		out.Results = append(out.Results, rj)
 	}
@@ -233,18 +238,9 @@ func (s *Server) downloadRaw(w http.ResponseWriter, r *http.Request, v knowledge
 	if err != nil {
 		return err
 	}
-	h := w.Header()
-	// 原始檔永遠當附件下載、不在本站內渲染：上傳的內容不可信，可能是 HTML 或 SVG。
-	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+encodeFilename(ver.Name))
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "private, no-store")
-	h.Set("Content-Security-Policy", "sandbox")
 	// ETag 留著給人核對內容；不做條件請求（If-None-Match → 304）：本來就是 no-store，契約也沒有 304。
-	h.Set("ETag", `"`+ver.Digest+`"`)
-	h.Set("Content-Length", strconv.Itoa(len(raw)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
+	w.Header().Set("ETag", `"`+ver.Digest+`"`)
+	sendFile(w, "application/octet-stream", ver.Name, raw)
 	return nil
 }
 
@@ -268,6 +264,81 @@ func (s *Server) openSheets(w http.ResponseWriter, r *http.Request, v knowledge.
 	}
 	writeJSON(w, http.StatusOK, book)
 	return nil
+}
+
+type slidesJSON struct {
+	Slides  []knowledge.Slide `json:"slides"`
+	Preview bool              `json:"preview"`
+}
+
+// openSlides 從留下的原檔讀出每一張的文字。看不看得到、讀不出來怎麼回，和表格一樣（見 openSheets）。
+func (s *Server) openSlides(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	n, err := versionParam(r)
+	if err != nil {
+		return err
+	}
+	ver, raw, err := s.lib.Raw(r.Context(), v, r.PathValue("id"), n)
+	if err != nil {
+		return err
+	}
+	slides, err := knowledge.Slides(ver.Name, raw)
+	if err != nil {
+		if !errors.Is(err, knowledge.ErrUnsupported) {
+			s.logger.Warn("讀不出簡報", "doc", r.PathValue("id"), "version", n, "err", err)
+		}
+		return knowledge.ErrNotFound
+	}
+	writeJSON(w, http.StatusOK, slidesJSON{slides, s.slides != nil})
+	return nil
+}
+
+// previewDeadline 是等轉檔的時間上限，加上把結果送出去的時間。全站預設的寫入逾時太緊。
+const previewDeadline = preview.Timeout + 30*time.Second
+
+// previewSlides 把簡報轉成 PDF 給頁面畫。不是簡報、這個網站沒有轉檔服務、轉不出來，對外都和「不存在」一樣是 404；
+// 轉檔服務暫時沒空是 503。轉檔可能要等好幾秒，所以轉完再確認一次還看不看得到：等的時候被撤下的，拿不到。
+func (s *Server) previewSlides(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	n, err := versionParam(r)
+	if err != nil {
+		return err
+	}
+	doc := r.PathValue("id")
+	ver, raw, err := s.lib.Raw(r.Context(), v, doc, n)
+	if err != nil {
+		return err
+	}
+	if s.slides == nil || !strings.EqualFold(filepath.Ext(ver.Name), ".pptx") {
+		return knowledge.ErrNotFound
+	}
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(previewDeadline)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	pdf, err := s.slides.PDF(r.Context(), raw)
+	if errors.Is(err, preview.ErrUnreadable) {
+		s.logger.Warn("簡報轉不出畫面", "doc", doc, "version", n, "err", err)
+		return knowledge.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.lib.Open(r.Context(), v, doc, n); err != nil {
+		return err
+	}
+	sendFile(w, "application/pdf", "slides.pdf", pdf)
+	return nil
+}
+
+// sendFile 送出來自上傳檔案的內容：永遠當附件下載、不在本站內渲染，因為內容不可信，可能是 HTML 或 SVG。
+func sendFile(w http.ResponseWriter, contentType, name string, content []byte) {
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+encodeFilename(name))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Set("Content-Length", strconv.Itoa(len(content)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(content)
 }
 
 // encodeFilename 依 RFC 5987 把檔名編成 ext-value：attr-char 以外的位元組全部百分比編碼。

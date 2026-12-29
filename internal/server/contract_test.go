@@ -195,7 +195,7 @@ func TestSourceListMatchesContract(t *testing.T) {
 // TestContractConformance 走過契約裡每一個操作的每一個狀態碼，並要求全部走到。
 func TestContractConformance(t *testing.T) {
 	c := loadContract(t)
-	f := newFixture(t)
+	f := newFixtureWith(t, withConverter(t, convertAll))
 	ct := newContractTransport(t, c)
 	client := func() *http.Client {
 		return &http.Client{Transport: ct, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -261,7 +261,18 @@ func TestContractConformance(t *testing.T) {
 	}
 	f.get(t, alice, "GET", "/api/search?q=%E6%8E%92%E7%A8%8B") // 命中在儲存格裡
 
+	deck := f.deck(t, alice)
+	if resp, body := f.get(t, alice, "GET", deck+"/slides"); resp.StatusCode != 200 || !strings.Contains(body, `"preview":true`) {
+		t.Fatalf("看簡報 %d %s", resp.StatusCode, body)
+	}
+	if resp, body := f.get(t, alice, "GET", deck+"/slides/preview"); resp.StatusCode != 200 {
+		t.Fatalf("看簡報的畫面 %d %s", resp.StatusCode, body)
+	}
+	f.get(t, alice, "GET", "/api/search?q=%E6%98%A5%E5%AD%A3") // 命中在投影片裡
+
 	negative(func() {
+		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/slides")                                                   // 404 不是簡報
+		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/slides/preview")                                           // 404
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/sheets")                                                   // 404 不是試算表
 		f.get(t, alice, "GET", "/api/search?from=2026-13-40")                                                               // 400
 		f.get(t, bob, "GET", "/api/docs/"+rec.Doc)                                                                          // 404 看不到
@@ -292,6 +303,8 @@ func TestContractConformance(t *testing.T) {
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1")
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/raw")
 		f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/sheets")
+		f.get(t, alice, "GET", deck+"/slides")
+		f.get(t, alice, "GET", deck+"/slides/preview")
 		f.lib.failWith(nil)
 	})
 	// 工作階段的身分資料到期、身分提供者又連不上 → /api/me 503 + Retry-After（工作階段保留，不是 401）。

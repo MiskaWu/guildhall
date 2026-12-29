@@ -1,0 +1,47 @@
+# 簡報的畫面（選用）：多起一個轉檔容器（Gotenberg，裡面是 LibreOffice），把 .pptx 轉成 PDF 給 Guildhall。
+# 接在 compose.yaml 後面用，並把 config.yaml 的 slides 打開；說明看 deploy/README.md 的「簡報的畫面」。
+#   docker compose -f deploy/compose.yaml -f deploy/compose.slides.yaml --env-file deploy/.env up -d
+#
+# LibreOffice 打開的是同事上傳的檔案，要當成可能有惡意的輸入：
+# - 沒有對外的埠；所在的網路是 internal，連不出去，也連不到資料庫。只有 Guildhall 連得到它。
+# - 不掛任何金鑰與資料；根檔案系統唯讀，暫存在記憶體，重啟就清空。
+# - 記憶體有上限，吃光了只有它重啟，Guildhall 改成只顯示文字。
+
+services:
+  guildhall:
+    networks: [default, converter]
+
+  converter:
+    image: docker.io/gotenberg/gotenberg:8.40.0-libreoffice@sha256:ce2fc1d0a43de0ecc6bbaa2d1ec7b3df06384408dd74f5826c33eedfa4dec7ab
+    restart: unless-stopped
+    networks: [converter]
+    command: # 預設開著的對外功能全部關掉
+      - gotenberg
+      - --libreoffice-auto-start
+      - --libreoffice-deny-private-ips
+      - --libreoffice-deny-public-ips
+      - --webhook-disable
+      - --api-disable-download-from
+    environment:
+      XDG_CACHE_HOME: /tmp/cache # 字型的快取；根檔案系統唯讀
+    volumes:
+      - ./converter/fonts.conf:/etc/fonts/conf.d/99-guildhall.conf:ro # 漢字用台灣的寫法；別的地區改這個檔或拿掉這行
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+networks:
+  converter:
+    internal: true

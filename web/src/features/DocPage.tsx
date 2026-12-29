@@ -5,6 +5,7 @@ import {isDocId} from '../core/docId.ts'
 import {pinnedTarget, pinnedVersion} from '../core/docQuery.ts'
 import {initialOf} from '../core/people.ts'
 import {isSpreadsheet} from '../core/sheet.ts'
+import {isDeck} from '../core/slides.ts'
 import {formatCapturedAt} from '../core/time.ts'
 import {safeHttpUrl} from '../core/url.ts'
 import {comparePair, hasNewerVersion} from '../core/version.ts'
@@ -15,9 +16,10 @@ import {DocLink} from './DocLink.tsx'
 import {BackToSearch, DocMeta, FixedLink, NewerHint, place, SharingList, UploadLink} from './DocParts.tsx'
 import {DocUnavailable} from './DocUnavailable.tsx'
 import styles from './features.module.css'
-import {usePage, useSheets} from './queries.ts'
+import {useDeck, usePage, useSheets} from './queries.ts'
 import {RefetchButton, RefetchNote, useRefetch, type Refetch} from './Refetch.tsx'
 import {SheetPage} from './SheetPage.tsx'
+import {SlidesPage} from './SlidesPage.tsx'
 import {StatusBanners} from './StatusNotes.tsx'
 import {useWithdraw, WithdrawAsk, WithdrawButton, Withdrawn, type Withdraw} from './Withdraw.tsx'
 
@@ -38,7 +40,7 @@ function DocVersions() {
   const refetch = useRefetch(id)
   const withdraw = useWithdraw(id)
   if (withdraw.gone) return <Withdrawn withdraw={withdraw} />
-  return <DocContent key={[id, query.v, query.sheet, query.cell].join(':')} refetch={refetch} withdraw={withdraw} />
+  return <DocContent key={[id, query.v, query.page, query.sheet, query.cell].join(':')} refetch={refetch} withdraw={withdraw} />
 }
 
 function DocContent({refetch, withdraw}: {refetch: Refetch; withdraw: Withdraw}) {
@@ -59,11 +61,14 @@ function DocContent({refetch, withdraw}: {refetch: Refetch; withdraw: Withdraw})
   // 試算表占滿整頁；兩版並排還是比文字。讀不出表格（404）就照一般文件顯示文字。
   const table = !!p && isSpreadsheet(p.version.name)
   const sheets = useSheets(id, p?.version.n ?? 0, table)
+  // 簡報也一樣；畫面還沒好、或沒有畫面的時候，SlidesPage 自己會改列文字。
+  const isSlides = !!p && isDeck(p.version.name)
+  const deck = useDeck(id, p?.version.n ?? 0, isSlides)
 
   if (!isDocId(id)) return <p className={`${styles.state} ${styles.stateError}`} role="alert">文件編號的格式不對。</p>
   if (pin === 'invalid') return <DocUnavailable />
   if (page.isPending) return <p className={styles.state}>載入中…</p>
-  if (page.error instanceof ApiError && page.error.status === 404) return withdraw.unsure ? <Withdrawn withdraw={withdraw} /> : <DocUnavailable />
+  if (isMissing(page.error)) return withdraw.unsure ? <Withdrawn withdraw={withdraw} /> : <DocUnavailable />
   if (page.error || !p) return <Failed message={page.error?.message} onRetry={() => void page.refetch()} />
 
   const current = p.version.n
@@ -71,10 +76,16 @@ function DocContent({refetch, withdraw}: {refetch: Refetch; withdraw: Withdraw})
   const target = pinnedTarget(p.doc, current, query)
   const toCompare = pair ? () => setCompare((c) => !c) : undefined
 
-  if (table && !showCompare && !(sheets.error instanceof ApiError && sheets.error.status === 404)) {
+  if (table && !showCompare && !isMissing(sheets.error)) {
     if (sheets.isPending) return <p className={styles.state}>讀取表格中…</p>
     if (!sheets.data) return <Failed message={sheets.error?.message} onRetry={() => void sheets.refetch()} />
     return <SheetPage page={p} book={sheets.data} target={target} refetch={refetch} withdraw={withdraw} onCompare={toCompare} />
+  }
+
+  if (isSlides && !showCompare && !isMissing(deck.error)) {
+    if (deck.isPending) return <p className={styles.state}>讀取簡報中…</p>
+    if (!deck.data) return <Failed message={deck.error?.message} onRetry={() => void deck.refetch()} />
+    return <SlidesPage page={p} deck={deck.data} target={target} refetch={refetch} withdraw={withdraw} onCompare={toCompare} />
   }
 
   // 這一版是誰在哪裡分享的：頁面資料裡所有分享中，釘在這一版的那幾次。
@@ -156,6 +167,8 @@ function DocContent({refetch, withdraw}: {refetch: Refetch; withdraw: Withdraw})
     </>
   )
 }
+
+const isMissing = (error: Error | null) => error instanceof ApiError && error.status === 404
 
 function Failed({message, onRetry}: {message?: string; onRetry: () => void}) {
   return (

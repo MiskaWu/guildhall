@@ -151,6 +151,7 @@ node tools/image-smoke.mjs
 | `storage`、`database.url` | 公開網站只准 `postgres`。`database.url` 不帶密碼（`postgres://guildhall@db:5432/guildhall?sslmode=disable`）；公開網站的 URL 裡帶了密碼會被拒絕。 |
 | `database.password_file`（或 `database.password_env`） | 資料庫密碼：讀到後組進連線網址（特殊字元會正確跳脫）。三種來源只能設一個：`database.password`（直接寫，只給本機開發）、`password_env`（環境變數名稱）、`password_file`（檔案路徑，結尾的換行不算）；公開網站只准後兩種。`database.url` 要是 `postgres://使用者@主機/資料庫` 的形式。 |
 | `web_dir` | 映像裡前端的位置，寫 `/app/web`。 |
+| `slides`（選用） | 簡報（.pptx）在網頁上看到畫面。整段不寫就只列出每一張的文字；開法看「簡報的畫面」。 |
 | `discord`（選用） | 開放從 Discord 收錄。整段不寫就不連 Discord；開法看「從 Discord 收錄」。 |
 
 設定檔裡已經沒有秘密：資料庫密碼、工作階段金鑰、`login_state_key` 與 client secret 都在金鑰檔，公開網站把任何一個直接寫進設定檔（含寫在 `database.url` 裡），伺服器都會拒絕啟動。
@@ -159,6 +160,16 @@ node tools/image-smoke.mjs
 ## 從連結收錄 Google 文件
 
 收錄頁可以貼 Google 文件的連結，伺服器自己去抓內容，不用設定。伺服器要能往外連 `docs.google.com`、`drive.usercontent.google.com` 與 `*.googleusercontent.com`（都是 443）；連不到時同事會看到「Google 暫時沒有回應」，其他功能照常。伺服器不登入 Google，只抓得到「知道連結的人就能看」的文件；規則在 `internal/gdocs/doc.go`。
+
+## 簡報的畫面（選用）
+
+開啟後，打開 `.pptx` 就看得到一張一張的投影片。轉檔由另一個容器做（[Gotenberg](https://gotenberg.dev/)，裡面是 LibreOffice）：伺服器把原檔送過去，拿回 PDF，在使用者的瀏覽器裡畫出來。沒開、或轉不出來，都還看得到每一張的文字，也能下載原檔。
+
+- 開啟：照 [config.example.yaml](config.example.yaml) 填 `slides`，並在 compose 後面多接一個檔：`-f deploy/compose.yaml -f deploy/compose.slides.yaml`（之後每次 `up`、`down` 都要兩個一起寫）。不用 compose 的話，照 [compose.slides.yaml](compose.slides.yaml) 的限制自己起。
+- 需要的資源：映像約 1 GB，記憶體上限給 1 GB（平常 200～300 MB，轉一份 8 MB 的簡報實測用到約 450 MB）。第一次打開一份簡報通常等 1～5 秒，之後那份 PDF 會先留在 Guildhall 的記憶體（全部加起來最多 64 MB，重啟就清空），不寫進資料庫。
+- **轉檔容器只能讓 Guildhall 連得到，而且不能連出去。** 它打開的是同事上傳的檔案，沒有登入、也不分權限；誰能看由 Guildhall 判斷，和下載原檔的規則完全相同。compose 用 `internal` 網路擋；Kubernetes 用 NetworkPolicy：進來只准 Guildhall，出去全部不准。
+- 樣子和原本的不會完全一樣：容器裡沒有的字型會換成別的，換行位置可能不同；動畫與影片看不到。漢字預設用台灣的寫法，要改的話看 [converter/fonts.conf](converter/fonts.conf)。
+- 出問題時：畫面說「畫面還沒準備好」是轉檔容器沒起來或太忙，紀錄會有 `the converter is not available`；說「轉不出畫面」是那份檔案 LibreOffice 打不開（紀錄是「簡報轉不出畫面」），再試也一樣。兩種都不影響其他功能。
 
 ## 從 Discord 收錄（選用）
 

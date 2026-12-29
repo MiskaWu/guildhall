@@ -18,6 +18,7 @@ import (
 
 	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
+	"guildhall/internal/preview"
 	"guildhall/internal/store"
 )
 
@@ -95,6 +96,7 @@ type searchResp struct {
 				Version          int
 			}
 			Title, Snippet, Sheet, Cell string
+			Page                        int
 		}
 	}
 	Truncated bool
@@ -152,7 +154,7 @@ func TestKnowledgeStory(t *testing.T) {
 		t.Fatalf("bob 不該搜得到: %+v", r)
 	}
 	_, missing := f.get(t, bob, "GET", "/api/docs/doc-nonexistent")
-	for _, p := range []string{"/api/docs/" + rec.Doc, "/api/docs/" + rec.Doc + "/versions/1", "/api/docs/" + rec.Doc + "/versions/1/raw", "/api/docs/" + rec.Doc + "/versions/1/sheets"} {
+	for _, p := range []string{"/api/docs/" + rec.Doc, "/api/docs/" + rec.Doc + "/versions/1", "/api/docs/" + rec.Doc + "/versions/1/raw", "/api/docs/" + rec.Doc + "/versions/1/sheets", "/api/docs/" + rec.Doc + "/versions/1/slides", "/api/docs/" + rec.Doc + "/versions/1/slides/preview"} {
 		resp, body := f.get(t, bob, "GET", p)
 		if resp.StatusCode != 404 || body != missing {
 			t.Errorf("bob 開 %s → %d %q；應為 404 且與不存在的文件完全相同 %q", p, resp.StatusCode, body, missing)
@@ -249,7 +251,7 @@ func TestVersionPathParameter(t *testing.T) {
 	decode(t, body, &rec)
 	// 0 在領域裡是「最新版」，不能讓它從網址滲進去；其餘不合規的版本號也一律 404。
 	for _, n := range []string{"0", "-1", "abc", "1.5", "99999999999999999999", "2", "%20"} {
-		for _, suffix := range []string{"", "/raw", "/sheets"} {
+		for _, suffix := range []string{"", "/raw", "/sheets", "/slides", "/slides/preview"} {
 			if resp, _ := f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/"+n+suffix); resp.StatusCode != 404 {
 				t.Errorf("versions/%s%s 應 404，實際 %d", n, suffix, resp.StatusCode)
 			}
@@ -502,23 +504,25 @@ func (l fakeLib) Raw(context.Context, knowledge.Viewer, string, int) (knowledge.
 // expectedStatus 是人工寫下的標準答案，和正式程式的 errorTable 各寫各的，兩邊不一致測試就紅。
 // 錯誤的種類取自 port.go 宣告的每一個 Err*，加上伺服器自己的 errTooLarge 與一個沒人認得的錯誤。
 var expectedStatus = map[string]map[op]int{
-	"ErrNotFound": {opSearch: 404, opOpen: 404, opRaw: 404, opSheets: 404, opAccess: 404, opCapture: 404, opCorrect: 404, opLink: 404},
-	"ErrInvalid":  {opSearch: 400, opOpen: 400, opRaw: 400, opSheets: 400, opAccess: 422, opCapture: 422, opCorrect: 422, opLink: 422},
+	"ErrNotFound": {opSearch: 404, opOpen: 404, opRaw: 404, opSheets: 404, opSlides: 404, opPreview: 404, opAccess: 404, opCapture: 404, opCorrect: 404, opLink: 404},
+	"ErrInvalid":  {opSearch: 400, opOpen: 400, opRaw: 400, opSheets: 400, opSlides: 400, opPreview: 400, opAccess: 422, opCapture: 422, opCorrect: 422, opLink: 422},
 	// 讀取路由上「看不到」就是「不存在」：Forbidden 對外一律 404；讀取不會寫入，回 Conflict 是程式有誤，500。
-	"ErrForbidden": {opSearch: 404, opOpen: 404, opRaw: 404, opSheets: 404, opAccess: 403, opCapture: 403, opCorrect: 403, opLink: 403},
-	"ErrConflict":  {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 503, opCapture: 503, opCorrect: 503, opLink: 503},
-	"ErrTimeout":   {opSearch: 503, opOpen: 503, opRaw: 503, opSheets: 503, opAccess: 503, opCapture: 503, opCorrect: 503, opLink: 503},
-	"errTooLarge":  {opSearch: 413, opOpen: 413, opRaw: 413, opSheets: 413, opAccess: 413, opCapture: 413, opCorrect: 413, opLink: 413},
+	"ErrForbidden": {opSearch: 404, opOpen: 404, opRaw: 404, opSheets: 404, opSlides: 404, opPreview: 404, opAccess: 403, opCapture: 403, opCorrect: 403, opLink: 403},
+	"ErrConflict":  {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 503, opCapture: 503, opCorrect: 503, opLink: 503},
+	"ErrTimeout":   {opSearch: 503, opOpen: 503, opRaw: 503, opSheets: 503, opSlides: 503, opPreview: 503, opAccess: 503, opCapture: 503, opCorrect: 503, opLink: 503},
+	"errTooLarge":  {opSearch: 413, opOpen: 413, opRaw: 413, opSheets: 413, opSlides: 413, opPreview: 413, opAccess: 413, opCapture: 413, opCorrect: 413, opLink: 413},
 	// ErrDenied 只會從來源的 Apply 出現；真的出現在 HTTP 路由就是程式有誤，當作 500。
-	"ErrDenied": {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 500},
-	"unknown":   {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 500},
+	"ErrDenied": {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 500},
+	"unknown":   {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 500},
 	// 連結的問題只會在收錄連結時出現，在別的路由出現就是程式有誤。
-	"gdocs.ErrLink":        {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
-	"gdocs.ErrClosed":      {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
-	"gdocs.ErrTooLarge":    {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
-	"gdocs.ErrFormat":      {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
-	"gdocs.ErrUnreadable":  {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
-	"gdocs.ErrUnavailable": {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 503},
+	"gdocs.ErrLink":        {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
+	"gdocs.ErrClosed":      {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
+	"gdocs.ErrTooLarge":    {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
+	"gdocs.ErrFormat":      {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
+	"gdocs.ErrUnreadable":  {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 422},
+	"gdocs.ErrUnavailable": {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 500, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 503},
+	// 轉檔服務沒空，只會在要簡報畫面時出現。
+	"preview.ErrUnavailable": {opSearch: 500, opOpen: 500, opRaw: 500, opSheets: 500, opSlides: 500, opPreview: 503, opAccess: 500, opCapture: 500, opCorrect: 500, opLink: 500},
 }
 
 var errorsByName = map[string]error{
@@ -527,6 +531,7 @@ var errorsByName = map[string]error{
 	"unknown":       errors.New("connection to db-secret-host:5432 refused"),
 	"gdocs.ErrLink": gdocs.ErrLink, "gdocs.ErrClosed": gdocs.ErrClosed, "gdocs.ErrTooLarge": gdocs.ErrTooLarge,
 	"gdocs.ErrFormat": gdocs.ErrFormat, "gdocs.ErrUnreadable": gdocs.ErrUnreadable, "gdocs.ErrUnavailable": gdocs.ErrUnavailable,
+	"preview.ErrUnavailable": preview.ErrUnavailable,
 }
 
 // 每條知識路由的一個合法請求，讓請求順利走到 Library。
@@ -560,8 +565,8 @@ func TestErrorTableCoversEveryRouteAndErrorType(t *testing.T) {
 			ops[r.Op] = true
 		}
 	}
-	if len(knowledgeRoutes) != 10 {
-		t.Fatalf("契約有 10 條知識路由，實際註冊了 %d 條", len(knowledgeRoutes))
+	if len(knowledgeRoutes) != 12 {
+		t.Fatalf("契約有 12 條知識路由，實際註冊了 %d 條", len(knowledgeRoutes))
 	}
 	// 表本身：每個操作都有表態、操作集合與路由一致、同一個錯誤不重複出現。
 	seen := map[error]bool{}
@@ -582,7 +587,7 @@ func TestErrorTableCoversEveryRouteAndErrorType(t *testing.T) {
 		}
 	}
 	for _, e := range []error{knowledge.ErrNotFound, knowledge.ErrInvalid, knowledge.ErrForbidden, knowledge.ErrConflict, store.ErrTimeout, errTooLarge,
-		gdocs.ErrLink, gdocs.ErrClosed, gdocs.ErrTooLarge, gdocs.ErrFormat, gdocs.ErrUnreadable, gdocs.ErrUnavailable} {
+		gdocs.ErrLink, gdocs.ErrClosed, gdocs.ErrTooLarge, gdocs.ErrFormat, gdocs.ErrUnreadable, gdocs.ErrUnavailable, preview.ErrUnavailable} {
 		if !seen[e] {
 			t.Errorf("對照表漏了 %v", e)
 		}

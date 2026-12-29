@@ -13,6 +13,7 @@ export type Result = S['Result']
 export type Version = S['Version']
 export type Page = S['Page']
 export type Workbook = S['Workbook']
+export type Deck = S['Deck']
 export type Problem = S['Problem']
 export type DiscordLink = S['DiscordLink']
 export type SearchResult = operations['search']['responses'][200]['content']['application/json']
@@ -38,6 +39,10 @@ export interface Api {
   page(id: string, version: number | null, signal?: AbortSignal): Promise<Page>
   /** 試算表的表格。不是試算表、或讀不出表格是 404。 */
   sheets(id: string, n: number, signal?: AbortSignal): Promise<Workbook>
+  /** 簡報每一張的文字。不是簡報、或讀不出來是 404。 */
+  slides(id: string, n: number, signal?: AbortSignal): Promise<Deck>
+  /** 簡報轉成的 PDF，一張一頁；只有 Deck.preview 時有用。第一次要等轉檔。轉不出來是 404，轉檔的服務沒空是 503。 */
+  preview(id: string, n: number, signal?: AbortSignal): Promise<ArrayBuffer>
   rawUrl(id: string, n: number): string
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
   /** 收錄一個 Google 文件的連結。連結本身收不了時，ApiError.code 是契約的 LinkReason。 */

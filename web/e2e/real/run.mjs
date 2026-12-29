@@ -6,11 +6,13 @@
 // 前置：web/dist 已建置（tools/checks/web.mjs 的 build 步驟）。
 import {spawn, spawnSync} from 'node:child_process'
 import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {createServer as createHttp} from 'node:http'
 import {createServer} from 'node:net'
 import {join, resolve} from 'node:path'
 import {randomBytes} from 'node:crypto'
 import {Session} from '../../../deploy/dev/login.mjs'
 import {freshDatabase} from '../../../tools/postgres.mjs'
+import {colorPdf} from '../../src/api/fakeSlides.ts' // Node 24 直接讀得懂型別
 
 const root = resolve(import.meta.dirname, '../../..')
 const work = join(root, '.local/tmp/real-e2e')
@@ -125,9 +127,15 @@ ${authExtra}`,
     await waitUp(base + '/healthz', launch(name, join(work, 'server'), ['-config', config], env))
     return base
   }
+  // 假的轉檔服務：不真的轉，三張投影片就回三頁不同底色的 PDF。真的轉檔要一個 1 GB 的容器，不放進每次的驗收。
+  const converterPort = await freePort()
+  const converter = createHttp((req, res) => {
+    req.resume().on('end', () => res.writeHead(200, {'content-type': 'application/pdf'}).end(Buffer.from(colorPdf(world.slideColors))))
+  })
+  await new Promise((ok) => converter.listen(converterPort, '127.0.0.1', ok))
   const database = freshDatabase('guildhall_browser_check')
   const [base, trackerBase] = await Promise.all([
-    startServer('server', `storage: memory\nseed: ${JSON.stringify(join(root, 'deploy/dev/seed/events.json'))}`),
+    startServer('server', `storage: memory\nseed: ${JSON.stringify(join(root, 'deploy/dev/seed/events.json'))}\nslides: {converter_url: "http://127.0.0.1:${converterPort}"}`),
     startServer('tracker', `storage: postgres\ndatabase: {url: ${JSON.stringify(database)}}`, '  session_key_env: GUILDHALL_SESSION_KEY\n', {
       ...process.env,
       GUILDHALL_SESSION_KEY: randomBytes(32).toString('base64'),

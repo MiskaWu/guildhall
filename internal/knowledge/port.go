@@ -284,6 +284,9 @@ type Match struct {
 	// Sheet and Cell ("甘特圖", "B3") say where in a spreadsheet that first
 	// occurrence is. Both are empty for other files and when there is none.
 	Sheet, Cell string
+	// Page is the slide that occurrence is on, from 1 in show order; 0 for
+	// other files and when there is none.
+	Page int
 }
 
 // Page is what a viewer gets when opening a document.

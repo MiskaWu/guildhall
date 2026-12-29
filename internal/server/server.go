@@ -10,6 +10,7 @@ import (
 	"guildhall/internal/auth"
 	"guildhall/internal/gdocs"
 	"guildhall/internal/knowledge"
+	"guildhall/internal/preview"
 	"guildhall/internal/server/problem"
 	"guildhall/internal/tracker"
 )
@@ -50,6 +51,8 @@ type Server struct {
 	apiFallback http.Handler
 
 	overview tracker.Overview // 團隊總覽；見 UseOverview
+
+	slides *preview.Converter // 把簡報轉成 PDF；設定沒有 slides 這一段時是 nil
 }
 
 func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, logger *slog.Logger) *Server {
@@ -57,6 +60,9 @@ func New(cfg Config, a *auth.Service, lib knowledge.Library, version string, log
 		logger = slog.Default()
 	}
 	s := &Server{cfg: cfg, auth: a, lib: lib, version: version, logger: logger, google: gdocs.NewFetcher(nil), mux: http.NewServeMux(), admins: map[string]bool{}, names: map[string]string{}}
+	if cfg.Slides != nil {
+		s.slides = preview.New(cfg.Slides.ConverterURL)
+	}
 	var local bool
 	s.origin, local, _ = publicOrigin(cfg.PublicURL)
 	s.hsts = strings.HasPrefix(s.origin, "https://") && !local
