@@ -1,4 +1,4 @@
-import {columnName, type Cell, type Sheet, type Style, type Workbook} from '../core/sheet.ts'
+import {columnName, type Cell, type Drawing, type Sheet, type Style, type Workbook} from '../core/sheet.ts'
 
 // 假資料的試算表：一份合成的排程，畫面上會遇到的樣子都有（甘特圖、合併、凍結、很長的字、很多列、空的工作表）。
 
@@ -16,7 +16,7 @@ const head = (t: string) => text(t, {bold: true, fill: '#d9d9d9'})
 
 function sheet(name: string, widths: number[], rows: (Look | string | undefined)[][], more: Partial<Sheet> = {}): Sheet {
   const cells = rows.map((r, i) => ({n: i + 1, cells: r.flatMap((l, c) => (l === undefined || l === '' ? [] : [cellOf(c, typeof l === 'string' ? {t: l} : l)]))}))
-  return {name, frozenRows: 0, frozenCols: 0, widths, rows: cells.filter((r) => r.cells.length), merges: [], cut: false, ...more}
+  return {name, frozenRows: 0, frozenCols: 0, widths, rows: cells.filter((r) => r.cells.length), merges: [], drawings: [], cut: false, ...more}
 }
 
 const weeks = 24
@@ -72,13 +72,33 @@ const content = sheet('內容規劃', [110, 120, 300, 220, 300], [
   ['第三章', '燈塔', '轉動鏡子，把光送到指定的窗戶', '燈塔的門', text('機關尺寸未定', {fill: '#1b417b', color: '#ffffff', strike: true})],
 ])
 
+/** 從第幾列第幾欄的左上角起，寬幾欄、高幾列。 */
+const over = (row: number, col: number, rows: number, cols: number): Pick<Drawing, 'from' | 'to'> => ({
+  from: {row, col, x: 0.05, y: 0.2},
+  to: {row: row + rows - 1, col: col + cols - 1, x: 0.95, y: 0.8},
+})
+const months = ['一月', '二月', '三月', '四月', '五月', '六月']
+const charts = sheet('圖表', Array<number>(14).fill(80), [
+  ['月份', '新玩家', '回流', '完成率'].map(head),
+  ...months.map((m, i) => [m, text(String([120, 180, 90, 240, 210, 300][i]), {align: 'right'}), text(String([40, 60, 80, 70, 95, 110][i]), {align: 'right'}), text(`${[25, 32, 41, 38, 55, 62][i]}%`, {align: 'right'})]),
+], {
+  drawings: [
+    {...over(9, 0, 9, 5), alt: '每個月新玩家與回流的人數', chart: {kind: 'column', title: '每月人數', valueTitle: '人', categories: months, series: [{name: '新玩家', values: [120, 180, 90, 240, 210, 300]}, {name: '回流', values: [40, 60, 80, 70, 95, 110]}]}},
+    {...over(9, 5, 9, 5), chart: {kind: 'line', title: '完成率', percent: true, categories: months, series: [{name: '第一章', values: [0.25, 0.32, 0.41, 0.38, 0.55, 0.62]}, {name: '第二章', values: [null, null, 0.12, 0.2, 0.31, 0.36]}]}},
+    {...over(9, 10, 9, 4), chart: {kind: 'pie', title: '玩家從哪裡來', categories: ['朋友介紹', '影片', '商店推薦', '其他'], series: [{name: '人數', values: [420, 260, 180, 60]}]}},
+    {...over(19, 0, 10, 5), chart: {kind: 'bar', stack: 'sum', title: '各章的工時', valueTitle: '小時', backwards: true, categories: ['第一章', '第二章', '第三章'], series: [{name: '劇情', values: [30, 42, 18], color: '#f6b26b'}, {name: '美術', values: [55, 80, 24], color: '#93c47d'}, {name: '程式', values: [40, 36, 52], color: '#6fa8dc'}]}},
+    {...over(19, 5, 10, 5), chart: {kind: 'area', stack: 'share', title: '時數占比', categories: months, series: [{name: '開會', values: [10, 12, 9, 14, 11, 8]}, {name: '製作', values: [60, 72, 66, 80, 90, 96]}, {name: '測試', values: [5, 8, 20, 26, 30, 44]}]}},
+    {...over(19, 10, 7, 3), alt: '港口的草圖', picture: 1},
+  ],
+})
+
 const log = sheet('每日紀錄', [100, 90, 90, 90], [
   ['日期', '人數', '時數', '備註'].map(head),
   ...Array.from({length: 1500}, (_, i) => [date(i), text(String(1000 + ((i * 37) % 900)), {align: 'right'}), text(`${(i * 7) % 10}.5`, {align: 'right'}), i === 1400 ? '伺服器維護' : ''] as (Look | string)[]),
 ])
 
 export const scheduleBook: Workbook = {
-  sheets: [plan, content, log, sheet('空的', [], [])],
+  sheets: [plan, content, log, charts, sheet('空的', [], [])],
   styles: looks,
   pictures: 1,
   charts: 0,

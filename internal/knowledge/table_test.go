@@ -55,8 +55,8 @@ func TestTable(t *testing.T) {
 		`{"n":1,"cells":[{"c":0,"t":"項目","s":1},{"c":1,"t":"負責","s":2},{"c":2,"t":"負責","s":3}]},` +
 		`{"n":4,"cells":[{"c":0,"t":"2026/12/31","s":4},{"c":2,"s":5},{"c":3,"s":6},{"c":4,"s":7}]},` +
 		`{"n":5,"cells":[{"c":0,"t":"7","s":8},{"c":1,"t":"TRUE","s":9},{"c":2,"t":"右","s":8},{"c":3,"t":"7","s":3},{"c":4,"t":"#REF!"}]}],` +
-		`"merges":[{"row":1,"col":0,"rows":1,"cols":2},{"row":4,"col":2,"rows":2,"cols":3}],"cut":false},` +
-		`{"name":"藏起來的","frozenRows":0,"frozenCols":0,"widths":[],"rows":[],"merges":[],"cut":false}],` +
+		`"merges":[{"row":1,"col":0,"rows":1,"cols":2},{"row":4,"col":2,"rows":2,"cols":3}],"drawings":[],"cut":false},` +
+		`{"name":"藏起來的","frozenRows":0,"frozenCols":0,"widths":[],"rows":[],"merges":[],"drawings":[],"cut":false}],` +
 		`"styles":[{},{"color":"#ffffff","bold":true,"italic":true,"strike":true},{"color":"#990000","align":"center"},{"fill":"#a0c0e0"},` +
 		`{"fill":"#b6d7a8","align":"right"},{"fill":"#b6d7a8"},{"fill":"#102030"},{"fill":"#ffff00"},{"align":"right"},{"align":"center"}],` +
 		`"pictures":2,"charts":1,"filters":2,"rules":2,"links":0}`
@@ -128,7 +128,6 @@ func TestTableRefusesWhatItCannotLayOut(t *testing.T) {
 		"沒有這個字": {"xl/worksheets/sheet1.xml", `<worksheet><c r="A1" t="s"><v>5</v></c></worksheet>`},
 		"樣式壞了":  {"xl/styles.xml", `<styleSheet>`},
 		"佈景壞了":  {"xl/theme/theme1.xml", `<theme>`},
-		"圖壞了":   {"xl/drawings/drawing1.xml", `<wsDr>`},
 		"網址表壞了": {"xl/worksheets/sheet1.xml", `<worksheet><c><v>1</v></c><hyperlink ref="A1" id="a"/></worksheet>`, "xl/worksheets/_rels/sheet1.xml.rels", `<Relationships>`},
 	} {
 		if w, err := Table("a.xlsx", office(t, parts...)); err == nil {

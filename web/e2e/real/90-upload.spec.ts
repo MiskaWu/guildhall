@@ -110,13 +110,28 @@ test('上傳試算表：打開就是有底色的表格；搜尋結果停在那�
   await expect(row).toContainText('B40')
   await expect(row).toContainText('狀態完成')
   await expect(row.getByRole('link')).toHaveAttribute('href', linked)
-  await expect(page.getByText('未顯示 1 個在這裡打不開的連結，下載原檔可以看到。')).toBeVisible()
+  await expect(page.getByText('未顯示 1 張圖片、1 個在這裡打不開的連結，下載原檔可以看到。')).toBeVisible()
   await expect(page.getByRole('gridcell', {name: '完成'})).toHaveCSS('background-color', 'rgb(147, 196, 125)')
 
   const table = `/api/docs/${doc}/versions/1/sheets`
   expect((await page.request.get(table)).status()).toBe(200)
   const bob = await browser.newContext({storageState: stateFor('bob')})
   expect((await bob.request.get(table)).status()).toBe(404)
+
+  // 圖片從本站的路由來，過得了頁面的安全政策；圖表的數字就是檔案裡存的。
+  await page.goto(`/docs/${doc}?v=1&sheet=${encodeURIComponent('排程')}&cell=F5`)
+  const shown = row.getByRole('img', {name: '合成的草圖'})
+  await expect.poll(() => shown.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(1)
+  const picture = `/api/docs/${doc}/versions/1/pictures/1`
+  await expect(shown).toHaveAttribute('src', picture)
+  const res = await page.request.get(picture)
+  expect([res.status(), res.headers()['content-type'], res.headers()['content-security-policy'], res.headers()['cache-control']]).toEqual([200, 'image/png', 'sandbox', 'private, no-store'])
+  expect((await bob.request.get(picture)).status()).toBe(404)
+  expect((await page.request.get(`/api/docs/${doc}/versions/1/pictures/2`)).status()).toBe(404) // SVG
+  await page.goto(`/docs/${doc}?v=1&sheet=${encodeURIComponent('排程')}&cell=F18`)
+  await expect(row.getByRole('heading')).toContainText('合成的銷量')
+  await row.getByText('看數字').click()
+  await expect(row.getByRole('row')).toHaveText([/合成的銷量/, '一月12', '二月30'])
   await bob.close()
 })
 

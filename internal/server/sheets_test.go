@@ -73,3 +73,54 @@ func TestSheets(t *testing.T) {
 	f.send(t, dave, "PUT", "/api/docs/"+doc+"/access", "application/json", strings.NewReader(`{"allowed":false}`))
 	hidden("alice", alice, doc)
 }
+
+// 圖片來自留下的原檔：誰看得到、什麼時候看不到，和下載原檔完全一樣；標頭也一樣嚴，只是不當附件。
+func TestPictures(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, dave := f.loggedIn(t, aliceClaims), f.loggedIn(t, bobClaims), f.loggedIn(t, daveClaims)
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`
+	book := string(gdocstest.Zip(t, time.Now(), "xl/worksheets/sheet1.xml", `<worksheet><row><c t="inlineStr"><is><t>圖</t></is></c></row></worksheet>`,
+		"xl/media/a.png", svg, "xl/media/b.png", dotGIF, "xl/media/c.html", "<script>alert(1)</script>"))
+	capture := func(name, content string) string {
+		t.Helper()
+		resp, body := f.upload(t, alice, validFields("planning"), name, content)
+		var rec struct{ Doc string }
+		decode(t, body, &rec)
+		if resp.StatusCode != 201 {
+			t.Fatalf("收錄 %s：%d %s", name, resp.StatusCode, body)
+		}
+		return rec.Doc
+	}
+	doc, same := capture("圖.xlsx", book), capture("圖.txt", "不是試算表")
+	picture := func(doc, i string) string { return "/api/docs/" + doc + "/versions/1/pictures/" + i }
+
+	resp, body := f.get(t, alice, "GET", picture(doc, "2"))
+	if resp.StatusCode != 200 || body != dotGIF {
+		t.Fatalf("看圖片 %d %q", resp.StatusCode, body)
+	}
+	for k, want := range map[string]string{
+		"Content-Type": "image/gif", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+		"Content-Security-Policy": "sandbox", "Content-Disposition": "", "Cross-Origin-Resource-Policy": "same-origin",
+	} {
+		if got := resp.Header.Get(k); got != want {
+			t.Errorf("%s = %q，要 %q", k, got, want)
+		}
+	}
+
+	_, missing := f.get(t, alice, "GET", "/api/docs/doc-nonexistent")
+	hidden := func(who string, c *http.Client, path string) {
+		t.Helper()
+		if resp, body := f.get(t, c, "GET", path); resp.StatusCode != 404 || body != missing || resp.Header.Get("Content-Type") != "application/problem+json" {
+			t.Errorf("%s 看 %s → %d %q", who, path, resp.StatusCode, body)
+		}
+	}
+	hidden("bob", bob, picture(doc, "2"))
+	hidden("alice", alice, picture("doc-nonexistent", "2"))
+	hidden("alice", alice, picture(same, "2"))
+	for _, i := range []string{"1", "3", "4", "0", "-1", "02", "+2", "2.0", "%202", "２", "99999999999999999999"} { // SVG、網頁、沒有的、不合寫法的
+		hidden("alice", alice, picture(doc, i))
+	}
+	f.send(t, dave, "PUT", "/api/docs/"+doc+"/access", "application/json", strings.NewReader(`{"allowed":false}`))
+	hidden("alice", alice, picture(doc, "2"))
+	hidden("dave", dave, picture(doc, "2"))
+}

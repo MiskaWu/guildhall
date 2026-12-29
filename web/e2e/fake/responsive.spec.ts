@@ -128,6 +128,8 @@ const pages: [string, string, RegExp][] = [
   ['試算表', '/docs/schedule', /第一章劇本/],
   ['試算表（停在某一格）', '/docs/schedule?v=2&sheet=甘特圖&cell=B12', /複製這一格的連結/],
   ['試算表（有連結的格子）', '/docs/schedule?v=2&sheet=甘特圖&cell=B6', /打開連結/],
+  ['試算表（圖表放大）', '/docs/schedule?v=2&sheet=圖表&cell=B12', /看數字/],
+  ['試算表（圖片放大）', '/docs/schedule?v=2&sheet=圖表&cell=L21', /打開原圖/],
   ['試算表（舊版）', '/docs/schedule?v=1', /這不是最新版/],
   ['簡報', '/docs/plan', /1 \/ 8/],
   ['簡報（沒有畫面）', '/docs/plan?v=1', /轉不出畫面/],

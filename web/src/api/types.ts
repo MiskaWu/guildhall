@@ -44,6 +44,8 @@ export interface Api {
   /** 簡報轉成的 PDF，一張一頁；只有 Deck.preview 時有用。第一次要等轉檔。轉不出來是 404，轉檔的服務沒空是 503。 */
   preview(id: string, n: number, signal?: AbortSignal): Promise<ArrayBuffer>
   rawUrl(id: string, n: number): string
+  /** 試算表裡的一張圖片；i 是契約 Drawing 的 picture。 */
+  pictureUrl(id: string, n: number, i: number): string
   capture(input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>
   /** 收錄一個 Google 文件的連結。連結本身收不了時，ApiError.code 是契約的 LinkReason。 */
   captureLink(input: LinkInput, signal?: AbortSignal): Promise<LinkCaptured>

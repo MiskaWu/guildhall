@@ -26,6 +26,7 @@ type book struct {
 	archive
 	cells  cells
 	sheets []sheetRef
+	theme  []string // colours, once looks has read them
 }
 
 // sheetRef is one sheet: its part of the file and the name on its tab.
@@ -71,7 +72,13 @@ func (a *archive) targets(part string) (map[string]string, error) {
 	return out, err
 }
 
-// partAt is the part that a target written in a part of dir names.
+// tabName is what a sheet goes by here: one line, and not a long one.
+func tabName(name string) string {
+	r := []rune(strings.Join(strings.Fields(name), " "))
+	return string(r[:min(len(r), 100)])
+}
+
+// partAt is the part that target names, seen from dir.
 func partAt(dir, target string) string {
 	if strings.HasPrefix(target, "/") {
 		return target[1:]
@@ -103,9 +110,8 @@ func openBook(z *zip.Reader) (*book, error) {
 
 	for _, s := range index.Sheets {
 		part := partAt("xl", targets[s.ID])
-		name := []rune(strings.Join(strings.Fields(s.Name), " "))
-		if sheetPart.MatchString(part) && len(name) > 0 {
-			b.sheets = append(b.sheets, sheetRef{part, string(name[:min(len(name), 100)])})
+		if name := tabName(s.Name); sheetPart.MatchString(part) && name != "" {
+			b.sheets = append(b.sheets, sheetRef{part, name})
 		}
 	}
 	// A sheet the workbook does not name is still read, under its file name.
@@ -180,7 +186,7 @@ type rawCell struct {
 	row, col          int // the first row is 1, the first column 0
 	ref               string
 	kind, style, text string
-	formula           string
+	value, formula    string // as stored
 }
 
 // each reads a sheet. Every cell goes to cell, and what stands around the
@@ -230,7 +236,8 @@ func (c *cells) each(data []byte, cell func(rawCell) error, other func(xml.Start
 		}
 		row, col = r.row, r.col
 		if in.Value != nil {
-			r.text, err = c.text(r.kind, r.style, *in.Value)
+			r.value = *in.Value
+			r.text, err = c.text(r.kind, r.style, r.value)
 		} else {
 			r.text = strings.Join(append(in.Inline, in.Runs...), "")
 		}

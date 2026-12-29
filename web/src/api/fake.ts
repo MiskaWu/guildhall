@@ -48,6 +48,9 @@ const refetchedPage = (version: number | null): Page => ({
   sharings: [scheduleSharing3, scheduleSharing2, scheduleSharing1],
   checked: '2026-12-28T03:00:00Z',
 })
+/** 試算表裡的那張圖片：夜裡的港口與燈塔。 */
+const harbor =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150"><path fill="#243b6b" d="M0 0h240v150H0z"/><circle cx="52" cy="34" r="14" fill="#f6e7b0"/><path fill="#ffe599" opacity=".5" d="M184 50 40 78v22z"/><path fill="#fff" d="M178 56h16l6 60h-28z"/><path fill="#c0504d" d="M176 44h20v12h-20zM175 76h22l1 14h-24z"/><path fill="#16264a" d="M0 112h240v38H0z"/><path fill="#8a5a3c" d="M52 104h56l-9 16H62z"/><path fill="#e8e2d4" d="M80 66v36H60z"/></svg>'
 const books: Record<string, Workbook> = {'schedule@1': scheduleV1Book, 'schedule@2': scheduleBook, 'schedule@3': scheduleBook}
 
 // 簡報：第 2 版有畫面，第 1 版轉不出畫面。
@@ -159,6 +162,7 @@ export function createFakeApi(delayMs = 120): FakeApi {
       if (!book) throw problemError(404)
       return book
     },
+    pictureUrl: () => `data:image/svg+xml,${encodeURIComponent(harbor)}`,
     async slides(id, n, signal) {
       await wait(delayMs, signal)
       const deck = access.get(id) === false ? undefined : decks[`${id}@${n}`]

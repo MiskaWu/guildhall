@@ -11,6 +11,7 @@ export type Sheet = S['Sheet']
 export type Style = Workbook['styles'][number]
 export type Cell = Sheet['rows'][number]['cells'][number]
 export type Merge = Sheet['merges'][number]
+export type Drawing = Sheet['drawings'][number]
 export type At = {row: number; col: number}
 
 export const isSpreadsheet = (name: string): boolean => /\.xlsx$/i.test(name)
@@ -55,10 +56,11 @@ export function gridOf(sheet: Sheet): Grid {
   const byRow = new Map(sheet.rows.map((r) => [r.n, r.cells]))
   const rows: number[] = []
   let above = 0
-  for (const {n} of sheet.rows) {
-    if (n - above <= longGap) for (let i = above + 1; i < n; i++) rows.push(i)
-    rows.push(n)
-    above = n
+  // 圖片與圖表蓋到的列也算有東西。
+  const used = [...sheet.rows.map((r) => [r.n, r.n] as const), ...sheet.drawings.map((d) => [d.from.row, d.to.row] as const)].sort((a, b) => a[0] - b[0])
+  for (const [from, to] of used) {
+    for (let i = from - above <= longGap ? above + 1 : from; i <= to; i++) rows.push(i)
+    above = Math.max(above, to)
   }
   const mergesByRow = new Map<number, Merge[]>()
   for (const m of sheet.merges)
@@ -85,6 +87,16 @@ export function gridOf(sheet: Sheet): Grid {
     upTo: (row) => countUpTo(rows, row),
   }
 }
+
+/** 這張表最後一列的列號；圖片與圖表蓋到的也算。整張都是空的是 0。 */
+export const lastRowOf = (sheet: Sheet): number => sheet.drawings.reduce((last, d) => Math.max(last, d.to.row), sheet.rows.at(-1)?.n ?? 0)
+
+/** 蓋住這一格的圖片與圖表，最上面的在前。 */
+export const drawingsAt = (sheet: Sheet, {row, col}: At): Drawing[] =>
+  sheet.drawings.filter((d) => d.from.row <= row && row <= d.to.row && d.from.col <= col && col <= d.to.col).reverse()
+
+/** 圖片或圖表叫什麼：圖表的標題，或檔案裡替它寫的說明；都沒有就說它是什麼。 */
+export const drawingName = (d: Drawing): string => d.chart?.title || d.alt || (d.chart ? '圖表' : '圖片')
 
 /** 遞增的清單裡，不超過 value 的有幾個。 */
 export function countUpTo(list: readonly number[], value: number): number {

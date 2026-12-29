@@ -31,7 +31,22 @@ import (
 func init() {
 	// 契約的錯誤回應是 application/problem+json，要註冊它才會被當作 JSON 解析。
 	openapi3filter.RegisterBodyDecoder("application/problem+json", openapi3filter.JSONBodyDecoder)
+	for _, kind := range []string{"png", "jpeg", "gif", "webp"} {
+		openapi3filter.RegisterBodyDecoder("image/"+kind, openapi3filter.FileBodyDecoder)
+	}
 }
+
+// 契約裡圖與圖表的每個欄位都要在一次真的回應裡出現過：一張 1×1 的 GIF、一個什麼都有的長條圖。
+const (
+	dotGIF          = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+	contractDrawing = `<wsDr xmlns:r="r"><twoCellAnchor><from><col>0</col><colOff>9525</colOff><row>0</row><rowOff>0</rowOff></from><to><col>3</col><colOff>9525</colOff><row>4</row><rowOff>9525</rowOff></to>` +
+		`<pic><nvPicPr><cNvPr descr="草圖"/></nvPicPr><blipFill><blip r:embed="p"/></blipFill></pic></twoCellAnchor>` +
+		`<oneCellAnchor><from><col>1</col><colOff>0</colOff><row>5</row><rowOff>0</rowOff></from><ext cx="952500" cy="952500"/><graphicFrame><graphic><graphicData><chart r:id="c"/></graphicData></graphic></graphicFrame></oneCellAnchor></wsDr>`
+	contractChart = `<chartSpace><chart><title><tx><rich><p><r><t>進度</t></r></p></rich></tx></title><plotArea><barChart><barDir val="bar"/><grouping val="stacked"/>` +
+		`<ser><tx><v>墊底</v></tx><spPr><noFill/></spPr><val><numLit><formatCode>0%</formatCode><ptCount val="2"/><pt idx="0"><v>1</v></pt></numLit></val></ser>` +
+		`<ser><tx><v>完成</v></tx><spPr><solidFill><srgbClr val="FF8800"/></solidFill></spPr><dPt><idx val="1"/><spPr><solidFill><srgbClr val="0088FF"/></solidFill></spPr></dPt><val><numLit><formatCode>0%</formatCode><ptCount val="2"/><pt idx="0"><v>1</v></pt></numLit></val></ser></barChart>` +
+		`<catAx><title><tx><rich><p><r><t>項目</t></r></p></rich></tx></title></catAx><valAx><scaling><max val="2"/><min val="0"/></scaling><title><tx><rich><p><r><t>比例</t></r></p></rich></tx></title></valAx></plotArea></chart></chartSpace>`
+)
 
 type contract struct {
 	doc    *openapi3.T
@@ -251,14 +266,18 @@ func TestContractConformance(t *testing.T) {
 	f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1")
 	f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/2/raw")
 
-	table := gdocstest.Zip(t, time.Now(), "xl/worksheets/sheet1.xml", `<worksheet><sheetViews><sheetView><pane ySplit="1" state="frozen"/></sheetView></sheetViews><row><c t="inlineStr" s="1"><is><t>排程</t></is></c><c s="1"/></row><mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>`,
+	table := gdocstest.Zip(t, time.Now(), "xl/worksheets/sheet1.xml", `<worksheet><sheetViews><sheetView><pane ySplit="1" state="frozen"/></sheetView></sheetViews><row><c t="inlineStr" s="1"><is><t>排程</t></is></c><c s="1"/></row><mergeCells><mergeCell ref="A1:B1"/></mergeCells><drawing r:id="d" xmlns:r="r"/></worksheet>`,
+		"xl/worksheets/_rels/sheet1.xml.rels", `<Relationships><Relationship Id="d" Target="../drawings/drawing1.xml"/></Relationships>`,
+		"xl/drawings/drawing1.xml", contractDrawing, "xl/media/image1.gif", dotGIF, "xl/charts/chart1.xml", contractChart,
+		"xl/drawings/_rels/drawing1.xml.rels", `<Relationships><Relationship Id="p" Target="../media/image1.gif"/><Relationship Id="c" Target="../charts/chart1.xml"/></Relationships>`,
 		"xl/styles.xml", `<styleSheet><fonts><font><b/><color rgb="FF990000"/></font></fonts><fills><fill><patternFill patternType="solid"><fgColor rgb="FFB6D7A8"/></patternFill></fill></fills><cellXfs><xf/><xf fontId="0" fillId="0"><alignment horizontal="center"/></xf></cellXfs></styleSheet>`)
 	_, body = f.upload(t, alice, validFields("planning"), "排程.xlsx", string(table))
 	var sheet struct{ Doc string }
 	decode(t, body, &sheet)
-	if resp, body := f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/sheets"); resp.StatusCode != 200 || !strings.Contains(body, `"fill":"#b6d7a8"`) {
+	if resp, body := f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/sheets"); resp.StatusCode != 200 || !strings.Contains(body, `"fill":"#b6d7a8"`) || !strings.Contains(body, `"picture":1`) || !strings.Contains(body, `"values":[1,null]`) {
 		t.Fatalf("看表格 %d %s", resp.StatusCode, body)
 	}
+	f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/pictures/1")
 	f.get(t, alice, "GET", "/api/search?q=%E6%8E%92%E7%A8%8B") // 命中在儲存格裡
 
 	deck := f.deck(t, alice)
@@ -274,6 +293,7 @@ func TestContractConformance(t *testing.T) {
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/slides")                                                   // 404 不是簡報
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/slides/preview")                                           // 404
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/sheets")                                                   // 404 不是試算表
+		f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/pictures/2")                                             // 404 沒有這張圖
 		f.get(t, alice, "GET", "/api/search?from=2026-13-40")                                                               // 400
 		f.get(t, bob, "GET", "/api/docs/"+rec.Doc)                                                                          // 404 看不到
 		f.get(t, bob, "GET", "/api/docs/"+rec.Doc+"/versions/1")                                                            // 404
@@ -303,6 +323,7 @@ func TestContractConformance(t *testing.T) {
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1")
 		f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/1/raw")
 		f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/sheets")
+		f.get(t, alice, "GET", "/api/docs/"+sheet.Doc+"/versions/1/pictures/1")
 		f.get(t, alice, "GET", deck+"/slides")
 		f.get(t, alice, "GET", deck+"/slides/preview")
 		f.lib.failWith(nil)

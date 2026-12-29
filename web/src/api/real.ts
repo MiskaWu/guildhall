@@ -50,6 +50,7 @@ export function makeRealApi(fetchImpl?: typeof fetch): Api {
     slides: (id, n, signal) => call(() => http.GET('/api/docs/{id}/versions/{n}/slides', {params: {path: {id, n}}, signal})),
     preview: (id, n, signal) => call(() => http.GET('/api/docs/{id}/versions/{n}/slides/preview', {params: {path: {id, n}}, parseAs: 'arrayBuffer', signal})),
     rawUrl: (id, n) => `/api/docs/${enc(id)}/versions/${n}/raw`,
+    pictureUrl: (id, n, i) => `/api/docs/${enc(id)}/versions/${n}/pictures/${i}`,
     capture: ({file, ...meta}, signal) =>
       call(() =>
         http.POST('/api/captures', {

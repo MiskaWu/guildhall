@@ -154,7 +154,7 @@ func TestKnowledgeStory(t *testing.T) {
 		t.Fatalf("bob 不該搜得到: %+v", r)
 	}
 	_, missing := f.get(t, bob, "GET", "/api/docs/doc-nonexistent")
-	for _, p := range []string{"/api/docs/" + rec.Doc, "/api/docs/" + rec.Doc + "/versions/1", "/api/docs/" + rec.Doc + "/versions/1/raw", "/api/docs/" + rec.Doc + "/versions/1/sheets", "/api/docs/" + rec.Doc + "/versions/1/slides", "/api/docs/" + rec.Doc + "/versions/1/slides/preview"} {
+	for _, p := range []string{"/api/docs/" + rec.Doc, "/api/docs/" + rec.Doc + "/versions/1", "/api/docs/" + rec.Doc + "/versions/1/raw", "/api/docs/" + rec.Doc + "/versions/1/sheets", "/api/docs/" + rec.Doc + "/versions/1/pictures/1", "/api/docs/" + rec.Doc + "/versions/1/slides", "/api/docs/" + rec.Doc + "/versions/1/slides/preview"} {
 		resp, body := f.get(t, bob, "GET", p)
 		if resp.StatusCode != 404 || body != missing {
 			t.Errorf("bob 開 %s → %d %q；應為 404 且與不存在的文件完全相同 %q", p, resp.StatusCode, body, missing)
@@ -251,7 +251,7 @@ func TestVersionPathParameter(t *testing.T) {
 	decode(t, body, &rec)
 	// 0 在領域裡是「最新版」，不能讓它從網址滲進去；其餘不合規的版本號也一律 404。
 	for _, n := range []string{"0", "-1", "abc", "1.5", "99999999999999999999", "2", "%20"} {
-		for _, suffix := range []string{"", "/raw", "/sheets", "/slides", "/slides/preview"} {
+		for _, suffix := range []string{"", "/raw", "/sheets", "/pictures/1", "/slides", "/slides/preview"} {
 			if resp, _ := f.get(t, alice, "GET", "/api/docs/"+rec.Doc+"/versions/"+n+suffix); resp.StatusCode != 404 {
 				t.Errorf("versions/%s%s 應 404，實際 %d", n, suffix, resp.StatusCode)
 			}
@@ -565,8 +565,8 @@ func TestErrorTableCoversEveryRouteAndErrorType(t *testing.T) {
 			ops[r.Op] = true
 		}
 	}
-	if len(knowledgeRoutes) != 12 {
-		t.Fatalf("契約有 12 條知識路由，實際註冊了 %d 條", len(knowledgeRoutes))
+	if len(knowledgeRoutes) != 13 {
+		t.Fatalf("契約有 13 條知識路由，實際註冊了 %d 條", len(knowledgeRoutes))
 	}
 	// 表本身：每個操作都有表態、操作集合與路由一致、同一個錯誤不重複出現。
 	seen := map[error]bool{}

@@ -391,7 +391,7 @@ describe('試算表', () => {
   it('打開就是表格：工作表分頁、格子的底色、少了什麼；不列整份文字', async () => {
     renderAt('/docs/schedule')
     expect((await grid()).getAttribute('aria-label')).toBe('工作表 甘特圖')
-    expect(within(screen.getByRole('group', {name: '工作表'})).getAllByRole('button').map((b) => b.textContent)).toEqual(['甘特圖', '內容規劃', '每日紀錄', '空的'])
+    expect(within(screen.getByRole('group', {name: '工作表'})).getAllByRole('button').map((b) => b.textContent)).toEqual(['甘特圖', '內容規劃', '每日紀錄', '圖表', '空的'])
     expect(cell(3, 1).textContent).toBe('第一章劇本')
     expect(cell(3, 3).style.getPropertyValue('--fill')).toBe('#b6d7a8')
     expect(screen.getByText('未顯示 1 張圖片、1 張表的篩選、1 個在這裡打不開的連結，下載原檔可以看到。')).toBeTruthy()
@@ -447,6 +447,43 @@ describe('試算表', () => {
     expect(lined(4, 4)).toBe('line-through') // 刪除線照舊，不會多出底線
   })
 
+  it('圖片與圖表浮在格子上：點那裡選到底下的格子，旁邊放大，圖表附每個數字', async () => {
+    renderAt('/docs/schedule?v=2&sheet=圖表&cell=B12')
+    const area = await grid()
+    expect(area.querySelectorAll('[class*=drawing] svg[role=img]').length).toBeGreaterThanOrEqual(3)
+    expect([...area.querySelectorAll('[class*=floats]')].every((e) => e.getAttribute('aria-hidden') === 'true')).toBe(true)
+    expect(screen.getByText(/^這張工作表上有：圖表「每月人數」在 A9 到 E17、.*圖片「港口的草圖」在 K19 到 M25。/)).toBeTruthy()
+    expect(within(row()).getByRole('heading').textContent).toBe('每月人數B12')
+    expect(within(row()).getByRole('img', {name: '長條圖'})).toBeTruthy()
+    expect(within(row()).getAllByRole('row').slice(0, 2).map((r) => r.textContent)).toEqual(['新玩家回流', '一月12040'])
+    expect(area.querySelector('[class*=floats] [class*=selected]')).toBeTruthy() // 選取框在圖的上面
+    cleanup()
+    renderAt('/docs/schedule?v=2&sheet=圖表&cell=L21')
+    await grid()
+    expect(within(row()).getByRole('heading').textContent).toBe('港口的草圖L21')
+    const picture = within(row()).getByRole<HTMLImageElement>('img', {name: '港口的草圖'})
+    expect(within(row()).getByRole('link', {name: '打開原圖'}).getAttribute('href')).toBe(picture.src)
+    fireEvent.error(picture)
+    expect(within(row()).getByText('這張圖片打不開')).toBeTruthy()
+  })
+
+  it('停在被圖蓋住又有字的格子：圖讓開，字看得到', async () => {
+    const api = createFakeApi(0)
+    const book = structuredClone(await api.sheets('schedule', 2))
+    book.sheets[1]!.drawings = [{from: {row: 2, col: 0, x: 0, y: 0}, to: {row: 3, col: 1, x: 1, y: 1}, picture: 4}]
+    api.sheets = () => Promise.resolve(book)
+    const asked: number[] = []
+    api.pictureUrl = (_, n, i) => (asked.push(n, i), 'data:,')
+    renderAt('/docs/schedule?v=2&sheet=內容規劃&cell=A2', api)
+    const faded = (area: HTMLElement) => area.querySelectorAll('[class*=faded]').length
+    expect(faded(await grid())).toBeGreaterThan(0)
+    expect(within(row()).getByRole('heading').textContent).toBe('第一章A2')
+    expect(new Set(asked)).toEqual(new Set([2, 4])) // 這一版的第 4 張
+    fireEvent.click(cell(2, 2))
+    expect(faded(await grid())).toBe(0)
+    expect(within(row()).queryByRole('img')).toBeNull()
+  })
+
   it('從搜尋結果點進來，停在找到的那一格', async () => {
     renderAt('/search?q=配音')
     const link = await screen.findByRole('link', {name: '春季改版排程'})
@@ -468,7 +505,7 @@ describe('試算表', () => {
     await grid()
     fireEvent.change(findBox(), {target: {value: '燈塔'}})
     const tabs = () => within(screen.getByRole('group', {name: '工作表'})).getAllByRole('button').map((b) => (b.getAttribute('aria-pressed') === 'true' ? '*' : '') + b.textContent)
-    expect(tabs()).toEqual(['*甘特圖2', '內容規劃2', '每日紀錄', '空的'])
+    expect(tabs()).toEqual(['*甘特圖2', '內容規劃2', '每日紀錄', '圖表', '空的'])
     expect(result()).toBe('1/4')
     fireEvent.click(screen.getByRole('button', {name: '下一個'}))
     fireEvent.keyDown(findBox(), {key: 'Enter'})

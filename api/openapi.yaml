@@ -220,6 +220,38 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "503": { $ref: "#/components/responses/Busy" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/docs/{id}/versions/{n}/pictures/{i}:
+    get:
+      operationId: openPicture
+      tags: [knowledge]
+      summary: One picture of a spreadsheet
+      description: |
+        Whoever can download the version's original file sees its pictures, and
+        nobody else. The kind is told by the picture's first bytes, never by its
+        name: only PNG, JPEG, GIF and WebP are served; for anything else (SVG,
+        EMF) and for pictures that are too large the answer is 404, as it is
+        when the version is not a spreadsheet. Pictures that a spreadsheet
+        links to elsewhere are never fetched. Same headers as downloadRaw,
+        without the attachment.
+      parameters:
+        - $ref: "#/components/parameters/DocID"
+        - $ref: "#/components/parameters/VersionN"
+        - name: i
+          in: path
+          required: true
+          description: A Drawing's picture. Anything else answers 404.
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The picture's bytes
+          content:
+            image/png: { schema: { type: string, contentMediaType: image/png } }
+            image/jpeg: { schema: { type: string, contentMediaType: image/jpeg } }
+            image/gif: { schema: { type: string, contentMediaType: image/gif } }
+            image/webp: { schema: { type: string, contentMediaType: image/webp } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503": { $ref: "#/components/responses/Busy" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/docs/{id}/versions/{n}/slides:
     get:
       operationId: openSlides
@@ -784,20 +816,20 @@ components:
               italic: { type: boolean }
               strike: { type: boolean }
               align: { type: string, enum: [center, right] }
-        pictures: { type: integer, minimum: 0 }
-        charts: { type: integer, minimum: 0 }
+        pictures: { type: integer, minimum: 0, description: "Pictures that are not here: of a kind browsers do not show, linked from elsewhere, hidden, grouped, or unreadable" }
+        charts: { type: integer, minimum: 0, description: "Charts that are not here: of a kind that would come out wrong, or unreadable" }
         filters: { type: integer, minimum: 0, description: Sheets with a filter; all their rows are here }
         rules: { type: integer, minimum: 0, description: "Conditional formatting rules, whose colours are not here" }
         links: { type: integer, minimum: 0, description: "Links that are not here because they lead to no web address (to another cell, a mail address, a file), or stand on no text" }
     Color: { type: string, pattern: "^#[0-9a-f]{6}$" }
     Sheet:
       type: object
-      required: [name, frozenRows, frozenCols, widths, rows, merges, cut]
+      required: [name, frozenRows, frozenCols, widths, rows, merges, drawings, cut]
       properties:
         name: { type: string }
         frozenRows: { type: integer, minimum: 0, description: Rows from the top that stay in sight }
         frozenCols: { type: integer, minimum: 0 }
-        widths: { type: array, items: { type: integer, minimum: 1 }, description: "In pixels, one for each column from A to the last used" }
+        widths: { type: array, items: { type: integer, minimum: 1 }, description: "In pixels, one for each column from A to the last used or drawn on" }
         rows:
           type: array
           description: Ascending; rows that show nothing are left out
@@ -827,4 +859,58 @@ components:
               col: { type: integer, minimum: 0 }
               rows: { type: integer, minimum: 1 }
               cols: { type: integer, minimum: 1 }
+        drawings: { type: array, items: { $ref: "#/components/schemas/Drawing" }, description: "What floats over the cells, the lowest first" }
         cut: { type: boolean, description: "Too large to send whole; some rows or columns at the end are missing" }
+    Drawing:
+      type: object
+      description: A picture or a chart; it has exactly one of the two.
+      required: [from, to]
+      properties:
+        from: { $ref: "#/components/schemas/Spot" }
+        to: { $ref: "#/components/schemas/Spot" }
+        alt: { type: string, description: What the file says is to be seen }
+        picture: { type: integer, minimum: 1, description: The i of openPicture }
+        chart: { $ref: "#/components/schemas/Chart" }
+    Spot:
+      type: object
+      description: |
+        A place within a cell. x and y are 0 at its left and top edge and 1 at
+        its right and bottom edge, because a page need not make cells as large
+        as the file does. to lies in the last row and column that is covered.
+      required: [row, col, x, y]
+      properties:
+        row: { type: integer, minimum: 1 }
+        col: { type: integer, minimum: 0, description: "A is 0" }
+        x: { type: number, minimum: 0, maximum: 1 }
+        y: { type: number, minimum: 0, maximum: 1 }
+    Chart:
+      type: object
+      description: The numbers are those the file has stored; nothing is worked out again.
+      required: [kind, categories, series]
+      properties:
+        kind: { type: string, enum: [column, bar, line, area, pie], description: A column stands up; a bar lies down }
+        stack: { type: string, enum: [sum, share], description: "Series stand on each other: as they are, or as parts of a whole. Absent when side by side" }
+        title: { type: string }
+        categoryTitle: { type: string }
+        valueTitle: { type: string }
+        backwards: { type: boolean, description: "The first category and the first series stand at the right, or at the bottom of a bar chart" }
+        percent: { type: boolean, description: 0.25 is to read 25% }
+        min: { type: number, description: Where the scale begins; absent when the page is to choose }
+        max: { type: number }
+        categories: { type: array, minItems: 1, items: { type: string } }
+        series:
+          type: array
+          minItems: 1
+          description: A pie has one
+          items:
+            type: object
+            required: [name, values]
+            properties:
+              name: { type: string, description: Empty when the file has none }
+              values: { type: array, items: { type: [number, "null"] }, description: One for each category; null where there is none }
+              color: { $ref: "#/components/schemas/Color" }
+              colors:
+                type: array
+                description: "Of the single values. Empty: the colour of the series; in a pie none is empty"
+                items: { type: string, pattern: "^(#[0-9a-f]{6})?$" }
+              hidden: { type: boolean, description: "Takes its place but is not to be seen, as what lifts the bars of a Gantt chart" }

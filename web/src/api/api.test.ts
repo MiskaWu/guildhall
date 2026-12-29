@@ -33,6 +33,7 @@ describe('real api against the contract paths', () => {
     await real.page('a:b', 2)
     expect([0, 1].map((i) => urlOf(fetchMock, i).pathname)).toEqual(['/api/docs/a%3Ab', '/api/docs/a%3Ab/versions/2'])
     expect(real.rawUrl('a:b', 2)).toBe('/api/docs/a%3Ab/versions/2/raw')
+    expect(real.pictureUrl('a:b', 2, 3)).toBe('/api/docs/a%3Ab/versions/2/pictures/3')
   })
 
   it('turns problem details into a Chinese ApiError and keeps the 404 body private', async () => {

@@ -210,6 +210,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/docs/{id}/versions/{n}/pictures/{i}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One picture of a spreadsheet
+         * @description Whoever can download the version's original file sees its pictures, and
+         *     nobody else. The kind is told by the picture's first bytes, never by its
+         *     name: only PNG, JPEG, GIF and WebP are served; for anything else (SVG,
+         *     EMF) and for pictures that are too large the answer is 404, as it is
+         *     when the version is not a spreadsheet. Pictures that a spreadsheet
+         *     links to elsewhere are never fetched. Same headers as downloadRaw,
+         *     without the attachment.
+         */
+        get: operations["openPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/docs/{id}/versions/{n}/slides": {
         parameters: {
             query?: never;
@@ -600,7 +626,9 @@ export interface components {
                 /** @enum {string} */
                 align?: "center" | "right";
             }[];
+            /** @description Pictures that are not here: of a kind browsers do not show, linked from elsewhere, hidden, grouped, or unreadable */
             pictures: number;
+            /** @description Charts that are not here: of a kind that would come out wrong, or unreadable */
             charts: number;
             /** @description Sheets with a filter; all their rows are here */
             filters: number;
@@ -615,7 +643,7 @@ export interface components {
             /** @description Rows from the top that stay in sight */
             frozenRows: number;
             frozenCols: number;
-            /** @description In pixels, one for each column from A to the last used */
+            /** @description In pixels, one for each column from A to the last used or drawn on */
             widths: number[];
             /** @description Ascending; rows that show nothing are left out */
             rows: {
@@ -639,8 +667,68 @@ export interface components {
                 rows: number;
                 cols: number;
             }[];
+            /** @description What floats over the cells, the lowest first */
+            drawings: components["schemas"]["Drawing"][];
             /** @description Too large to send whole; some rows or columns at the end are missing */
             cut: boolean;
+        };
+        /** @description A picture or a chart; it has exactly one of the two. */
+        Drawing: {
+            from: components["schemas"]["Spot"];
+            to: components["schemas"]["Spot"];
+            /** @description What the file says is to be seen */
+            alt?: string;
+            /** @description The i of openPicture */
+            picture?: number;
+            chart?: components["schemas"]["Chart"];
+        };
+        /**
+         * @description A place within a cell. x and y are 0 at its left and top edge and 1 at
+         *     its right and bottom edge, because a page need not make cells as large
+         *     as the file does. to lies in the last row and column that is covered.
+         */
+        Spot: {
+            row: number;
+            /** @description A is 0 */
+            col: number;
+            x: number;
+            y: number;
+        };
+        /** @description The numbers are those the file has stored; nothing is worked out again. */
+        Chart: {
+            /**
+             * @description A column stands up; a bar lies down
+             * @enum {string}
+             */
+            kind: "column" | "bar" | "line" | "area" | "pie";
+            /**
+             * @description Series stand on each other: as they are, or as parts of a whole. Absent when side by side
+             * @enum {string}
+             */
+            stack?: "sum" | "share";
+            title?: string;
+            categoryTitle?: string;
+            valueTitle?: string;
+            /** @description The first category and the first series stand at the right, or at the bottom of a bar chart */
+            backwards?: boolean;
+            /** @description 0.25 is to read 25% */
+            percent?: boolean;
+            /** @description Where the scale begins; absent when the page is to choose */
+            min?: number;
+            max?: number;
+            categories: string[];
+            /** @description A pie has one */
+            series: {
+                /** @description Empty when the file has none */
+                name: string;
+                /** @description One for each category; null where there is none */
+                values: (number | null)[];
+                color?: components["schemas"]["Color"];
+                /** @description Of the single values. Empty: the colour of the series; in a pie none is empty */
+                colors?: string[];
+                /** @description Takes its place but is not to be seen, as what lifts the bars of a Gantt chart */
+                hidden?: boolean;
+            }[];
         };
     };
     responses: {
@@ -957,6 +1045,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Workbook"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Busy"];
+        };
+    };
+    openPicture: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["DocID"];
+                /** @description Version number from 1. Anything else answers 404, like a version that does not exist. */
+                n: components["parameters"]["VersionN"];
+                /** @description A Drawing's picture. Anything else answers 404. */
+                i: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture's bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/gif": string;
+                    "image/webp": string;
                 };
             };
             401: components["responses"]["Unauthenticated"];

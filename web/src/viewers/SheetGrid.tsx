@@ -1,6 +1,7 @@
 import {useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent} from 'react'
-import {cellName, colored, columnName, countUpTo, inkOf, linkOf, markText, originOf, reachOf, step, type At, type Cell, type Grid, type Style} from '../core/sheet.ts'
+import {cellName, colored, columnName, countUpTo, drawingsAt, inkOf, linkOf, markText, originOf, reachOf, step, type At, type Cell, type Drawing, type Grid, type Style} from '../core/sheet.ts'
 import styles from './sheet.module.css'
+import {SheetChart} from './SheetChart.tsx'
 
 // 只畫看得到的那一塊：幾千列的表在手機上全部畫出來會卡。列一律同高，位置用算的。
 const rowHeight = 30
@@ -16,6 +17,8 @@ type Props = {
   found: At | null
   query: string
   onSelect: (at: At) => void
+  /** 第 i 張圖片的網址。 */
+  pictureUrl: (i: number) => string
 }
 
 const arrows: Record<string, [down: number, right: number]> = {ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]}
@@ -35,11 +38,21 @@ function layOut({sheet, rows, upTo, lead}: Grid, width: number, height: number) 
   return {numbers, lefts, cols, headRows, headHeight: letterHeight + headRows * rowHeight, side: numbers + (lefts[cols] ?? 0)}
 }
 
-export function SheetGrid({grid, styles: looks, selected, found, query, onSelect}: Props) {
+/** 圖片。打不開就說出來，不留一塊看不出是什麼的空白。 */
+export function Picture({src, alt}: {src: string; alt: string}) {
+  const [lost, setLost] = useState(false)
+  if (lost) return <span className={styles.lost}>這張圖片打不開</span>
+  return <img src={src} alt={alt} decoding="async" className={styles.picture} onError={() => setLost(true)} />
+}
+
+/** 浮在格子上的東西，和它在整張表裡的位置。 */
+type Float = {key: string; left: number; top: number; right: number; bottom: number} & ({drawing: Drawing} | {frame: string})
+
+export function SheetGrid({grid, styles: looks, selected, found, query, onSelect, pictureUrl}: Props) {
   const {sheet, rows} = grid
   const box = useRef<HTMLDivElement>(null)
   const id = useId()
-  const [view, setView] = useState({top: 0, left: 0, width: 0, height: 0, aside: false})
+  const [view, setView] = useState({top: 0, left: 0, width: 0, height: 0, aside: false, below: false})
   const sizeOf = (el: HTMLElement) => [el.clientWidth || 1000, el.clientHeight || 600] as const // jsdom 量不到大小
 
   const measure = useCallback(() => {
@@ -47,7 +60,7 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
     if (!el) return
     const [width, height] = sizeOf(el)
     const snap = (n: number) => Math.floor(n / spareWidth) * spareWidth
-    const next = {top: snap(el.scrollTop), left: snap(el.scrollLeft), width, height, aside: el.scrollLeft > 0}
+    const next = {top: snap(el.scrollTop), left: snap(el.scrollLeft), width, height, aside: el.scrollLeft > 0, below: el.scrollTop > 0}
     setView((v) => (Object.entries(next).every(([k, n]) => v[k as keyof typeof v] === n) ? v : next))
   }, [])
   useLayoutEffect(() => {
@@ -109,6 +122,52 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
   const shown = rows.slice(first, last)
   // 合併的格子從畫面上面開始的，也要畫。
   const above = [...new Set(sheet.merges.filter((m) => m.rows > 1 && grid.upTo(m.row) - 1 < first && grid.upTo(m.row + m.rows - 1) > first).map((m) => m.row))].filter((n) => grid.upTo(n) > headRows)
+
+  // 圖片與圖表浮在格子上，點下去選到的是底下的格子。固定的列與欄是不透明的，蓋在它們上面的圖要在那一區再畫一份。
+  const placed = useMemo((): Float[] => {
+    const x = (s: Drawing['from']) => numbers + (lefts[s.col] ?? 0) + s.x * ((lefts[s.col + 1] ?? 0) - (lefts[s.col] ?? 0))
+    const y = (s: Drawing['from']) => letterHeight + (grid.upTo(s.row) - 1 + s.y) * rowHeight
+    return sheet.drawings.map((d, i) => ({key: String(i), drawing: d, left: x(d.from), top: y(d.from), right: x(d.to), bottom: y(d.to)}))
+  }, [grid, sheet, numbers, lefts])
+  const under = target ? drawingsAt(sheet, target) : []
+  const covered = target && under.length ? target : null // 停在被圖蓋住的格子：格子上框的線看不到，在圖的上面再框一次
+  const faded = !!covered && !!grid.at(covered)?.t // 那一格有字，圖就先讓開
+  const floats = [...placed]
+  if (covered) {
+    const m = grid.merge(covered)
+    const top = letterHeight + (grid.upTo(covered.row) - 1) * rowHeight
+    const bottom = letterHeight + grid.upTo(covered.row + (m?.rows ?? 1) - 1) * rowHeight
+    floats.push({key: 'frame', frame: (covered === selected ? styles.selected : styles.found) ?? '', left: numbers + lefts[covered.col]!, right: numbers + (lefts[covered.col + (m?.cols ?? 1)] ?? lefts.at(-1)!), top, bottom})
+  }
+  const float = (up: number, isHere: (f: Float) => boolean) =>
+    floats.filter(isHere).map((f) => {
+      const [wide, tall] = [f.right - f.left, f.bottom - f.top]
+      const at = {left: f.left, top: f.top - up, width: wide, height: tall}
+      if ('frame' in f) return <div key={f.key} className={`${styles.drawing} ${f.frame}`} style={at} />
+      const {chart, picture} = f.drawing
+      return (
+        <div key={f.key} className={[styles.drawing, chart ? styles.card : '', faded && under.includes(f.drawing) ? styles.faded : ''].join(' ')} style={at}>
+          {chart ? <SheetChart chart={chart} width={Math.round(wide)} height={Math.round(tall)} /> : picture ? <Picture src={pictureUrl(picture)} alt="" /> : null}
+        </div>
+      )
+    })
+  const inRows = (f: Float) => f.bottom > view.top && f.top < view.top + spareWidth + height
+  const inCols = (f: Float) => f.right > view.left - spareWidth && f.left < view.left + width + 2 * spareWidth
+  // 只有一部分在固定區的，捲動之後那一份就不畫，讓圖從固定區底下滑過去；留著的話，兩份錯開會接成一張假的圖。
+  const inHead = (f: Float) => f.top < headHeight && (!view.below || f.bottom <= headHeight)
+  const inSide = (f: Float) => f.left < side && (!view.aside || f.right <= side)
+  // 說明在表格外面用一句話給讀螢幕的人；這裡的圖都不重複念。
+  const layers = (up: number, isHere: (f: Float) => boolean) =>
+    floats.length ? (
+      <>
+        <div aria-hidden="true" className={styles.floats}>
+          {float(up, (f) => isHere(f) && inCols(f))}
+        </div>
+        <div aria-hidden="true" className={`${styles.floats} ${styles.floatsSide}`}>
+          <div style={{width: side}}>{float(up, (f) => isHere(f) && inSide(f))}</div>
+        </div>
+      </>
+    ) : null
 
   const isShown = (c: number) => c < cols || (c >= from && c < to)
   const cellAt = (c: Cell, n: number) => {
@@ -207,11 +266,13 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
           </div>
           {ruled(range(from, to))}
           {rows.slice(0, headRows).map((n) => line(n, letterHeight))}
+          {layers(0, inHead)}
         </div>
         <div role="rowgroup" className={styles.body} style={{height: total.height - headHeight}}>
           {band}
           {ruled(range(from, to))}
           {[...above, ...shown].map((n) => line(n, letterHeight - headHeight))}
+          {layers(headHeight, inRows)}
         </div>
       </div>
     </div>

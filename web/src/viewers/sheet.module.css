@@ -46,6 +46,35 @@
 .found { box-shadow: inset 0 0 0 3px #e8710a; }
 .grid mark, .panel mark { background: #ffe45c; color: #1b1c1f; }
 
+/* 圖片與圖表：在一般的格子上面、固定欄的底下；固定欄自己那一份在最上面。點下去要選到格子，所以都不接滑鼠。 */
+.floats { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
+.floatsSide { z-index: 3; }
+.floatsSide > div { position: sticky; left: 0; height: 100%; overflow: clip; }
+.drawing { position: absolute; }
+.faded { opacity: .18; }
+.card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 4px; overflow: hidden; }
+.picture { display: block; width: 100%; height: auto; max-height: 100%; object-fit: contain; object-position: left top; }
+.lost { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-height: 60px; padding: 4px; text-align: center; border: 1px dashed var(--color-muted); background: var(--color-surface); color: var(--color-muted); font-size: 13px; }
+@media (prefers-color-scheme: dark) { .picture { background: #fff; } } /* 透明的圖是照白底畫的 */
+
+.chart { display: block; }
+.chart text { fill: var(--color-muted); font-family: var(--font-sans); }
+.chart .strong { fill: var(--color-text); font-weight: 700; }
+.ink { --ink: var(--light); }
+@media (prefers-color-scheme: dark) { .ink { --ink: var(--dark); } }
+.bar { fill: var(--ink); }
+.slice { fill: var(--ink); stroke: var(--color-surface); stroke-width: 2; stroke-linejoin: round; }
+.area { fill: var(--ink); stroke: var(--color-surface); stroke-width: 1.5; }
+.soft { fill-opacity: .22; stroke: none; }
+.line { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dot { fill: none; stroke: var(--ink); stroke-linecap: round; }
+.tick { stroke: var(--line); }
+.zero { stroke: var(--color-muted); }
+.near { fill: none; stroke: transparent; stroke-width: 16; stroke-linecap: round; }
+.touch { fill: transparent; }
+.near:hover { stroke: color-mix(in srgb, var(--color-text) 22%, transparent); }
+.touch:hover { fill: color-mix(in srgb, var(--color-text) 14%, transparent); }
+
 .panel { flex: 0 0 320px; min-width: 0; overflow: auto; padding: 14px 16px; border-left: 1px solid var(--color-border); display: flex; flex-direction: column; gap: 12px; }
 .panelHead { display: flex; gap: var(--space-2); align-items: flex-start; }
 .panelHead h2 { flex: 1; min-width: 0; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
@@ -57,6 +86,18 @@
 .out { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; width: fit-content; min-height: 32px; font-size: 14.5px; }
 .out small { font: 13px var(--font-mono); color: var(--color-muted); overflow-wrap: anywhere; }
 .chip { border-radius: 6px; padding: 2px 8px; display: inline-block; }
+.figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.figure figcaption { font-weight: 700; overflow-wrap: anywhere; }
+.figure .chart { width: 100%; height: auto; max-width: 480px; }
+.figure .picture { width: auto; max-width: 100%; max-height: none; border: 1px solid var(--color-border); align-self: flex-start; }
+.numbers summary { cursor: pointer; min-height: 32px; display: list-item; align-content: center; color: var(--color-link); font-size: 14.5px; }
+.numbers > div { overflow-x: auto; }
+.numbers table { border-collapse: collapse; font-size: 13.5px; }
+.numbers th, .numbers td { padding: 4px 10px 4px 0; border-bottom: 1px solid var(--color-border); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.numbers th { font-weight: 400; color: var(--color-muted); }
+.numbers tbody th { text-align: left; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--light); }
+@media (prefers-color-scheme: dark) { .swatch { background: var(--dark); } }
 .whole { overflow-wrap: anywhere; white-space: pre-wrap; }
 .bars { display: flex; gap: 2px; }
 .bars i { flex: 1; height: 14px; background: var(--color-surface-2); border-radius: 2px; }
@@ -70,5 +111,5 @@
   .main { flex-direction: column; }
   .panel { flex: 0 1 auto; max-height: 58%; border-left: 0; border-top: 1px solid var(--color-border); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 28px rgb(0 0 0 / .28); z-index: 1; }
   .grid { min-height: 0; }
-  .out { min-height: 44px; }
+  .out, .numbers summary { min-height: 44px; }
 }

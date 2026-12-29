@@ -95,6 +95,65 @@ for (const [name, viewport] of [['桌面', {width: 1280, height: 800}], ['手機
       await expect(panel.getByRole('heading', {name: '第二章劇本'})).toBeInViewport({ratio: 1})
     })
 
+    test('圖片蓋在它的格子上，跟著捲；點下去選到底下的格子並放大', async ({page}) => {
+      await page.goto('/docs/schedule')
+      await page.getByRole('button', {name: '圖表', exact: true}).click()
+      const shown = grid(page).locator('img').first()
+      await grid(page).evaluate((g) => ((g.scrollLeft = 640), (g.scrollTop = 420)))
+      await expect(shown).toBeVisible()
+      expect(await shown.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(0)
+      // 從 K19 的左邊 5%、上面 20% 開始（見假資料），寬到 M 欄
+      const start = async () => {
+        const [k, m] = [(await grid(page).getByRole('columnheader', {name: 'K', exact: true}).boundingBox())!, (await grid(page).getByRole('columnheader', {name: 'M', exact: true}).boundingBox())!]
+        const r = (await grid(page).getByRole('rowheader', {name: '19', exact: true}).boundingBox())!
+        return {x: k.x + 4, y: r.y + 6, width: m.x + 76 - k.x - 4}
+      }
+      const at = (await shown.boundingBox())!
+      const want = await start()
+      expect([at.x - want.x, at.y - want.y, at.width - want.width].map(Math.round)).toEqual([0, 0, 0])
+      const moved = await grid(page).evaluate((g) => { // 電腦的寬度放得下整張表，左右不會動
+        const [x, y] = [g.scrollLeft, g.scrollTop]
+        g.scrollBy(-50, -40)
+        return [x - g.scrollLeft, y - g.scrollTop]
+      })
+      expect(moved).toEqual([name === '桌面' ? 0 : 50, 40])
+      await expect.poll(async () => (await shown.boundingBox())!.y).toBeCloseTo(at.y + 40, 0)
+      expect((await shown.boundingBox())!.x).toBeCloseTo(at.x + moved[0]!, 0)
+
+      const now = (await shown.boundingBox())!
+      await page.mouse.click(now.x + 30, now.y + 15) // K19 那一列的下半
+      const panel = page.getByRole('complementary', {name: '整列內容'})
+      await expect(panel.getByRole('heading')).toHaveText('港口的草圖K19')
+      const whole = panel.getByRole('img', {name: '港口的草圖'})
+      await expect(whole).toBeInViewport({ratio: name === '桌面' ? 1 : 0.4})
+      expect((await whole.boundingBox())!.width).toBeGreaterThan(200)
+    })
+
+    test('跨過固定欄的圖表：沒捲時完整，捲動後從固定欄底下滑過去，不會變成兩半', async ({page}) => {
+      await page.goto('/docs/schedule?v=2&sheet=圖表&cell=A1')
+      await expect(page.getByRole('complementary')).toBeVisible()
+      await page.keyboard.press('Escape')
+      const title = grid(page).getByText('每月人數', {exact: true})
+      const onTop = () =>
+        title.last().evaluate((e) => {
+          const r = e.getBoundingClientRect()
+          const layers = [...document.querySelectorAll<HTMLElement>('[class*=drawing], [class*=band]')]
+          layers.forEach((l) => l.style.setProperty('pointer-events', 'auto'))
+          const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+          layers.forEach((l) => l.style.removeProperty('pointer-events'))
+          return !!top?.closest('[class*=drawing]')
+        })
+      await grid(page).evaluate((g) => (g.scrollTop = 150))
+      await expect(title.first()).toBeAttached()
+      expect(await onTop()).toBe(true)
+      await grid(page).evaluate((g) => (g.scrollLeft = 1)) // 手機、電腦都捲得動
+      await expect(title).toHaveCount(1)
+      const bar = (await grid(page).getByRole('columnheader', {name: 'A', exact: true}).boundingBox())!
+      const chart = (await title.boundingBox())!
+      expect(chart.x).toBeLessThan(bar.x + bar.width) // 還在固定欄的位置，但畫在它底下
+      expect(await onTop()).toBe(false)
+    })
+
     test('方向鍵走到畫面外，表格跟著捲；Escape 收起整列內容，還能接著走', async ({page}) => {
       await page.goto('/docs/schedule')
       await cell(page, 4, 1).click()

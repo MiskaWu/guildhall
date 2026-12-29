@@ -220,7 +220,7 @@ func probe(pattern string) (method, path string) {
 	if m, p, ok := strings.Cut(pattern, " "); ok {
 		method, path = m, p
 	}
-	path = strings.NewReplacer("{id}", "doc-1", "{n}", "1", "{sharing}", "s-1").Replace(path)
+	path = strings.NewReplacer("{id}", "doc-1", "{n}", "1", "{i}", "1", "{sharing}", "s-1").Replace(path)
 	if strings.HasSuffix(path, "/") && path != "/" {
 		path += "probe"
 	}

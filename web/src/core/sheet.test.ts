@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 import {contrastRatio} from './branding.ts'
-import {cellName, colored, columnName, findAll, gridOf, headerRow, inkOf, isSpreadsheet, markText, missingNote, originOf, parseCell, reachOf, rowView, step, viewOf, type Sheet, type Style} from './sheet.ts'
+import {cellName, colored, columnName, drawingName, drawingsAt, findAll, gridOf, headerRow, inkOf, isSpreadsheet, lastRowOf, markText, missingNote, originOf, parseCell, reachOf, rowView, step, viewOf, type Drawing, type Sheet, type Style} from './sheet.ts'
 
 const styles: Style[] = [{}, {bold: true}, {fill: '#ffe599'}, {fill: '#93c47d'}, {align: 'right'}]
 const H = 1, YELLOW = 2, GREEN = 3
@@ -12,6 +12,7 @@ const sheet = (rows: Record<number, C[]>, more: Partial<Sheet> = {}): Sheet => (
   widths: Array(1 + Math.max(0, ...Object.values(rows).flat().map(([c]) => c))).fill(90),
   rows: Object.entries(rows).map(([n, cells]) => ({n: Number(n), cells: cells.map(([c, t, s]) => ({c, ...(t ? {t} : {}), ...(s ? {s} : {})}))})),
   merges: [],
+  drawings: [],
   cut: false,
   ...more,
 })
@@ -74,6 +75,26 @@ describe('列與合併', () => {
     expect(reachOf(g, {row: 2, col: 0}, {}, 9)).toBe(2)
     expect(reachOf(g, {row: 3, col: 0}, {}, 9)).toBe(1)
     expect(reachOf(g, {row: 4, col: 1}, {}, 9)).toBe(5)
+  })
+})
+
+describe('圖片與圖表', () => {
+  const over = (from: [number, number], to: [number, number], more: Partial<Drawing> = {}): Drawing => ({from: {row: from[0], col: from[1], x: 0, y: 0}, to: {row: to[0], col: to[1], x: 1, y: 1}, ...more})
+  it('蓋到的列都畫得出來：只有圖的表、圖在最後一列下面、隔了很遠的圖', () => {
+    expect(gridOf(sheet({}, {drawings: [over([2, 0], [4, 1])]})).rows).toEqual([1, 2, 3, 4])
+    const s = sheet({1: [[0, '甲']], 3: [[0, '乙']]}, {drawings: [over([200, 0], [202, 1]), over([2, 0], [6, 1]), over([4, 0], [5, 0])]})
+    expect(gridOf(s).rows).toEqual([1, 2, 3, 4, 5, 6, 200, 201, 202])
+    expect([lastRowOf(s), lastRowOf(sheet({7: [[0, '甲']]})), lastRowOf(sheet({}))]).toEqual([202, 7, 0])
+  })
+  it('一格上面蓋著哪些，最上面的在前；邊上的格子也算', () => {
+    const [low, high] = [over([2, 1], [4, 3], {picture: 1}), over([4, 3], [9, 9], {picture: 2})]
+    const s = sheet({}, {drawings: [low, high]})
+    const at = (row: number, col: number) => drawingsAt(s, {row, col}).map((d) => d.picture)
+    expect([at(2, 1), at(4, 3), at(4, 4), at(1, 1), at(5, 1), at(3, 0), at(10, 9)]).toEqual([[1], [2, 1], [2], [], [], [], []])
+  })
+  it('名字：圖表的標題、檔案寫的說明，都沒有就說是什麼', () => {
+    const chart = {kind: 'pie' as const, categories: [], series: []}
+    expect([over([1, 0], [1, 0], {chart: {...chart, title: '銷量'}, alt: '說明'}), over([1, 0], [1, 0], {alt: '說明', picture: 1}), over([1, 0], [1, 0], {chart}), over([1, 0], [1, 0], {picture: 1})].map(drawingName)).toEqual(['銷量', '說明', '圖表', '圖片'])
   })
 })
 

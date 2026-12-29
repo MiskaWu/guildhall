@@ -29,6 +29,7 @@ func (s *Server) registerKnowledge() {
 	s.knowledge("GET /api/docs/{id}/versions/{n}", opOpen, s.openVersion)
 	s.knowledge("GET /api/docs/{id}/versions/{n}/raw", opRaw, s.downloadRaw)
 	s.knowledge("GET /api/docs/{id}/versions/{n}/sheets", opSheets, s.openSheets)
+	s.knowledge("GET /api/docs/{id}/versions/{n}/pictures/{i}", opSheets, s.openPicture)
 	s.knowledge("GET /api/docs/{id}/versions/{n}/slides", opSlides, s.openSlides)
 	s.knowledge("GET /api/docs/{id}/versions/{n}/slides/preview", opPreview, s.previewSlides)
 	s.knowledge("PUT /api/docs/{id}/access", opAccess, s.setAccess)
@@ -191,21 +192,21 @@ func (s *Server) openLatest(w http.ResponseWriter, r *http.Request, v knowledge.
 }
 
 func (s *Server) openVersion(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
-	n, err := versionParam(r)
+	n, err := numberParam(r, "n")
 	if err != nil {
 		return err
 	}
 	return s.open(w, r, v, n)
 }
 
-// versionPattern 是契約寫的版本號寫法：沒有前導零、沒有正負號、沒有空白，只有 ASCII 數字。
+// versionPattern 是契約寫的版本號與圖片編號寫法：沒有前導零、沒有正負號、沒有空白，只有 ASCII 數字。
 var versionPattern = regexp.MustCompile(`^[1-9][0-9]*$`)
 
-// versionParam 讀路徑上的版本號。契約規定只收 ^[1-9][0-9]*$，其他寫法一律 404；
+// numberParam 讀路徑上的版本號或圖片編號。契約規定只收 ^[1-9][0-9]*$，其他寫法一律 404；
 // strconv.Atoi 會放過 01、+1，0 在 Library 裡的意思又是「最新版」，所以先比對寫法再轉數字。
 // 超過 int 範圍的數字轉不出來，也是 404。
-func versionParam(r *http.Request) (int, error) {
-	raw := r.PathValue("n")
+func numberParam(r *http.Request, name string) (int, error) {
+	raw := r.PathValue(name)
 	if !versionPattern.MatchString(raw) {
 		return 0, knowledge.ErrNotFound
 	}
@@ -230,7 +231,7 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request, v knowledge.Viewer
 }
 
 func (s *Server) downloadRaw(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
-	n, err := versionParam(r)
+	n, err := numberParam(r, "n")
 	if err != nil {
 		return err
 	}
@@ -244,10 +245,48 @@ func (s *Server) downloadRaw(w http.ResponseWriter, r *http.Request, v knowledge
 	return nil
 }
 
+// writeUntrusted 送出上傳檔案裡的、或從它做出來的位元組：不准瀏覽器自己猜種類、不留快取，單獨打開時關在沙箱裡。
+func writeUntrusted(w http.ResponseWriter, contentType string, data []byte) {
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// openPicture 送出試算表裡的一張圖片。看不看得到，和下載原檔是同一個判斷（lib.Raw）；種類照內容的開頭判斷，
+// 只有 PNG、JPEG、GIF、WebP。沒有這張圖、不是這幾種、檔案讀不出來，對外都和「不存在」一樣是 404。
+func (s *Server) openPicture(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
+	n, err := numberParam(r, "n")
+	if err != nil {
+		return err
+	}
+	i, err := numberParam(r, "i")
+	if err != nil {
+		return err
+	}
+	ver, raw, err := s.lib.Raw(r.Context(), v, r.PathValue("id"), n)
+	if err != nil {
+		return err
+	}
+	data, kind, err := knowledge.Picture(ver.Name, raw, i)
+	if err != nil {
+		if !errors.Is(err, knowledge.ErrNotFound) {
+			s.logger.Warn("讀不出圖片", "doc", r.PathValue("id"), "version", n, "picture", i, "err", err)
+		}
+		return knowledge.ErrNotFound
+	}
+	writeUntrusted(w, kind, data)
+	return nil
+}
+
 // openSheets 從留下的原檔讀出表格。看不看得到，和下載原檔是同一個判斷（lib.Raw）。
 // 不是試算表、或讀不出表格的，對外和「不存在」一樣是 404；看得到的人仍然讀得到這一版的文字。
 func (s *Server) openSheets(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
-	n, err := versionParam(r)
+	n, err := numberParam(r, "n")
 	if err != nil {
 		return err
 	}
@@ -273,7 +312,7 @@ type slidesJSON struct {
 
 // openSlides 從留下的原檔讀出每一張的文字。看不看得到、讀不出來怎麼回，和表格一樣（見 openSheets）。
 func (s *Server) openSlides(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
-	n, err := versionParam(r)
+	n, err := numberParam(r, "n")
 	if err != nil {
 		return err
 	}
@@ -298,7 +337,7 @@ const previewDeadline = preview.Timeout + 30*time.Second
 // previewSlides 把簡報轉成 PDF 給頁面畫。不是簡報、這個網站沒有轉檔服務、轉不出來，對外都和「不存在」一樣是 404；
 // 轉檔服務暫時沒空是 503。轉檔可能要等好幾秒，所以轉完再確認一次還看不看得到：等的時候被撤下的，拿不到。
 func (s *Server) previewSlides(w http.ResponseWriter, r *http.Request, v knowledge.Viewer) error {
-	n, err := versionParam(r)
+	n, err := numberParam(r, "n")
 	if err != nil {
 		return err
 	}
@@ -328,17 +367,10 @@ func (s *Server) previewSlides(w http.ResponseWriter, r *http.Request, v knowled
 	return nil
 }
 
-// sendFile 送出來自上傳檔案的內容：永遠當附件下載、不在本站內渲染，因為內容不可信，可能是 HTML 或 SVG。
+// sendFile 是 writeUntrusted，再加上永遠當附件下載、不在本站內渲染：內容可能是 HTML 或 SVG。
 func sendFile(w http.ResponseWriter, contentType, name string, content []byte) {
-	h := w.Header()
-	h.Set("Content-Type", contentType)
-	h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+encodeFilename(name))
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "private, no-store")
-	h.Set("Content-Security-Policy", "sandbox")
-	h.Set("Content-Length", strconv.Itoa(len(content)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(content)
+	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+encodeFilename(name))
+	writeUntrusted(w, contentType, content)
 }
 
 // encodeFilename 依 RFC 5987 把檔名編成 ext-value：attr-char 以外的位元組全部百分比編碼。

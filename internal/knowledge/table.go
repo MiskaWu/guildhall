@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,12 +21,13 @@ import (
 //
 // For that reason hidden sheets, rows and columns are shown. Formulas show
 // their stored result. Left out, but counted so that readers can be told:
-// pictures, charts, filters, colours that depend on a rule (conditional
-// formatting), and links to anything but a web address.
+// pictures and charts that a page cannot show (see pictureType and Chart),
+// filters, colours that depend on a rule (conditional formatting), and links
+// to anything but a web address.
 type Workbook struct {
 	Sheets   []Sheet `json:"sheets"`
-	Styles   []Style `json:"styles"` // Cell.Style is an index; the first is the plain one
-	Pictures int     `json:"pictures"`
+	Styles   []Style `json:"styles"`   // Cell.Style is an index; the first is the plain one
+	Pictures int     `json:"pictures"` // left out, as are Charts; the others are on their sheets
 	Charts   int     `json:"charts"`
 	Filters  int     `json:"filters"` // sheets that have one
 	Rules    int     `json:"rules"`
@@ -34,13 +36,14 @@ type Workbook struct {
 
 // Sheet holds the cells that show something: text or a fill.
 type Sheet struct {
-	Name       string  `json:"name"`
-	FrozenRows int     `json:"frozenRows"` // from the top, kept in sight
-	FrozenCols int     `json:"frozenCols"` // from the left
-	Widths     []int   `json:"widths"`     // in pixels, one for each column from A to the last used
-	Rows       []Row   `json:"rows"`       // ascending; empty rows are left out
-	Merges     []Merge `json:"merges"`
-	Cut        bool    `json:"cut"` // too large: some of it is missing, at the bottom or at the right
+	Name       string    `json:"name"`
+	FrozenRows int       `json:"frozenRows"` // from the top, kept in sight
+	FrozenCols int       `json:"frozenCols"` // from the left
+	Widths     []int     `json:"widths"`     // in pixels, one for each column from A to the last used, by a drawing too
+	Rows       []Row     `json:"rows"`       // ascending; empty rows are left out
+	Merges     []Merge   `json:"merges"`
+	Drawings   []Drawing `json:"drawings"` // the last one is on top
+	Cut        bool      `json:"cut"`      // too large: some of it is missing, at the bottom or at the right
 }
 
 type Row struct {
@@ -94,6 +97,7 @@ func Table(name string, raw []byte) (Workbook, error) {
 		return Workbook{}, err
 	}
 	t := tables{book: b, seen: map[Style]int{{}: 0}, cells: maxCells, text: maxExpanded, steps: 4 * maxCells,
+		extra: &archive{z: z, budget: maxDrawn}, placed: map[string]bool{}, media: map[string]int{},
 		out: Workbook{Sheets: []Sheet{}, Styles: []Style{{}}}}
 	if t.looks, err = b.looks(); err != nil {
 		return Workbook{}, err
@@ -103,11 +107,11 @@ func Table(name string, raw []byte) (Workbook, error) {
 			return Workbook{}, err
 		}
 	}
+	t.draw(t.refs)
 	for _, f := range z.File {
-		if drawingPart.MatchString(f.Name) {
-			if err := b.read(f.Name, t.count); err != nil {
-				return Workbook{}, err
-			}
+		// What belongs to no sheet above is on a sheet of its own kind, for one chart.
+		if drawingPart.MatchString(f.Name) && !t.placed[f.Name] {
+			t.leaveOut(t.drawings(f.Name))
 		}
 	}
 	return t.out, nil
@@ -121,22 +125,16 @@ type tables struct {
 	cells, text int // how many cells and how much text may still be added
 	steps       int // how many cells may still be looked at to place links
 	out         Workbook
+
+	// Drawings are read on a budget of their own: whatever they hold, the cells are shown.
+	extra  *archive
+	placed map[string]bool // drawing parts that have been read
+	media  map[string]int  // pictures by their part; see picture
+	drawn  int
+	refs   []drawingRef
 }
 
-// count counts what a sheet's drawing holds.
-func (t *tables) count(data []byte) error {
-	return elements(data, func(e xml.StartElement) {
-		switch e.Name.Local {
-		case "pic":
-			t.out.Pictures++
-		case "graphicFrame":
-			t.out.Charts++
-		}
-	})
-}
-
-func elements(data []byte, each func(xml.StartElement)) error {
-	d := xml.NewDecoder(bytes.NewReader(data))
+func elements(d *xml.Decoder, each func(xml.StartElement)) error {
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -153,12 +151,15 @@ func elements(data []byte, each func(xml.StartElement)) error {
 
 // add reads one sheet.
 func (t *tables) add(ref sheetRef, data []byte) error {
-	s := Sheet{Name: ref.name, Widths: []int{}, Rows: []Row{}, Merges: []Merge{}}
+	s := Sheet{Name: ref.name, Widths: []int{}, Rows: []Row{}, Merges: []Merge{}, Drawings: []Drawing{}}
 	type span struct{ from, to, width int }
 	var spans []span
 	usual := pixels(8.43) // what a file that says nothing means
 	last, filtered := -1, false
 	var links []hyperlink
+	// How large everything is in the file; the page has rows of one height and shows hidden ones.
+	cols, rows := ruler{exact(8.43), map[int]float64{}}, ruler{20, map[int]float64{}}
+	row, drawing := 0, ""
 
 	err := t.book.cells.each(data, func(c rawCell) error {
 		look := t.look(c.kind, c.style, c.text)
@@ -196,12 +197,35 @@ func (t *tables) add(ref sheetRef, data []byte) error {
 			}
 		case "sheetFormatPr":
 			if w := number("defaultColWidth"); w > 0 {
-				usual = pixels(w)
+				usual, cols.usual = pixels(w), exact(w)
+			}
+			if h := number("defaultRowHeight"); h > 0 {
+				rows.usual = h * point
 			}
 		case "col":
-			if w := number("width"); w > 0 {
-				spans = append(spans, span{int(number("min")) - 1, int(number("max")) - 1, pixels(w)})
+			w, hidden := number("width"), isOn(attrOf(e, "hidden"))
+			first, end := int(number("min"))-1, int(number("max"))-1
+			if w > 0 {
+				spans = append(spans, span{first, end, pixels(w)})
 			}
+			for c := max(first, 0); c <= min(end, maxShown) && (w > 0 || hidden); c++ {
+				if cols.sizes[c] = exact(w); hidden {
+					cols.sizes[c] = 0
+				}
+			}
+		case "row":
+			row++
+			if n := int(number("r")); n > 0 {
+				row = n
+			}
+			if h := number("ht"); h > 0 {
+				rows.sizes[row] = h * point
+			}
+			if isOn(attrOf(e, "hidden")) {
+				rows.sizes[row] = 0
+			}
+		case "drawing":
+			drawing = attrOf(e, "id")
 		case "mergeCell":
 			from, to, _ := strings.Cut(attrOf(e, "ref"), ":")
 			r1, c1, ok1 := cellAt(from)
@@ -226,16 +250,25 @@ func (t *tables) add(ref sheetRef, data []byte) error {
 	if err := t.link(ref.part, &s, links); err != nil {
 		return err
 	}
+	widths := func(last int) []int {
+		out := slices.Repeat([]int{usual}, last+1)
+		for _, p := range spans {
+			for c := max(p.from, 0); c <= min(p.to, last); c++ {
+				out[c] = p.width
+			}
+		}
+		return out
+	}
+	s.Widths = widths(last)
+	if drawing != "" {
+		if targets, err := t.extra.targets(ref.part); err == nil && targets[drawing] != "" {
+			t.refs = append(t.refs, drawingRef{len(t.out.Sheets), partAt(path.Dir(ref.part), targets[drawing]), cols, rows, widths})
+		}
+	}
 
 	bottom := 0
 	if n := len(s.Rows); n > 0 {
 		bottom = s.Rows[n-1].N
-	}
-	s.Widths = slices.Repeat([]int{usual}, last+1)
-	for _, p := range spans {
-		for c := max(p.from, 0); c <= min(p.to, last); c++ {
-			s.Widths[c] = p.width
-		}
 	}
 	s.FrozenRows, s.FrozenCols = min(s.FrozenRows, bottom), min(s.FrozenCols, last+1)
 	// A merge reaches no further than the cells there are.
@@ -380,16 +413,21 @@ func (t *tables) number(l Style) int {
 	return n
 }
 
-// pixels is the width of a column that holds w digits.
+// pixels is the width a page gives to a column that holds w digits; exact is
+// the one it has in the spreadsheet.
 func pixels(w float64) int { return int(min(max(math.Round(w*7)+5, 24), 600)) }
+
+func exact(w float64) float64 { return w*7 + 5 }
+
+const point = 96.0 / 72 // in pixels
 
 // looks reads the styles that cells refer to by number.
 func (b *book) looks() ([]Style, error) {
-	var theme []string
 	var out []Style
-	if err := b.read("xl/theme/theme1.xml", func(data []byte) (err error) { theme, err = themeColors(data); return }); err != nil {
+	if err := b.read("xl/theme/theme1.xml", func(data []byte) (err error) { b.theme, err = themeColors(data); return }); err != nil {
 		return nil, err
 	}
+	theme := b.theme
 	err := b.read(stylesPart, func(data []byte) error {
 		var s struct {
 			Fonts []struct {
@@ -446,6 +484,8 @@ type toggle struct {
 }
 
 func (t *toggle) on() bool { return t != nil && t.Value != "0" && t.Value != "false" }
+
+func isOn(attr string) bool { return attr == "1" || attr == "true" }
 
 // colorRef is a colour as a style writes it: itself, or a number in the theme
 // or in the old fixed palette.
