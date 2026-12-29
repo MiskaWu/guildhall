@@ -41,7 +41,7 @@
 .solid { background: var(--fill, var(--color-surface)); border-color: var(--line); }
 @media (prefers-color-scheme: dark) { .pale { background: var(--color-surface); } }
 /* 字寫到旁邊的空格時，蓋掉底下的格線。 */
-.over > span { background: var(--color-surface); }
+.over > span { background: linear-gradient(var(--tint, transparent), var(--tint, transparent)), var(--color-surface); }
 .selected { box-shadow: inset 0 0 0 2px var(--color-primary); }
 .found { box-shadow: inset 0 0 0 3px #e8710a; }
 .grid mark, .panel mark { background: #ffe45c; color: #1b1c1f; }
@@ -103,7 +103,48 @@
 .bars i { flex: 1; height: 14px; background: var(--color-surface-2); border-radius: 2px; }
 .caption { font-size: 13px; color: var(--color-muted); margin-top: 4px; }
 
+/* 兩版比較。多的、少的、改過的除了顏色，列號旁有＋－、格子右上角有折角；這一版沒有的列與欄畫斜線。 */
+.plus { --tint: color-mix(in srgb, var(--color-ok) 15%, transparent); }
+.minus { --tint: color-mix(in srgb, var(--color-danger) 13%, transparent); }
+.tinted { background: var(--tint); }
+.absent.tinted { background: repeating-linear-gradient(135deg, transparent 0 5px, var(--line) 5px 6px); }
+.strip { position: absolute; top: 0; bottom: 0; }
+.stripe { position: absolute; left: 0; width: 100%; height: 29px; }
+.differs { --tint: color-mix(in srgb, #f0a000 24%, transparent); background: linear-gradient(var(--tint), var(--tint)), var(--fill, transparent); }
+.differs::after { content: ''; position: absolute; top: 0; right: 0; border: solid; border-width: 0 9px 9px 0; border-color: transparent #c26a00; }
+@media (prefers-color-scheme: dark) { .differs::after { border-color: transparent #ffb84d; } }
+.pane { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane + .pane { border-left: 2px solid var(--color-muted); }
+.paneName { flex: none; padding: 4px 10px; font-size: 13px; color: var(--color-muted); border-bottom: 1px solid var(--color-border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.steps { flex: none; display: flex; align-items: center; gap: 6px; }
+.steps output { font-size: 14px; white-space: nowrap; margin-right: 4px; }
+.steps button, .changes > button { font: inherit; font-size: 14px; min-height: 40px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: inherit; white-space: nowrap; cursor: pointer; }
+.steps button[aria-expanded='true'] { border-color: var(--color-primary); }
+.tabNote { font-size: 13px; margin-left: 6px; }
+.tabNote.plus { color: var(--color-ok); }
+.tabNote.minus { color: var(--color-danger); }
+.changes { gap: 8px; padding: 10px; }
+.changes h2 { padding: 0 4px; }
+.changes ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.change { display: flex; gap: 6px; width: 100%; padding: 8px; font: inherit; font-size: 14.5px; text-align: left; color: inherit; background: none; border: 1px solid transparent; border-radius: 8px; cursor: pointer; scroll-margin: 8px; }
+.change:hover { background: var(--color-surface-2); }
+.change[aria-current] { border-color: var(--color-primary); background: var(--color-tint); }
+.change > b { flex: 0 0 20px; font-family: var(--font-mono); }
+.change > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.change .where { font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.change small { font-size: 13px; color: var(--color-muted); }
+.change .value { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; white-space: pre-wrap; }
+.change .value > i { font-style: normal; font-size: 13px; color: var(--color-muted); line-height: 1.7; }
+.change mark { color: inherit; background: color-mix(in srgb, #f0a000 34%, transparent); }
+.signPlus { color: var(--color-ok); }
+.signMinus { color: var(--color-danger); }
+.signDiffers { color: var(--color-wait); }
+
 @container (max-width: 700px) {
+  .steps { width: 100%; padding: 6px 0; }
+  .steps output { flex: 1; }
+  .steps button { min-height: 44px; }
+  .changes { max-height: 42%; }
   .tools { flex-wrap: wrap; padding: 0 8px; gap: 0; }
   .tabs { flex: 1 1 100%; }
   .find { width: 100%; padding: 6px 0; }

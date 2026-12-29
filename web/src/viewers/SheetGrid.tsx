@@ -1,5 +1,6 @@
 import {useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent} from 'react'
 import {cellName, colored, columnName, countUpTo, drawingsAt, inkOf, linkOf, markText, originOf, reachOf, step, type At, type Cell, type Drawing, type Grid, type Style} from '../core/sheet.ts'
+import type {Mark, Marks} from '../core/sheetDiff.ts'
 import styles from './sheet.module.css'
 import {SheetChart} from './SheetChart.tsx'
 
@@ -18,15 +19,22 @@ type Props = {
   query: string
   onSelect: (at: At) => void
   /** 第 i 張圖片的網址。 */
-  pictureUrl: (i: number) => string
+  pictureUrl?: (i: number) => string
+  /** 比較兩版的時候：表格叫什麼、列號與欄名怎麼寫、哪裡要標出來。 */
+  label?: string
+  marks?: Marks
+  onScroll?: (grid: HTMLElement) => void
 }
 
 const arrows: Record<string, [down: number, right: number]> = {ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]}
+const signs = {'+': '＋', '-': '－', none: ''}
+const tones = {'+': styles.plus, '-': styles.minus, none: styles.absent}
+const toneOf = (m: Mark | undefined) => (m?.sign ? `${styles.tinted} ${tones[m.sign]}` : '')
 const same = (a: At | null, b: At) => a?.row === b.row && a.col === b.col
 
 /** 寬 width、高 height 的畫面裡，欄怎麼排、哪些列與欄固定不動。固定的部分太大就不固定，免得沒地方看其他的。 */
-function layOut({sheet, rows, upTo, lead}: Grid, width: number, height: number) {
-  const numbers = (rows.at(-1) ?? 0) >= 10_000 ? 52 : 38
+function layOut({sheet, rows, upTo, lead}: Grid, width: number, height: number, signed: boolean) {
+  const numbers = ((rows.at(-1) ?? 0) >= 10_000 ? 52 : 38) + (signed ? 12 : 0)
   // 第一個有字的欄一定固定，左右捲的時候才知道在看哪一列；它太寬就縮，手機才看得到別欄。
   const most = Math.max(80, width * 0.45 - numbers)
   const lefts = [0]
@@ -48,7 +56,7 @@ export function Picture({src, alt}: {src: string; alt: string}) {
 /** 浮在格子上的東西，和它在整張表裡的位置。 */
 type Float = {key: string; left: number; top: number; right: number; bottom: number} & ({drawing: Drawing} | {frame: string})
 
-export function SheetGrid({grid, styles: looks, selected, found, query, onSelect, pictureUrl}: Props) {
+export function SheetGrid({grid, styles: looks, selected, found, query, onSelect, pictureUrl, label, marks, onScroll}: Props) {
   const {sheet, rows} = grid
   const box = useRef<HTMLDivElement>(null)
   const id = useId()
@@ -71,7 +79,8 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
   }, [measure])
 
   const {width, height} = view
-  const plan = useMemo(() => layOut(grid, width, height), [grid, width, height])
+  const signed = !!marks
+  const plan = useMemo(() => layOut(grid, width, height, signed), [grid, width, height, signed])
   const {numbers, lefts, cols, headRows, headHeight, side} = plan
   const total = {width: numbers + lefts.at(-1)!, height: letterHeight + rows.length * rowHeight}
 
@@ -82,7 +91,7 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
   useLayoutEffect(() => {
     const el = box.current
     if (!el || !measured || row === undefined || col === undefined) return
-    const now = layOut(grid, ...sizeOf(el))
+    const now = layOut(grid, ...sizeOf(el), signed)
     const y = letterHeight + (grid.upTo(row) - 1) * rowHeight
     if (grid.upTo(row) > now.headRows) {
       if (y < el.scrollTop + now.headHeight) el.scrollTop = y - now.headHeight - rowHeight
@@ -93,7 +102,7 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
       if (from < el.scrollLeft + now.side) el.scrollLeft = from - now.side - 20
       else if (to > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.min(to + 20 - el.clientWidth, from - now.side)
     }
-  }, [grid, row, col, measured])
+  }, [grid, row, col, measured, signed])
 
   const pick = (e: MouseEvent<HTMLDivElement>) => {
     if (getSelection()?.isCollapsed === false) return // 正在選取文字，不是點格子
@@ -147,7 +156,7 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
       const {chart, picture} = f.drawing
       return (
         <div key={f.key} className={[styles.drawing, chart ? styles.card : '', faded && under.includes(f.drawing) ? styles.faded : ''].join(' ')} style={at}>
-          {chart ? <SheetChart chart={chart} width={Math.round(wide)} height={Math.round(tall)} /> : picture ? <Picture src={pictureUrl(picture)} alt="" /> : null}
+          {chart ? <SheetChart chart={chart} width={Math.round(wide)} height={Math.round(tall)} /> : picture && pictureUrl ? <Picture src={pictureUrl(picture)} alt="" /> : null}
         </div>
       )
     })
@@ -181,6 +190,8 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
     // 固定的欄在往右捲之後，字不能蓋到捲過來的格子上。
     const reach = c.t ? lefts[reachOf(grid, at, look, at.col < cols && view.aside ? cols : lefts.length - 1)]! - lefts[at.col]! : 0
     const on = same(selected, at)
+    const differs = marks?.changed(n).includes(at.col)
+    const strike = look.strike || marks?.gone(at)
     return (
       <div
         key={at.col}
@@ -190,7 +201,7 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
         aria-selected={on}
         data-row={n}
         data-col={at.col}
-        className={[styles.cell, look.fill || merged ? styles.solid : reach > wide ? styles.over : '', look.fill && !colored(look) ? styles.pale : '', on ? styles.selected : same(found, at) ? styles.found : ''].join(' ')}
+        className={[styles.cell, look.fill || merged ? styles.solid : reach > wide ? styles.over : '', look.fill && !colored(look) ? styles.pale : '', on ? styles.selected : same(found, at) ? styles.found : '', differs ? styles.differs : tones[marks?.col(at.col).sign ?? 'none']].join(' ')}
         style={{left: numbers + lefts[at.col]!, width: wide, height: tall * rowHeight, '--fill': look.fill, '--ink': ink.light, '--ink-dark': ink.dark} as CSSProperties}
       >
         {c.t ? (
@@ -200,9 +211,10 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
               ...(look.align ? {textAlign: look.align, width: '100%'} : {}),
               ...(look.bold ? {fontWeight: 700} : {}),
               ...(look.italic ? {fontStyle: 'italic'} : {}),
-              ...(look.strike || linkOf(c) ? {textDecoration: [look.strike && 'line-through', linkOf(c) && 'underline'].filter(Boolean).join(' ')} : {}),
+              ...(strike || linkOf(c) ? {textDecoration: [strike && 'line-through', linkOf(c) && 'underline'].filter(Boolean).join(' ')} : {}),
             }}
           >
+            {differs ? <span className="sr-only">改過：</span> : null}
             {markText(c.t.slice(0, 300), query).map((s, i) => (s.hit ? <mark key={i}>{s.text}</mark> : s.text))}
           </span>
         ) : null}
@@ -212,12 +224,14 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
   const line = (n: number, top: number) => {
     const cells = grid.cells(n).filter((c) => isShown(c.c))
     // 空白的格子平常不畫，點到或找到時才需要一個可以框起來的。
-    for (const at of [selected, found]) if (at?.row === n && !cells.some((c) => c.c === at.col)) cells.push({c: at.col})
+    const empty = [selected, found].flatMap((at) => (at?.row === n ? [at.col] : []))
+    for (const col of [...empty, ...(marks?.changed(n).filter(isShown) ?? [])]) if (!cells.some((c) => c.c === col)) cells.push({c: col})
+    const mark = marks?.row(n)
     return (
-      <div key={n} role="row" aria-rowindex={n} className={styles.row} style={{top: top + (grid.upTo(n) - 1) * rowHeight}}>
+      <div key={n} role="row" aria-rowindex={n} className={`${styles.row} ${mark?.sign ? tones[mark.sign] : ''}`} style={{top: top + (grid.upTo(n) - 1) * rowHeight}}>
         <div role="presentation" className={styles.stick} style={{width: side}}>
           <div role="rowheader" className={styles.number} style={{width: numbers}}>
-            {n}
+            {mark ? signs[mark.sign ?? 'none'] + mark.name : n}
           </div>
           {cells.filter((c) => c.c < cols).map((c) => cellAt(c, n))}
         </div>
@@ -228,15 +242,23 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
   const letters = (columns: number[]) =>
     columns.map((c) => (
       <div key={c} role="columnheader" aria-colindex={c + 1} className={styles.letter} style={{left: numbers + lefts[c]!, width: lefts[c + 1]! - lefts[c]!}}>
-        {columnName(c)}
+        {marks ? signs[marks.col(c).sign ?? 'none'] + marks.col(c).name : columnName(c)}
       </div>
     ))
   const range = (a: number, b: number) => Array.from({length: Math.max(0, b - a)}, (_, i) => a + i)
-  const ruled = (columns: number[]) => columns.map((c) => <i key={c} className={styles.rule} style={{left: numbers + lefts[c + 1]! - 1}} />)
-  const band = (
+  const ruled = (columns: number[]) =>
+    columns.flatMap((c) => [
+      marks?.col(c).sign ? <i key={`${c} 整欄`} className={`${styles.strip} ${toneOf(marks.col(c))}`} style={{left: numbers + lefts[c]!, width: lefts[c + 1]! - lefts[c]!}} /> : null,
+      <i key={c} className={styles.rule} style={{left: numbers + lefts[c + 1]! - 1}} />,
+    ])
+  // 整列的底色畫在格子底下，合併的格子才不會被塗到一半。
+  const stripes = (lines: readonly number[], top: number) =>
+    marks ? lines.flatMap((n) => (marks.row(n).sign ? [<i key={`${n} 整列`} className={`${styles.stripe} ${toneOf(marks.row(n))}`} style={{top: top + (grid.upTo(n) - 1) * rowHeight}} />] : [])) : null
+  const band = (lines: readonly number[], top: number) => (
     <div aria-hidden="true" className={styles.band} style={{width: side}}>
+      {stripes(lines, top)}
       <i className={styles.rule} style={{left: numbers - 1}} />
-      {ruled(range(0, cols - 1))}
+      {ruled(range(0, marks ? cols : cols - 1))}
     </div>
   )
 
@@ -244,20 +266,24 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
     <div
       ref={box}
       role="grid"
-      aria-label={`工作表 ${sheet.name}`}
+      aria-label={label ?? `工作表 ${sheet.name}`}
       aria-rowcount={rows.at(-1) ?? 0}
       aria-colcount={sheet.widths.length}
       aria-activedescendant={target ? id + cellName(target) : undefined}
       tabIndex={0}
       className={styles.grid}
       style={{'--numbers': `${numbers}px`} as CSSProperties}
-      onScroll={measure}
+      onScroll={(e) => {
+        measure()
+        onScroll?.(e.currentTarget)
+      }}
       onClick={pick}
       onKeyDown={move}
     >
       <div role="presentation" className={styles.canvas} style={total}>
         <div role="rowgroup" className={styles.head} style={{height: headHeight}}>
-          {band}
+          {stripes(rows.slice(0, headRows), letterHeight)}
+          {band(rows.slice(0, headRows), letterHeight)}
           <div role="row" className={styles.letters}>
             <div role="presentation" className={styles.stick} style={{width: side}}>
               {letters(range(0, cols))}
@@ -269,7 +295,8 @@ export function SheetGrid({grid, styles: looks, selected, found, query, onSelect
           {layers(0, inHead)}
         </div>
         <div role="rowgroup" className={styles.body} style={{height: total.height - headHeight}}>
-          {band}
+          {stripes(shown, letterHeight - headHeight)}
+          {band(shown, letterHeight - headHeight)}
           {ruled(range(from, to))}
           {[...above, ...shown].map((n) => line(n, letterHeight - headHeight))}
           {layers(headHeight, inRows)}

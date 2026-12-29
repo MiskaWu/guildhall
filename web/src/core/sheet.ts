@@ -52,8 +52,8 @@ export type Grid = {
 
 const longGap = 100
 
-export function gridOf(sheet: Sheet): Grid {
-  const byRow = new Map(sheet.rows.map((r) => [r.n, r.cells]))
+/** 要畫的列號，從上到下。 */
+export function rowsOf(sheet: Sheet): number[] {
   const rows: number[] = []
   let above = 0
   // 圖片與圖表蓋到的列也算有東西。
@@ -62,6 +62,11 @@ export function gridOf(sheet: Sheet): Grid {
     for (let i = from - above <= longGap ? above + 1 : from; i <= to; i++) rows.push(i)
     above = Math.max(above, to)
   }
+  return rows
+}
+
+export function gridOf(sheet: Sheet, rows: readonly number[] = rowsOf(sheet)): Grid {
+  const byRow = new Map(sheet.rows.map((r) => [r.n, r.cells]))
   const mergesByRow = new Map<number, Merge[]>()
   for (const m of sheet.merges)
     for (let row = m.row; row < m.row + m.rows; row++) {
@@ -188,7 +193,7 @@ export type RowView = {
 
 export type SheetView = {grid: Grid; header: number | null; name: number; bars: number[]}
 
-export function viewOf(sheet: Sheet, styles: readonly Style[]): SheetView {
+export function viewOf(sheet: Sheet, styles: readonly Style[], grid: Grid = gridOf(sheet)): SheetView {
   const header = headerRow(sheet, styles)
   // 塗了色卻沒有字的格子比有字的多，這一欄就是拿來塗色的。
   const score = new Map<number, number>()
@@ -204,19 +209,49 @@ export function viewOf(sheet: Sheet, styles: readonly Style[]): SheetView {
   }
   const bars = [...score].filter(([, n]) => n > 0).map(([col]) => col)
   const [name] = [...words].sort(([a, x], [b, y]) => y.size - x.size || a - b)
-  return {grid: gridOf(sheet), header, name: name?.[0] ?? -1, bars: bars.length > 1 ? bars.sort((a, b) => a - b) : []}
+  return {grid, header, name: name?.[0] ?? -1, bars: bars.length > 1 ? bars.sort((a, b) => a - b) : []}
 }
 
 /** 這一格的字連到的網址；沒有就是 undefined。 */
 export const linkOf = (c: Cell | undefined): string | undefined => safeHttpUrl(c?.l)
 
-/** 一整列攤開來看：有字的每一欄一行，前面是欄位名稱。 */
-export function rowView({grid, header, bars, ...view}: SheetView, styles: readonly Style[], row: number): RowView {
-  const shown = (at: At) => grid.at(originOf(grid, at))
-  const withLink = (c: Cell | undefined) => (linkOf(c) ? {link: linkOf(c)} : {})
-  const label = (col: number) => (header !== null && shown({row: header, col})?.t) || columnName(col)
+/** 這一欄的名稱；沒有就是空字串。 */
+export const labelAt = ({grid, header}: SheetView, col: number): string => (header !== null && grid.at(originOf(grid, {row: header, col}))?.t) || ''
+
+/** 這一列叫什麼的那一格：名稱那一欄；那一欄空著就用第一格有字的。 */
+export function nameAt({grid, name}: SheetView, row: number): Cell | undefined {
   const own = grid.cells(row).filter((c) => c.t)
-  const name = own.find((c) => c.c === view.name) ?? own[0]
+  return own.find((c) => c.c === name) ?? own[0]
+}
+
+/** 甘特圖那種只塗色的欄位，這一列塗了哪些顏色；有字的格子不算。 */
+export const fillsAt = ({grid, bars}: SheetView, styles: readonly Style[], row: number): (string | undefined)[] =>
+  bars.map((col) => {
+    const c = grid.at({row, col})
+    const look = c && !c.t ? styleOf(styles, c) : {}
+    return colored(look) ? look.fill : undefined
+  })
+
+/** 連在一起的寫成「從哪一欄到哪一欄」。 */
+export function rangesOf(on: readonly unknown[], label: (i: number) => string): string {
+  const ranges: string[] = []
+  for (let i = 0; i < on.length; i++) {
+    if (!on[i]) continue
+    const from = i
+    while (on[i + 1]) i++
+    const [a, b] = [label(from), label(i)]
+    ranges.push(a === b ? a : `${a} 到 ${b}`)
+  }
+  return ranges.join('、')
+}
+
+/** 一整列攤開來看：有字的每一欄一行，前面是欄位名稱。 */
+export function rowView(view: SheetView, styles: readonly Style[], row: number): RowView {
+  const {grid, bars} = view
+  const withLink = (c: Cell | undefined) => (linkOf(c) ? {link: linkOf(c)} : {})
+  const label = (col: number) => labelAt(view, col) || columnName(col)
+  const own = grid.cells(row).filter((c) => c.t)
+  const name = nameAt(view, row)
   // 往下合併的格子（例如左邊的分類）也算在它蓋住的每一列裡。
   const above = grid
     .merges(row)
@@ -229,20 +264,9 @@ export function rowView({grid, header, bars, ...view}: SheetView, styles: readon
       const look = styleOf(styles, c)
       return {col: c.c, label: label(c.c), text: c.t!, ...(colored(look) ? {fill: look.fill, ink: inkOf(look).light} : {}), ...withLink(c)}
     })
-  const fills = bars.map((col) => {
-    const c = grid.at({row, col})
-    const look = c && !c.t ? styleOf(styles, c) : {}
-    return colored(look) ? look.fill : undefined
-  })
-  const ranges: string[] = []
-  for (let i = 0; i < fills.length; i++) {
-    if (!fills[i]) continue
-    const from = i
-    while (fills[i + 1]) i++
-    const [a, b] = [label(bars[from]!), label(bars[i]!)]
-    ranges.push(a === b ? a : `${a} 到 ${b}`)
-  }
-  return {title: name?.t ?? '', ...withLink(name), fields, bars: ranges.length ? {fills, ranges: ranges.join('、')} : null}
+  const fills = fillsAt(view, styles, row)
+  const ranges = rangesOf(fills, (i) => label(bars[i]!))
+  return {title: name?.t ?? '', ...withLink(name), fields, bars: ranges ? {fills, ranges} : null}
 }
 
 /** 沒有被別的格子擋住時，字可以往右寫到哪一欄為止（不含）。靠右、置中的不會往右。 */

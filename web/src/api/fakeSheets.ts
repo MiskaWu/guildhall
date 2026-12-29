@@ -24,7 +24,8 @@ const day = (n: number) => new Date(Date.UTC(2027, 0, 4 + n))
 const date = (n: number) => `${day(n).getUTCFullYear()}/${day(n).getUTCMonth() + 1}/${day(n).getUTCDate()}`
 const colors: Record<string, [string, string]> = {劇情: ['#fce5cd', '#f6b26b'], 美術: ['#d9ead3', '#93c47d'], 程式: ['#cfe2f3', '#6fa8dc'], 音效: ['#d9d2e9', '#b4a7d6']}
 const states: Record<string, string> = {完成: '#b6d7a8', 進行中: '#ffe599', 卡住: '#ea9999'}
-const tasks: [group: string, name: string, who: string, state: string, from: number, weeks: number, note?: string][] = [
+type Task = [group: string, name: string, who: string, state: string, from: number, weeks: number, note?: string]
+const tasks: Task[] = [
   ['劇情', '第一章劇本', '小安', '完成', 0, 2],
   ['劇情', '第二章劇本', '小安', '進行中', 2, 3, '結局分支要等企劃確認'],
   ['劇情', '旁白校對', '阿哲', '未開始', 8, 1],
@@ -42,7 +43,7 @@ const links: Record<string, string> = {
   '結局分支要等企劃確認': 'https://example.invalid/docs/endings',
 }
 
-const plan = sheet(
+const planOf = (tasks: Task[]) => sheet(
   '甘特圖',
   [72, 150, 64, 72, 88, 88, 210, ...Array<number>(weeks).fill(50)],
   [
@@ -64,6 +65,8 @@ const plan = sheet(
     merges: Object.keys(colors).map((group) => ({row: 3 + tasks.findIndex((t) => t[0] === group), col: 0, rows: tasks.filter((t) => t[0] === group).length, cols: 1})),
   },
 )
+
+const plan = planOf(tasks)
 
 const content = sheet('內容規劃', [110, 120, 300, 220, 300], [
   ['章節', '地點', '玩法', '獎勵', '備註'].map(head),
@@ -92,13 +95,13 @@ const charts = sheet('圖表', Array<number>(14).fill(80), [
   ],
 })
 
-const log = sheet('每日紀錄', [100, 90, 90, 90], [
+const logOf = (days: number) => sheet('每日紀錄', [100, 90, 90, 90], [
   ['日期', '人數', '時數', '備註'].map(head),
-  ...Array.from({length: 1500}, (_, i) => [date(i), text(String(1000 + ((i * 37) % 900)), {align: 'right'}), text(`${(i * 7) % 10}.5`, {align: 'right'}), i === 1400 ? '伺服器維護' : ''] as (Look | string)[]),
+  ...Array.from({length: days}, (_, i) => [date(i), text(String(1000 + ((i * 37) % 900)), {align: 'right'}), text(`${(i * 7) % 10}.5`, {align: 'right'}), i === 1400 ? '伺服器維護' : ''] as (Look | string)[]),
 ])
 
 export const scheduleBook: Workbook = {
-  sheets: [plan, content, log, charts, sheet('空的', [], [])],
+  sheets: [plan, content, logOf(1500), charts, sheet('空的', [], [])],
   styles: looks,
   pictures: 1,
   charts: 0,
@@ -106,7 +109,33 @@ export const scheduleBook: Workbook = {
   rules: 0,
   links: 1,
 }
-export const scheduleV1Book: Workbook = {...scheduleBook, sheets: [content], pictures: 0, filters: 0, links: 0}
+
+/** 前一版：少一個項目、多一個項目、幾格不一樣、少一欄、少一百天的紀錄，還有一張後來刪掉的工作表。 */
+const before: Record<string, Partial<{state: string; weeks: number; note: string}>> = {
+  '場景：港口': {weeks: 2},
+  介面圖示: {note: '共 48 個，已完成 8 個'},
+  存檔重做: {state: '進行中'},
+}
+const oldTasks = tasks
+  .filter(([, name]) => name !== '旁白校對')
+  .flatMap((t): Task[] => {
+    const {state = t[3], weeks = t[5], note = t[6]} = before[t[1]] ?? {}
+    const old: Task = [t[0], t[1], t[2], state, t[4], weeks, note]
+    return t[1] === '介面圖示' ? [old, ['美術', '字型挑選', '大熊', '完成', 0, 1, '選好了，授權可以商用']] : [old]
+  })
+const oldContent: Sheet = {
+  ...content,
+  widths: content.widths.filter((_, c) => c !== 3),
+  rows: content.rows.map((r) => ({...r, cells: r.cells.flatMap((c) => (c.c === 3 ? [] : [{...c, c: c.c > 3 ? c.c - 1 : c.c, ...(c.t === '燈塔' ? {t: '燈塔（未定）'} : {})}]))})),
+}
+const split = sheet('舊分工', [100, 100], [['人', '工作'].map(head), ['小安', '劇情'], ['米娜', '美術']])
+export const scheduleV1Book: Workbook = {
+  ...scheduleBook,
+  sheets: [planOf(oldTasks), oldContent, split, logOf(1400), sheet('空的', [], [])],
+  pictures: 0,
+  filters: 0,
+  links: 0,
+}
 
 /** 和伺服器一樣，每格一行：「[甘特圖 B3] 第一章劇本」。 */
 export const textOf = (book: Workbook): string =>

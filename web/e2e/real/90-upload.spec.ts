@@ -2,7 +2,7 @@ import {expect, test, type Page} from '@playwright/test'
 import {mkdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {brand, seed, stateFor, upload} from './data.ts'
-import {dropFileOnto, openUpload} from '../support.ts'
+import {dropFileOnto, openCompare, openUpload} from '../support.ts'
 import {deck} from './pptx.ts'
 import {linked, workbook} from './xlsx.ts'
 
@@ -132,6 +132,19 @@ test('上傳試算表：打開就是有底色的表格；搜尋結果停在那�
   await expect(row.getByRole('heading')).toContainText('合成的銷量')
   await row.getByText('看數字').click()
   await expect(row.getByRole('row')).toHaveText([/合成的銷量/, '一月12', '二月30'])
+
+  // 上傳改過一格的新版：兩版並排只有那一格不同，前後兩個值都看得到。
+  writeFileSync(file, workbook(`${marker}（改）`))
+  await page.goto(`/capture?doc=${doc}`)
+  await dropFileOnto(page, '[data-part="dropzone"]', file)
+  await pick(page, '群組', seed.rules.group)
+  await pick(page, '來源', upload.source)
+  await page.getByRole('button', {name: '送出收錄'}).click()
+  await expect(page.getByRole('status').filter({hasText: /已收錄為第 2 版/})).toBeVisible()
+  await openCompare(page, `/docs/${doc}`)
+  await expect(page.getByRole('grid')).toHaveCount(2)
+  await expect(page.getByText('第 1 處，共 1 處')).toBeVisible()
+  await expect(page.getByRole('complementary', {name: '變更清單'})).toContainText(`前${marker}後${marker}（改）`)
   await bob.close()
 })
 

@@ -1,4 +1,4 @@
-import type {CDPSession, Page} from '@playwright/test'
+import {expect, type CDPSession, type Page} from '@playwright/test'
 
 /**
  * 用 Chromium 的 CDP 模擬輸入法組字（Input.imeSetComposition）：
@@ -54,4 +54,12 @@ export async function openAccountMenu(page: Page) {
 export async function openUpload(page: Page): Promise<void> {
   await page.goto('/capture')
   await page.getByRole('button', {name: '上傳檔案'}).click()
+}
+
+/** 打開試算表的兩版並排。 */
+export async function openCompare(page: Page, url = '/docs/schedule') {
+  await page.goto(url)
+  await page.getByRole('button', {name: /^分享紀錄/}).click()
+  await page.getByRole('button', {name: '兩版並排'}).click()
+  await expect(page.getByRole('grid').first()).toBeVisible()
 }

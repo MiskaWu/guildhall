@@ -494,9 +494,9 @@ describe('試算表', () => {
   })
 
   it('連結指的格子這一版沒有：說一聲，照樣看得到表格', async () => {
-    renderAt('/docs/schedule?v=1&sheet=甘特圖&cell=B12')
-    expect((await grid()).getAttribute('aria-label')).toBe('工作表 內容規劃')
-    expect(screen.getByText('連結指的是工作表「甘特圖」的 B12，這一版的表格裡沒有這一格。')).toBeTruthy()
+    renderAt('/docs/schedule?v=1&sheet=圖表&cell=B12')
+    expect((await grid()).getAttribute('aria-label')).toBe('工作表 甘特圖')
+    expect(screen.getByText('連結指的是工作表「圖表」的 B12，這一版的表格裡沒有這一格。')).toBeTruthy()
     expect(screen.queryByRole('complementary')).toBeNull()
   })
 
@@ -545,19 +545,121 @@ describe('試算表', () => {
     expect(within(row()).getByRole('heading').textContent).toBe('第一章劇本B3')
   })
 
-  it('換版本；舊版提醒有新版；兩版並排比的是文字，關掉回到表格', async () => {
+  it('換版本；舊版提醒有新版', async () => {
     const {router} = renderAt('/docs/schedule?v=1')
     await grid()
     expect(screen.getByText(/這不是最新版/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', {name: '分享紀錄 2'}))
-    fireEvent.click(screen.getByRole('button', {name: '兩版並排（比文字）'}))
-    await waitFor(() => expect(screen.getAllByText(/一格一行/)).toHaveLength(2))
-    expect(document.querySelectorAll('details[open]')).toHaveLength(2)
-    fireEvent.click(screen.getByRole('button', {name: '兩版並排'}))
-    await grid()
     fireEvent.click(screen.getByRole('link', {name: '看最新版'}))
     await waitFor(() => expect(router.state.location.href).toBe('/docs/schedule?v=2'))
     await waitFor(() => expect(screen.getByRole('grid').getAttribute('aria-label')).toBe('工作表 甘特圖'))
+  })
+
+  describe('兩版並排', () => {
+    const compare = async (url = '/docs/schedule', api = createFakeApi(0)) => {
+      const shown = renderAt(url, api)
+      await grid()
+      fireEvent.click(screen.getByRole('button', {name: /^分享紀錄/}))
+      fireEvent.click(screen.getByRole('button', {name: '兩版並排'}))
+      return shown
+    }
+    const old = (sheet: string) => screen.findByRole('grid', {name: `第 1 版的工作表 ${sheet}`})
+    const now = (sheet: string) => screen.findByRole('grid', {name: `第 2 版（最新）的工作表 ${sheet}`})
+    const item = () => screen.getByRole('complementary', {name: '變更清單'}).querySelector('[aria-current]')?.textContent
+    const status = () => screen.getByRole('group', {name: '不同的地方'}).querySelector('output')!.textContent
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', {name}))
+
+    it('左右各一張表格，停在第一處；一直按下一個走過每一處、換工作表，最後回到第一處', async () => {
+      await compare()
+      await old('甘特圖')
+      await now('甘特圖')
+      expect(screen.getAllByRole('grid').map((g) => g.getAttribute('aria-label')!.slice(0, 5))).toEqual(['第 1 版', '第 2 版'])
+      expect(document.activeElement?.textContent).toBe('回到表格')
+      const seen = [[status(), item()]]
+      for (let i = 0; i < 11; i++) {
+        press('下一個')
+        seen.push([status(), item()])
+      }
+      expect(seen).toEqual([
+        ['第 1 處，共 11 處', '＋旁白校對多了 1 列，第 5 列'],
+        ['第 2 處，共 11 處', '≠場景：港口 · 結束改了，F6 → F7前2027/1/29後2027/2/12'],
+        ['第 3 處，共 11 處', '≠場景：港口色塊改了，L6 → L7前1/18 到 1/25後1/18 到 2/8'],
+        ['第 4 處，共 11 處', '≠介面圖示 · 說明改了，G7 → G8前共 48 個，已完成 8 個後共 48 個，已完成 20 個'],
+        ['第 5 處，共 11 處', '－字型挑選少了 1 列，第 8 列'],
+        ['第 6 處，共 11 處', '≠存檔重做 · 狀態改了，D9前進行中後完成'],
+        ['第 7 處，共 11 處', '＋獎勵多了 1 欄，D 欄'],
+        ['第 8 處，共 11 處', '≠第三章 · 地點改了，B4前燈塔（未定）後燈塔'],
+        ['第 9 處，共 11 處', undefined],
+        ['第 10 處，共 11 處', expect.stringContaining('…等 100 列多了 100 列，第 1402 到 1501 列')],
+        ['第 11 處，共 11 處', undefined],
+        ['第 1 處，共 11 處', '＋旁白校對多了 1 列，第 5 列'],
+      ])
+      press('上一個')
+      expect(status()).toBe('第 11 處，共 11 處')
+      expect(screen.getByRole('heading', {name: '「圖表」是第 2 版（最新）才有的'})).toBeTruthy()
+      expect(screen.getByText('這一版沒有「圖表」這張工作表。')).toBeTruthy()
+    })
+
+    it('分頁說出哪張多了、少了、各有幾處；沒有不同的也打得開', async () => {
+      await compare()
+      await now('甘特圖')
+      const tabs = within(screen.getByRole('group', {name: '工作表'})).getAllByRole('button')
+      expect(tabs.map((b) => b.textContent)).toEqual(['甘特圖6', '內容規劃2', '舊分工－ 刪掉', '每日紀錄1', '圖表＋ 新增', '空的'])
+      fireEvent.click(tabs[2]!)
+      await old('舊分工')
+      expect(screen.getByText('這一版沒有「舊分工」這張工作表。')).toBeTruthy()
+      fireEvent.click(tabs[5]!)
+      expect(screen.getByRole('heading', {name: '這張工作表兩版一樣'})).toBeTruthy()
+      expect(status()).toBe('共 11 處不同')
+      press('下一個')
+      expect(status()).toBe('第 1 處，共 11 處')
+    })
+
+    it('點格子：改過的跳到那一處，沒改的寫出整段；上一個、下一個從點的地方算起；清單可以收起來', async () => {
+      await compare()
+      const right = await now('甘特圖')
+      const cell = (text: string) => within(right).getByText(text)
+      fireEvent.click(cell('共 48 個，已完成 20 個'))
+      expect([status(), item()?.slice(0, 5)]).toEqual(['第 4 處，共 11 處', '≠介面圖示'])
+      fireEvent.click(cell('主角立繪'))
+      expect([status(), item()]).toEqual(['共 11 處不同', undefined])
+      expect(screen.getByRole('complementary').querySelector('p')?.textContent).toBe('主角立繪')
+      press('下一個')
+      expect(status()).toBe('第 2 處，共 11 處')
+      fireEvent.click(cell('主角立繪'))
+      press('上一個')
+      expect(status()).toBe('第 1 處，共 11 處')
+      press('清單')
+      expect(screen.queryByRole('complementary')).toBeNull()
+      expect(screen.getByRole('button', {name: '清單'}).getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('在舊版按，比的一樣是那一版與最新版；回到表格還在原本那一版', async () => {
+      const {router} = await compare('/docs/schedule?v=1')
+      await old('甘特圖')
+      await now('甘特圖')
+      press('回到表格')
+      expect((await grid()).getAttribute('aria-label')).toBe('工作表 甘特圖')
+      expect(router.state.location.href).toBe('/docs/schedule?v=1')
+    })
+
+    it('有一版讀不出表格：改比文字；暫時讀不到：可以重試，也回得去', async () => {
+      const api = createFakeApi(0)
+      const real = api.sheets
+      const fail = (error: ApiError) => (api.sheets = (id, n, signal) => (n === 1 ? Promise.reject(error) : real(id, n, signal)))
+      fail(new ApiError(404, 'not_found', '找不到'))
+      await compare('/docs/schedule', api)
+      await waitFor(() => expect(screen.getAllByText(/一格一行/)).toHaveLength(2))
+      press('兩版並排')
+      await grid()
+      cleanup()
+      fail(new ApiError(503, 'unavailable', '暫時無法使用'))
+      await compare('/docs/schedule', api)
+      expect((await screen.findByRole('alert', {}, {timeout: 8000})).textContent).toContain('暫時無法使用')
+      expect(screen.getByRole('button', {name: '回到表格'})).toBeTruthy()
+      api.sheets = real
+      press('重試')
+      await old('甘特圖')
+    }, 20_000)
   })
 
   it('表格暫時讀不到：說明並可以重試，不會當成讀不出表格', async () => {

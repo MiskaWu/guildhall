@@ -1,5 +1,5 @@
 import {expect, test, type Page} from '@playwright/test'
-import {openAccountMenu} from '../support.ts'
+import {openCompare, openAccountMenu} from '../support.ts'
 import {seed} from './data.ts'
 
 // 手機寬度（約 380px）：不能橫向捲動、主要操作都按得到、點擊範圍夠大。
@@ -139,6 +139,11 @@ const pages: [string, string, RegExp][] = [
   ['連結 Discord：已連結', '/connect/discord?result=linked', /已連結的 Discord 帳號/],
   ['從文件頁來的收錄頁', `/capture?doc=${seed.doc.id}`, /上傳新版/],
 ]
+test('試算表的兩版並排：所有可點的元素高度至少 40px', async ({page}) => {
+  await openCompare(page)
+  expect(await tooSmall(page)).toEqual([])
+  await noHorizontalScroll(page)
+})
 for (const [name, url, ready] of pages) {
   test(`${name}：所有可點的元素高度至少 40px`, async ({page}) => {
     await page.goto(url)

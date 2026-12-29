@@ -15,12 +15,14 @@ import {WithdrawAsk, WithdrawButton, type Withdraw} from './Withdraw.tsx'
 export type WideProps = {page: Page; target: DocumentTarget; refetch: Refetch; withdraw: Withdraw; onCompare?: () => void}
 
 type Props = WideProps & {
+  /** 「兩版並排」那顆按鈕怎麼寫；比的不是看到的樣子時要說清楚。 */
+  compareLabel?: string
   /** 內容；aside 是打開的分享紀錄（沒打開是 null），close 把它收起來。 */
   children: (side: {aside: ReactNode; close: () => void}) => ReactNode
 }
 
 /** 試算表與簡報的文件頁：內容占滿頁首以下的整個視窗，其他的收在「分享紀錄」裡。 */
-export function WidePage({page: p, target, refetch, withdraw, onCompare, children}: Props) {
+export function WidePage({page: p, target, refetch, withdraw, onCompare, compareLabel = '兩版並排', children}: Props) {
   const api = useApi()
   const router = useRouter()
   const [showSharings, setShowSharings] = useState(false)
@@ -93,7 +95,7 @@ export function WidePage({page: p, target, refetch, withdraw, onCompare, childre
             <DocMeta page={p} />
             <FixedLink target={{documentId: target.documentId, versionId}} />
             <div className={styles.row}>
-              {onCompare ? <Button onClick={onCompare}>兩版並排（比文字）</Button> : null}
+              {onCompare ? <Button onClick={onCompare}>{compareLabel}</Button> : null}
               <UploadLink page={p} />
               {/* 手機的頁首放不下，改放這裡 */}
               <a href={api.rawUrl(p.doc, current)} download={p.version.name} className={`${styles.tap} ${styles.narrowOnly}`}>

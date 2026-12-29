@@ -22,7 +22,7 @@ export function SlidesPage({deck, ...page}: WideProps & {deck: Deck}) {
           ? {state: 'none', why: `這份簡報轉不出畫面，${original}`}
           : {state: 'none', why: '畫面還沒準備好，先看文字。', retry: () => void preview.refetch()}
   return (
-    <WidePage {...page}>
+    <WidePage {...page} compareLabel="兩版並排（比文字）">
       {({aside, close}) => (
         <SlidesViewer
           slides={deck.slides}

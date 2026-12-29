@@ -1,5 +1,5 @@
 import {expect, test, type Page} from '@playwright/test'
-import {Ime} from '../support.ts'
+import {Ime, openCompare} from '../support.ts'
 
 // jsdom 沒有版面與捲動，表格「停在哪、什麼固定不動、顏色對不對」只能在真瀏覽器驗。
 const url = (sheet: string, cell: string) => `/docs/schedule?v=2&sheet=${encodeURIComponent(sheet)}&cell=${cell}`
@@ -198,4 +198,84 @@ test('在表裡找：打字就停在找到的那一格，組字中不動；按 E
   await input.press('Enter')
   await expect(result).toHaveText(/^2\/[2-9]$/)
   await expect(input).toBeFocused()
+})
+
+test.describe('兩版並排', () => {
+  const at = (row: number, col: number) => `[data-row="${row}"][data-col="${col}"]`
+  /** 頁首的東西都在同一行。 */
+  const oneLine = async (page: Page) => {
+    const parts = [page.getByRole('button', {name: '回到表格'}), page.getByRole('heading', {level: 1}), page.getByText(/^第 1 版 → 第 2 版/)]
+    const middles = (await Promise.all(parts.map((p) => p.boundingBox()))).map((b) => b!.y + b!.height / 2)
+    expect(Math.max(...middles) - Math.min(...middles)).toBeLessThan(4)
+    expect(await page.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth])).toEqual([0, 0])
+  }
+
+  test.describe('桌面', () => {
+    test.use({viewport: {width: 1280, height: 600}})
+
+    test('左右兩張，同一件事在同一個高度；捲哪一張，另一張都跟著', async ({page}) => {
+      await openCompare(page)
+      await oneLine(page)
+      const [old, now] = [page.getByRole('grid', {name: /^第 1 版的/}), page.getByRole('grid', {name: /^第 2 版（最新）的/})]
+      // 第 5 列是新的那一版才有的，舊的那一版留一列空的，後面的才對得齊。
+      const y = async (g: typeof old, text: string) => Math.round((await g.getByText(text, {exact: true}).boundingBox())!.y)
+      for (const text of ['第二章劇本', '主角立繪', '存檔重做', '配音錄製']) expect(await y(old, text), text).toBe(await y(now, text))
+      const [a, b] = [(await old.boundingBox())!, (await now.boundingBox())!]
+      expect(b.x).toBeGreaterThanOrEqual(a.x + a.width)
+      expect(b.width).toBeCloseTo(a.width, -1)
+
+      const where = (g: typeof old) => g.evaluate((e) => [e.scrollLeft, e.scrollTop])
+      await now.evaluate((e) => e.scrollTo(700, 40))
+      await expect.poll(() => where(old)).toEqual([700, 40])
+      await old.evaluate((e) => e.scrollTo(300, 20))
+      await expect.poll(() => where(now)).toEqual([300, 20])
+      expect(await where(old)).toEqual([300, 20])
+    })
+
+    test('下一個：兩邊都捲到那一格，前後的值都看得到；多的、少的、改過的不只靠顏色', async ({page}) => {
+      await openCompare(page)
+      const [old, now] = [page.getByRole('grid').first(), page.getByRole('grid').last()]
+      await expect(now.getByRole('rowheader', {name: '＋5'})).toBeVisible()
+      await expect(old.getByRole('rowheader', {name: '－8'})).toBeVisible()
+      for (let i = 0; i < 3; i++) await page.getByRole('button', {name: '下一個'}).click()
+      await expect(old.getByText('共 48 個，已完成 8 個')).toBeInViewport()
+      await expect(now.getByText('共 48 個，已完成 20 個')).toBeInViewport()
+      for (const g of [old, now]) {
+        const changed = g.locator(at(8, 6))
+        expect(await changed.evaluate((e) => getComputedStyle(e, '::after').borderTopWidth)).toBe('0px')
+        expect(await changed.evaluate((e) => getComputedStyle(e, '::after').borderRightWidth)).toBe('9px') // 右上角的折角
+        expect(await g.locator(at(6, 1)).evaluate((e) => getComputedStyle(e, '::after').content)).toBe('none')
+      }
+      // 一千多列以後的地方也捲得到，兩邊停在同一個高度。
+      await page.getByRole('button', {name: /^每日紀錄/}).click()
+      await expect(now.locator(at(1402, 0))).toBeInViewport()
+      await expect.poll(async () => (await old.evaluate((e) => e.scrollTop)) - (await now.evaluate((e) => e.scrollTop))).toBe(0)
+      expect(await now.evaluate((e) => e.scrollTop)).toBeGreaterThan(30 * 1300)
+    })
+  })
+
+  test.describe('手機', () => {
+    test.use({viewport: {width: 380, height: 800}})
+
+    test('一張表標出多的、少的、改過的，刪掉的字畫線；下面是前後兩個值；頁首一行', async ({page}) => {
+      await openCompare(page)
+      await oneLine(page)
+      const only = page.getByRole('grid')
+      await expect(only).toHaveCount(1)
+      const [added, removed] = [only.getByRole('row').filter({hasText: '＋5'}), only.getByRole('row').filter({hasText: '－8'})]
+      const line = (row: typeof added, text: string) => row.getByText(text, {exact: true}).evaluate((e) => getComputedStyle(e).textDecorationLine)
+      expect([await line(added, '旁白校對'), await line(removed, '字型挑選')]).toEqual(['none', 'line-through'])
+
+      for (let i = 0; i < 3; i++) await page.getByRole('button', {name: '下一個'}).click()
+      const now = page.getByRole('complementary', {name: '變更清單'}).locator('[aria-current]')
+      await expect(now).toContainText('前共 48 個，已完成 8 個')
+      await expect(now).toBeInViewport({ratio: 0.99})
+      await expect(only.getByText('共 48 個，已完成 20 個')).toBeInViewport()
+      const [table, list] = [(await only.boundingBox())!, (await page.getByRole('complementary').boundingBox())!]
+      expect(list.y).toBeGreaterThanOrEqual(table.y + table.height - 1)
+      expect(table.height).toBeGreaterThan(200) // 清單打開的時候，表格還看得到幾列
+      await page.getByRole('button', {name: '清單'}).click()
+      expect((await only.boundingBox())!.height).toBeGreaterThan(table.height + 150)
+    })
+  })
 })

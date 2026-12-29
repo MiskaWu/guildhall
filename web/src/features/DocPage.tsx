@@ -18,6 +18,7 @@ import {DocUnavailable} from './DocUnavailable.tsx'
 import styles from './features.module.css'
 import {useDeck, usePage, useSheets} from './queries.ts'
 import {RefetchButton, RefetchNote, useRefetch, type Refetch} from './Refetch.tsx'
+import {SheetComparePage} from './SheetComparePage.tsx'
 import {SheetPage} from './SheetPage.tsx'
 import {SlidesPage} from './SlidesPage.tsx'
 import {StatusBanners} from './StatusNotes.tsx'
@@ -56,11 +57,14 @@ function DocContent({refetch, withdraw}: {refetch: Refetch; withdraw: Withdraw})
   // 並排看哪兩版只用可開版本清單算，不假設版本號連續（中間版本可能分享給了別組）。
   const pair = p ? comparePair(p.versions, p.version.n) : null
   const showCompare = compare && !!pair
-  const leftPage = usePage(id, pair?.[0] ?? null, showCompare)
-  const rightPage = usePage(id, pair?.[1] ?? null, showCompare)
-  // 試算表占滿整頁；兩版並排還是比文字。讀不出表格（404）就照一般文件顯示文字。
+  // 試算表占滿整頁，兩版並排比的是表格。讀不出表格（404）就照一般文件顯示文字、比文字。
   const table = !!p && isSpreadsheet(p.version.name)
   const sheets = useSheets(id, p?.version.n ?? 0, table)
+  const before = useSheets(id, pair?.[0] ?? 0, table && showCompare)
+  const after = useSheets(id, pair?.[1] ?? 0, table && showCompare)
+  const compareText = showCompare && (!table || isMissing(before.error) || isMissing(after.error))
+  const leftPage = usePage(id, pair?.[0] ?? null, compareText)
+  const rightPage = usePage(id, pair?.[1] ?? null, compareText)
   // 簡報也一樣；畫面還沒好、或沒有畫面的時候，SlidesPage 自己會改列文字。
   const isSlides = !!p && isDeck(p.version.name)
   const deck = useDeck(id, p?.version.n ?? 0, isSlides)
@@ -76,6 +80,7 @@ function DocContent({refetch, withdraw}: {refetch: Refetch; withdraw: Withdraw})
   const target = pinnedTarget(p.doc, current, query)
   const toCompare = pair ? () => setCompare((c) => !c) : undefined
 
+  if (showCompare && !compareText) return <SheetComparePage page={p} pair={pair} before={before} after={after} onClose={() => setCompare(false)} />
   if (table && !showCompare && !isMissing(sheets.error)) {
     if (sheets.isPending) return <p className={styles.state}>讀取表格中…</p>
     if (!sheets.data) return <Failed message={sheets.error?.message} onRetry={() => void sheets.refetch()} />
