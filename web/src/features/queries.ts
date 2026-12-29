@@ -1,4 +1,4 @@
-import {MutationCache, QueryCache, QueryClient, useQuery} from '@tanstack/react-query'
+import {MutationCache, QueryCache, QueryClient, useQuery, type Query} from '@tanstack/react-query'
 import {ApiError, isUnauthenticated} from '../api/index.ts'
 import {resolveBranding} from '../core/branding.ts'
 import {isDocId} from '../core/docId.ts'
@@ -26,6 +26,16 @@ export function makeQueryClient(): QueryClient {
 
 // 內容類的查詢都以 ['content', 身分, …] 當 key：換了身分就是另一份快取，不會看到上一個人的資料。
 export const contentKey = (subject: string, ...rest: unknown[]) => ['content', subject, ...rest] as const
+
+/**
+ * 撤下或恢復一份文件之後，讀過的文件內容全部丟掉：不在畫面上的直接刪（不能等重讀，重讀之前會先顯示舊的），
+ * 還在畫面上的清空重讀。以後多了新的查詢也自動涵蓋；工單和文件無關，不動它，寫到一半的內容才不會不見。
+ */
+export function forgetDocs(qc: QueryClient): void {
+  const docs = {queryKey: ['content'], predicate: (q: Query) => q.queryKey[2] !== 'tracker'}
+  qc.removeQueries({...docs, type: 'inactive'})
+  void qc.resetQueries(docs)
+}
 
 export const useMe = () => {
   const api = useApi()

@@ -102,6 +102,8 @@ export type FakeApi = Api & {calls: {capture: CaptureInput[]; captureLink: LinkI
 export function createFakeApi(delayMs = 120): FakeApi {
   const calls: FakeApi['calls'] = {capture: [], captureLink: [], refetch: [], setAccess: [], setSharedBy: [], logout: 0, startLink: [], unlink: 0}
   let refetched = false
+  // 撤下與恢復過的文件：沒有權限規則，只是讓回應跟著上一次的 setAccess 走。
+  const access = new Map<string, boolean>()
   let links: DiscordLink[] = [{handle: 'demo_dc', linked: '2026-12-20T02:00:00Z'}]
   return {
     calls,
@@ -120,18 +122,20 @@ export function createFakeApi(delayMs = 120): FakeApi {
     },
     async search(query, signal) {
       await wait(delayMs, signal)
-      return searches.get(key(query)) ?? {results: [], truncated: false}
+      const found = searches.get(key(query)) ?? {results: [], truncated: false}
+      return {...found, results: found.results.filter((r) => access.get(r.doc) !== false)}
     },
     async page(id, version, signal) {
       await wait(delayMs, signal)
+      if (access.get(id) === false) throw problemError(404)
       if (id === 'schedule' && refetched && (version ?? 3) <= 3) return refetchedPage(version)
       const page = pages[`${id}@${version ?? 'latest'}`]
       if (!page) throw problemError(404)
-      return page
+      return access.get(id) ? {...page, restored: true} : page
     },
     async sheets(id, n, signal) {
       await wait(delayMs, signal)
-      const book = books[`${id}@${n}`]
+      const book = access.get(id) === false ? undefined : books[`${id}@${n}`]
       if (!book) throw problemError(404)
       return book
     },
@@ -161,6 +165,7 @@ export function createFakeApi(delayMs = 120): FakeApi {
     async setAccess(id, allowed, signal) {
       await wait(delayMs, signal)
       calls.setAccess.push({id, allowed})
+      access.set(id, allowed)
     },
     async setSharedBy(id, sharing, sharedBy, signal) {
       await wait(delayMs, signal)

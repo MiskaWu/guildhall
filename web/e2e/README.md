@@ -17,7 +17,7 @@ corepack pnpm run e2e           # 預設：啟動 Vite 假資料模式再跑
 | 資料夾 | 目標 | 資料 | 內容 |
 |---|---|---|---|
 | `e2e/fake/` | Vite 假資料模式（`pnpm run e2e`，預設） | `e2e/fake/data.ts`，對應 `src/api/fake.ts` 的固定回應 | 輸入法、Ark 下拉與檔案拖放、固定連結、必填檢查、「上傳新版」入口。這些在假資料下就能驗，也最快 |
-| `e2e/real/` | 真伺服器（設了 `E2E_BASE_URL`） | `e2e/real/data.ts`，對應 `deploy/dev/seed/` | 未登入被帶去登入、alice 搜尋與開舊版、bob 看不到與同一句「找不到」、登出、上傳新版落在第 3 版、原檔下載標頭；四個人把一張工單從回報走到結案 |
+| `e2e/real/` | 真伺服器（設了 `E2E_BASE_URL`） | `e2e/real/data.ts`，對應 `deploy/dev/seed/` | 未登入被帶去登入、alice 搜尋與開舊版、bob 看不到與同一句「找不到」、登出、上傳新版落在第 3 版、原檔下載標頭、管理者撤下後別人看不到再恢復；四個人把一張工單從回報走到結案 |
 
 設了 `E2E_BASE_URL` 就只跑 `e2e/real/`，沒設就只跑 `e2e/fake/`。
 
@@ -98,14 +98,14 @@ node web/e2e/real/run.mjs            # 編 devidp 與 server、起行程、真�
    - `E2E_IDP_URL`：devidp 的網址（「未登入被帶去登入」與登出的測試用）。
 
    ```bash
-   (export E2E_BASE_URL=http://127.0.0.1:8080 E2E_STATE_DIR="$PWD/.local/e2e/states" E2E_IDP_URL=http://127.0.0.1:9000; cd web && corepack pnpm exec playwright test 00- 10- 20- 30- 90-)
+   (export E2E_BASE_URL=http://127.0.0.1:8080 E2E_STATE_DIR="$PWD/.local/e2e/states" E2E_IDP_URL=http://127.0.0.1:9000; cd web && corepack pnpm exec playwright test 00- 10- 20- 30- 90- 95-)
    ```
 
    工單與日報的測試（40-、50-）要另一台空的 PostgreSQL 伺服器與四個帳號的登入狀態，用 `node web/e2e/real/run.mjs 40-tracker 50-tracker` 跑。
 
 合成帳號（devidp 不驗密碼）：alice（全體、企劃組）、bob（全體、美術組）、carol（全體、企劃組、美術組）、dave（全體、管理者，`admin: true`）。
 
-`e2e/real/` 會改資料（上傳），所以檔案依名稱前綴（00、10、20、30、40、90）一個接一個跑，改資料的排最後；
+`e2e/real/` 會改資料（上傳、撤下），所以檔案依名稱前綴（00、10、20、30、40、90、95）一個接一個跑，改資料的排最後；
 `alice-logout` 是另一個工作階段，登出它不會影響其他測試。
 
 ## 還要人工複測的

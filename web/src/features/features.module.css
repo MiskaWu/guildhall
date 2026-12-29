@@ -81,6 +81,10 @@
 .noticerestored { border-color: var(--color-wait); }
 .hint { padding: 10px 14px; background: var(--color-surface-2); font-size: .9rem; }
 .refetched { padding: 10px 14px; background: var(--color-surface-2); font-size: .9rem; }
+.withdraw { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-color: var(--color-danger); overflow-wrap: anywhere; }
+.withdraw ul { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 4px; }
+.danger, .danger:hover { color: var(--color-danger); }
+.dangerFill, .dangerFill:hover { background: var(--color-danger); border-color: var(--color-danger); color: var(--color-surface); }
 .compare { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 .compare > * { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .paneLabel { font-family: var(--font-mono); font-size: .85rem; color: var(--color-muted); }
@@ -147,4 +151,4 @@
   .barWithAreas .brandName { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 .unavailable { max-width: 560px; padding-top: var(--space-6); display: flex; flex-direction: column; gap: var(--space-4); }
-.unavailableText { font-size: 1.4rem; font-weight: 800; letter-spacing: -.02em; }
+.unavailableText { overflow-wrap: anywhere; font-size: 1.4rem; font-weight: 800; letter-spacing: -.02em; }

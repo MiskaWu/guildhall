@@ -1,28 +1,24 @@
-import {useMutation, useQueryClient} from '@tanstack/react-query'
 import {useState} from 'react'
-import {ApiError} from '../api/index.ts'
 import {docIdPattern} from '../core/docId.ts'
 import {Button, TextField} from '../ui/index.ts'
-import {useApi} from './apiContext.tsx'
 import styles from './features.module.css'
+import {accessFailure, useSetAccess} from './Withdraw.tsx'
 
-/** 管理者用：整份撤下或恢復一份文件（PUT /api/docs/{id}/access）。撤下後連管理者也看不到。 */
+/**
+ * 管理者用：照編號撤下或恢復一份文件。平常在文件頁上撤下（Withdraw.tsx）；
+ * 撤下後連管理者也打不開那一頁，之後要恢復就靠這裡。
+ */
 export function AccessPanel() {
-  const qc = useQueryClient()
-  const api = useApi()
   const [id, setId] = useState('')
   const [message, setMessage] = useState('')
   const valid = docIdPattern.test(id)
-  const change = useMutation({
-    mutationFn: (allowed: boolean) => api.setAccess(id, allowed),
-    onSuccess: (_, allowed) => {
-      setMessage(allowed ? '已恢復授權；歷史需要重新確認。' : '已撤下；所有人（包含管理者）都看不到這份文件了。')
-      void qc.invalidateQueries({queryKey: ['content']})
-    },
-    onError: () => setMessage(''),
-  })
+  const change = useSetAccess(id, (allowed) => setMessage(allowed ? '已恢復授權；歷史需要重新確認。' : '已撤下；所有人（包含管理者）都看不到這份文件了。'))
+  const send = (allowed: boolean) => {
+    setMessage('')
+    change.mutate(allowed)
+  }
   const revoke = () => {
-    if (window.confirm(`確定要撤下「${id}」？撤下後連管理者也看不到，只能再輸入編號恢復。`)) change.mutate(false)
+    if (window.confirm(`確定要撤下「${id}」？撤下後連管理者也看不到，只能再輸入編號恢復。`)) send(false)
   }
   return (
     <section className={styles.admin} aria-label="授權管理">
@@ -32,13 +28,13 @@ export function AccessPanel() {
         <Button disabled={!valid || change.isPending} onClick={revoke}>
           撤下
         </Button>
-        <Button disabled={!valid || change.isPending} onClick={() => change.mutate(true)}>
+        <Button disabled={!valid || change.isPending} onClick={() => send(true)}>
           恢復授權
         </Button>
       </div>
       {change.error ? (
         <p className={styles.alert} role="alert">
-          {change.error instanceof ApiError ? change.error.message : '未知的錯誤'}
+          {accessFailure(change.variables, change.error)}
         </p>
       ) : null}
       {message ? <p role="status">{message}</p> : null}

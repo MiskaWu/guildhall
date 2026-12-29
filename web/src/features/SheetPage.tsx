@@ -11,11 +11,12 @@ import {BackToSearch, DocMeta, FixedLink, NewerHint, place, SharingList, UploadL
 import styles from './features.module.css'
 import {hasRefetchNote, RefetchButton, RefetchNote, type Refetch} from './Refetch.tsx'
 import {StatusBanners} from './StatusNotes.tsx'
+import {WithdrawAsk, WithdrawButton, type Withdraw} from './Withdraw.tsx'
 
-type Props = {page: Page; book: Workbook; target: DocumentTarget; refetch: Refetch; onCompare?: () => void}
+type Props = {page: Page; book: Workbook; target: DocumentTarget; refetch: Refetch; withdraw: Withdraw; onCompare?: () => void}
 
 /** 試算表的文件頁：表格占滿頁首以下的整個視窗，其他的收在「分享紀錄」裡。 */
-export function SheetPage({page: p, book, target, refetch, onCompare}: Props) {
+export function SheetPage({page: p, book, target, refetch, withdraw, onCompare}: Props) {
   const api = useApi()
   const router = useRouter()
   const [showSharings, setShowSharings] = useState(false)
@@ -66,11 +67,13 @@ export function SheetPage({page: p, book, target, refetch, onCompare}: Props) {
           <a href={api.rawUrl(p.doc, current)} download={p.version.name} className={`${styles.linkButton} ${styles.wideOnly}`}>
             下載原檔
           </a>
+          <WithdrawButton withdraw={withdraw} title={p.version.title} className={styles.wideOnly} />
         </div>
       </div>
-      {p.missing || p.restored || hasNewerVersion(current, latest) || hasRefetchNote(refetch, current) ? (
+      {p.missing || p.restored || hasNewerVersion(current, latest) || hasRefetchNote(refetch, current) || withdraw.asking ? (
         <div className={styles.wideNotes}>
           <RefetchNote refetch={refetch} version={current} />
+          <WithdrawAsk withdraw={withdraw} />
           {p.missing || p.restored ? <StatusBanners status={p} /> : null}
           {hasNewerVersion(current, latest) ? <NewerHint page={p} /> : null}
         </div>
@@ -98,6 +101,7 @@ export function SheetPage({page: p, book, target, refetch, onCompare}: Props) {
                 <a href={api.rawUrl(p.doc, current)} download={p.version.name} className={`${styles.tap} ${styles.narrowOnly}`}>
                   下載原檔
                 </a>
+                <WithdrawButton withdraw={withdraw} title={p.version.title} className={styles.narrowOnly} />
               </div>
             </>
           ) : null

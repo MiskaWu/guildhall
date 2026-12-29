@@ -19,6 +19,7 @@ import {usePage, useSheets} from './queries.ts'
 import {RefetchButton, RefetchNote, useRefetch, type Refetch} from './Refetch.tsx'
 import {SheetPage} from './SheetPage.tsx'
 import {StatusBanners} from './StatusNotes.tsx'
+import {useWithdraw, WithdrawAsk, WithdrawButton, Withdrawn, type Withdraw} from './Withdraw.tsx'
 
 const route = getRouteApi('/docs/$id')
 
@@ -29,16 +30,18 @@ export function DocPage() {
 
 /**
  * 「已複製」「兩版並排」這些頁面狀態以「文件＋版本＋定位」為範圍：換了其中一個，內容元件整個重建，狀態不會帶過去。
- * 只有重新抓取以文件為範圍：抓到新的內容會換到新的那一版，結果要跟著過去。
+ * 重新抓取與撤下以文件為範圍：抓到新的內容會換到新的那一版，結果要跟著過去；撤下的是整份，不是一版。
  */
 function DocVersions() {
   const {id} = route.useParams()
   const query = route.useSearch()
   const refetch = useRefetch(id)
-  return <DocContent key={[id, query.v, query.sheet, query.cell].join(':')} refetch={refetch} />
+  const withdraw = useWithdraw(id)
+  if (withdraw.gone) return <Withdrawn withdraw={withdraw} />
+  return <DocContent key={[id, query.v, query.sheet, query.cell].join(':')} refetch={refetch} withdraw={withdraw} />
 }
 
-function DocContent({refetch}: {refetch: Refetch}) {
+function DocContent({refetch, withdraw}: {refetch: Refetch; withdraw: Withdraw}) {
   const api = useApi()
   const {id} = route.useParams()
   const query = route.useSearch()
@@ -60,7 +63,7 @@ function DocContent({refetch}: {refetch: Refetch}) {
   if (!isDocId(id)) return <p className={`${styles.state} ${styles.stateError}`} role="alert">文件編號的格式不對。</p>
   if (pin === 'invalid') return <DocUnavailable />
   if (page.isPending) return <p className={styles.state}>載入中…</p>
-  if (page.error instanceof ApiError && page.error.status === 404) return <DocUnavailable />
+  if (page.error instanceof ApiError && page.error.status === 404) return withdraw.unsure ? <Withdrawn withdraw={withdraw} /> : <DocUnavailable />
   if (page.error || !p) return <Failed message={page.error?.message} onRetry={() => void page.refetch()} />
 
   const current = p.version.n
@@ -71,7 +74,7 @@ function DocContent({refetch}: {refetch: Refetch}) {
   if (table && !showCompare && !(sheets.error instanceof ApiError && sheets.error.status === 404)) {
     if (sheets.isPending) return <p className={styles.state}>讀取表格中…</p>
     if (!sheets.data) return <Failed message={sheets.error?.message} onRetry={() => void sheets.refetch()} />
-    return <SheetPage page={p} book={sheets.data} target={target} refetch={refetch} onCompare={toCompare} />
+    return <SheetPage page={p} book={sheets.data} target={target} refetch={refetch} withdraw={withdraw} onCompare={toCompare} />
   }
 
   // 這一版是誰在哪裡分享的：頁面資料裡所有分享中，釘在這一版的那幾次。
@@ -115,8 +118,10 @@ function DocContent({refetch}: {refetch: Refetch}) {
               </Button>
             ) : null}
             {p.refetchable ? <RefetchButton refetch={refetch} version={current} /> : null}
+            <WithdrawButton withdraw={withdraw} title={p.version.title} />
           </div>
           <RefetchNote refetch={refetch} version={current} />
+          <WithdrawAsk withdraw={withdraw} />
 
           <StatusBanners status={p} originalUrl={first ? safeHttpUrl(first.url) : null} />
 
